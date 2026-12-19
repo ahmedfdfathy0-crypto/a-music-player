@@ -137,27 +137,38 @@ class MainActivity : FlutterActivity() {
 
     private fun scanAudio(): List<Map<String, Any?>> {
         val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-        val projection = arrayOf(
+        val baseProjection = arrayOf(
             MediaStore.Audio.Media._ID,
             MediaStore.Audio.Media.TITLE,
             MediaStore.Audio.Media.ARTIST,
             MediaStore.Audio.Media.ALBUM,
             MediaStore.Audio.Media.DURATION,
+            MediaStore.Audio.Media.MIME_TYPE,
         )
+        // MediaStore's BITRATE column is available from Android 11 (API 30).
+        val hasBitrateColumn = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+        val projection = if (hasBitrateColumn) baseProjection + MediaStore.Audio.Media.BITRATE else baseProjection
         val rows = mutableListOf<Map<String, Any?>>()
-        val cursor = contentResolver.query(
-            collection,
-            projection,
-            "${MediaStore.Audio.Media.IS_MUSIC} != 0 AND ${MediaStore.Audio.Media.DURATION} >= ?",
-            arrayOf("30000"),
-            "${MediaStore.Audio.Media.TITLE} COLLATE NOCASE ASC",
-        ) ?: return rows
+        val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0 AND ${MediaStore.Audio.Media.DURATION} >= ?"
+        val selectionArgs = arrayOf("30000")
+        val sortOrder = "${MediaStore.Audio.Media.TITLE} COLLATE NOCASE ASC"
+        val cursor = if (hasBitrateColumn) {
+            try {
+                contentResolver.query(collection, projection, selection, selectionArgs, sortOrder)
+            } catch (_: IllegalArgumentException) {
+                null
+            } ?: contentResolver.query(collection, baseProjection, selection, selectionArgs, sortOrder)
+        } else {
+            contentResolver.query(collection, baseProjection, selection, selectionArgs, sortOrder)
+        } ?: return rows
         cursor.use {
             val idCol = it.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
             val titleCol = it.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
             val artistCol = it.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
             val albumCol = it.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
             val durationCol = it.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
+            val mimeTypeCol = it.getColumnIndex(MediaStore.Audio.Media.MIME_TYPE)
+            val bitrateCol = if (hasBitrateColumn) it.getColumnIndex(MediaStore.Audio.Media.BITRATE) else -1
             while (it.moveToNext()) {
                 val audioId = it.getLong(idCol)
                 val uri = ContentUris.withAppendedId(collection, audioId).toString()
@@ -168,6 +179,8 @@ class MainActivity : FlutterActivity() {
                     "artist" to it.getString(artistCol).orEmpty(),
                     "album" to it.getString(albumCol).orEmpty(),
                     "durationMs" to it.getLong(durationCol),
+                    "mimeType" to if (mimeTypeCol >= 0) it.getString(mimeTypeCol).orEmpty() else "",
+                    "bitrateBps" to if (bitrateCol >= 0 && !it.isNull(bitrateCol)) it.getLong(bitrateCol) else 0L,
                 ))
             }
         }
