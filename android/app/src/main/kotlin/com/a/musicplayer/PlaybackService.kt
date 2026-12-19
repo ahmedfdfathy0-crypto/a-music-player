@@ -22,7 +22,7 @@ class PlaybackService : MediaSessionService() {
         @Volatile var instance: PlaybackService? = null
             private set
         private const val PREFS = "a_settings"
-        private const val SETTINGS_SCHEMA = 1
+        private const val SETTINGS_SCHEMA = 2
     }
 
     lateinit var player: ExoPlayer
@@ -33,6 +33,8 @@ class PlaybackService : MediaSessionService() {
     @Volatile private var dspConfiguration = DspConfiguration()
     @Volatile private var speed = 1f
     @Volatile private var lockPitch = true
+    private var savedShuffleEnabled = false
+    private var savedRepeatMode = Player.REPEAT_MODE_OFF
 
     override fun onCreate() {
         super.onCreate()
@@ -54,7 +56,17 @@ class PlaybackService : MediaSessionService() {
             .setAudioAttributes(androidx.media3.common.AudioAttributes.DEFAULT, true)
             .setHandleAudioBecomingNoisy(true)
             .build()
-        player.repeatMode = Player.REPEAT_MODE_OFF
+        player.shuffleModeEnabled = savedShuffleEnabled
+        player.repeatMode = savedRepeatMode
+        player.addListener(object : Player.Listener {
+            override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+                preferences.edit().putBoolean("shuffle_enabled", shuffleModeEnabled).apply()
+            }
+
+            override fun onRepeatModeChanged(repeatMode: Int) {
+                preferences.edit().putInt("repeat_mode", repeatMode).apply()
+            }
+        })
         player.playbackParameters = PlaybackParameters(speed, if (lockPitch) 1f else speed)
         val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
         val sessionActivity = launchIntent?.let {
@@ -81,6 +93,13 @@ class PlaybackService : MediaSessionService() {
                 .putInt("settings_schema", 1)
                 .apply()
         }
+        if (version < 2) {
+            preferences.edit()
+                .putBoolean("shuffle_enabled", false)
+                .putInt("repeat_mode", Player.REPEAT_MODE_OFF)
+                .putInt("settings_schema", 2)
+                .apply()
+        }
         // Preserve unknown keys if an app version newer than this one wrote the preferences.
         if (version > SETTINGS_SCHEMA) return
     }
@@ -96,6 +115,9 @@ class PlaybackService : MediaSessionService() {
         dspProcessor.setConfiguration(dspConfiguration)
         speed = preferences.getFloat("playback_speed", 1f).coerceIn(0.75f, 1.25f)
         lockPitch = preferences.getBoolean("lock_pitch", true)
+        savedShuffleEnabled = preferences.getBoolean("shuffle_enabled", false)
+        savedRepeatMode = preferences.getInt("repeat_mode", Player.REPEAT_MODE_OFF)
+            .coerceIn(Player.REPEAT_MODE_OFF, Player.REPEAT_MODE_ALL)
     }
 
     fun updateDsp(processed: Boolean, mode: String, bassTier: Int, clarity: Float, spatial: Boolean) {
@@ -124,6 +146,20 @@ class PlaybackService : MediaSessionService() {
             player.playbackParameters = PlaybackParameters(speed, if (lockPitch) 1f else speed)
         }
         preferences.edit().putFloat("playback_speed", speed).putBoolean("lock_pitch", lockPitch).apply()
+    }
+
+    fun toggleShuffle(): Boolean {
+        player.shuffleModeEnabled = !player.shuffleModeEnabled
+        return player.shuffleModeEnabled
+    }
+
+    fun cycleRepeatMode(): Int {
+        player.repeatMode = when (player.repeatMode) {
+            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+            else -> Player.REPEAT_MODE_OFF
+        }
+        return player.repeatMode
     }
 
     fun dspState(): Map<String, Any> = mapOf(
@@ -159,6 +195,8 @@ class PlaybackService : MediaSessionService() {
         val item = player.currentMediaItem
         return mapOf(
             "isPlaying" to player.isPlaying,
+            "shuffleEnabled" to player.shuffleModeEnabled,
+            "repeatMode" to player.repeatMode,
             "trackId" to (item?.mediaId ?: ""),
             "title" to (item?.mediaMetadata?.title?.toString() ?: ""),
             "artist" to (item?.mediaMetadata?.artist?.toString() ?: ""),

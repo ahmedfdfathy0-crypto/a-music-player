@@ -40,6 +40,16 @@ class MainActivity : FlutterActivity() {
                     PlaybackService.instance?.player?.let { if (it.isPlaying) it.pause() else it.play() }
                     result.success(null)
                 }
+                "toggleShuffle" -> {
+                    val service = PlaybackService.instance
+                    if (service == null) result.error("PLAYER_NOT_READY", "Audio service is starting.", null)
+                    else result.success(service.toggleShuffle())
+                }
+                "cycleRepeat" -> {
+                    val service = PlaybackService.instance
+                    if (service == null) result.error("PLAYER_NOT_READY", "Audio service is starting.", null)
+                    else result.success(service.cycleRepeatMode())
+                }
                 "seekTo" -> {
                     PlaybackService.instance?.player?.seekTo((call.arguments as? Number)?.toLong() ?: 0L)
                     result.success(null)

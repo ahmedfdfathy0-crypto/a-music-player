@@ -172,6 +172,8 @@ class _PlayerHomeState extends State<PlayerHome> {
     if (current == null) return _empty('Choose a track from your library to start listening.', Icons.headphones_rounded);
     final duration = (_state['durationMs'] as num?)?.toInt() ?? current.durationMs;
     final position = (_state['positionMs'] as num?)?.toInt() ?? 0;
+    final shuffleEnabled = _state['shuffleEnabled'] == true;
+    final repeatMode = (_state['repeatMode'] as num?)?.toInt() ?? 0;
     return SingleChildScrollView(padding: const EdgeInsets.fromLTRB(24, 24, 24, 24), child: Column(children: [
       const Align(alignment: Alignment.centerLeft, child: Text('NOW PLAYING', style: TextStyle(color: Colors.white54, fontSize: 11, fontWeight: FontWeight.w700, letterSpacing: 2))),
       const SizedBox(height: 24),
@@ -183,7 +185,13 @@ class _PlayerHomeState extends State<PlayerHome> {
       Slider(value: duration > 0 ? position.clamp(0, duration).toDouble() : 0, min: 0, max: duration > 0 ? duration.toDouble() : 1, onChanged: (v) => _control('seekTo', v.toInt())),
       Padding(padding: const EdgeInsets.symmetric(horizontal: 8), child: Row(children: [Text(_time(position), style: const TextStyle(color: Colors.white54, fontSize: 12)), const Spacer(), Text(_time(duration), style: const TextStyle(color: Colors.white54, fontSize: 12))])),
       const SizedBox(height: 10),
-      Row(mainAxisAlignment: MainAxisAlignment.center, children: [IconButton(onPressed: () => _control('previous'), icon: const Icon(Icons.skip_previous_rounded), iconSize: 38), const SizedBox(width: 20), Container(decoration: const BoxDecoration(color: _accent, shape: BoxShape.circle), child: IconButton(onPressed: () => _control('togglePlay'), icon: Icon(playing ? Icons.pause_rounded : Icons.play_arrow_rounded), iconSize: 36, color: Colors.white)), const SizedBox(width: 20), IconButton(onPressed: () => _control('next'), icon: const Icon(Icons.skip_next_rounded), iconSize: 38)]),
+      Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+        IconButton(tooltip: shuffleEnabled ? 'Shuffle on' : 'Shuffle off', visualDensity: VisualDensity.compact, onPressed: () => _control('toggleShuffle'), icon: Icon(Icons.shuffle_rounded, color: shuffleEnabled ? _accent : Colors.white60)),
+        IconButton(tooltip: 'Previous', visualDensity: VisualDensity.compact, onPressed: () => _control('previous'), icon: const Icon(Icons.skip_previous_rounded), iconSize: 34),
+        Container(decoration: const BoxDecoration(color: _accent, shape: BoxShape.circle), child: IconButton(tooltip: playing ? 'Pause' : 'Play', onPressed: () => _control('togglePlay'), icon: Icon(playing ? Icons.pause_rounded : Icons.play_arrow_rounded), iconSize: 34, color: Colors.white)),
+        IconButton(tooltip: 'Next', visualDensity: VisualDensity.compact, onPressed: () => _control('next'), icon: const Icon(Icons.skip_next_rounded), iconSize: 34),
+        IconButton(tooltip: repeatMode == 1 ? 'Repeat one' : repeatMode == 2 ? 'Repeat all' : 'Repeat off', visualDensity: VisualDensity.compact, onPressed: () => _control('cycleRepeat'), icon: Icon(repeatMode == 1 ? Icons.repeat_one_rounded : Icons.repeat_rounded, color: repeatMode == 0 ? Colors.white60 : _accent)),
+      ]),
     ]));
   }
 
