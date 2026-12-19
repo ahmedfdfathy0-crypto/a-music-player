@@ -37,8 +37,18 @@ class MainActivity : FlutterActivity() {
                     else { service.playQueue(rows, index); result.success(null) }
                 }
                 "togglePlay" -> {
-                    PlaybackService.instance?.player?.let { if (it.isPlaying) it.pause() else it.play() }
+                    PlaybackService.instance?.togglePlay()
                     result.success(null)
+                }
+                "setSleepTimer" -> {
+                    val service = PlaybackService.instance
+                    if (service == null) result.error("PLAYER_NOT_READY", "Audio service is starting.", null)
+                    else {
+                        val minutes = (call.argument<Number>("minutes") ?: 0).toInt()
+                        val endOfTrack = call.argument<Boolean>("endOfTrack") ?: false
+                        service.setSleepTimer(minutes, endOfTrack)
+                        result.success(service.playerState())
+                    }
                 }
                 "toggleShuffle" -> {
                     val service = PlaybackService.instance

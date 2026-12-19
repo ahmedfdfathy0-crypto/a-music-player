@@ -3,6 +3,9 @@ package com.a.musicplayer
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackParameters
@@ -23,6 +26,7 @@ class PlaybackService : MediaSessionService() {
             private set
         private const val PREFS = "a_settings"
         private const val SETTINGS_SCHEMA = 2
+        private const val FADE_MS = 10_000L
     }
 
     lateinit var player: ExoPlayer
@@ -35,6 +39,38 @@ class PlaybackService : MediaSessionService() {
     @Volatile private var lockPitch = true
     private var savedShuffleEnabled = false
     private var savedRepeatMode = Player.REPEAT_MODE_OFF
+
+    // Sleep timer: wall-clock deadline (timed mode) or end-of-current-track.
+    // The volume is faded linearly over the last 10 s, then playback pauses
+    // and the volume is restored so the next manual play starts at full level.
+    private val mainHandler = Handler(Looper.getMainLooper())
+    @Volatile private var sleepDeadlineMs = 0L
+    @Volatile private var sleepEndsAtTrackEnd = false
+    @Volatile private var sleepMinutes = 0
+    private val sleepTick = object : Runnable {
+        override fun run() {
+            if (!::player.isInitialized) return
+            if (sleepEndsAtTrackEnd) {
+                val duration = player.duration
+                val remaining = if (duration > 0) duration - player.currentPosition else -1L
+                if (remaining in 0..FADE_MS) {
+                    player.volume = (remaining.toFloat() / FADE_MS.toFloat()).coerceIn(0f, 1f)
+                }
+                mainHandler.postDelayed(this, 250L)
+                return
+            }
+            if (sleepDeadlineMs <= 0L) return
+            val remaining = sleepDeadlineMs - SystemClock.elapsedRealtime()
+            when {
+                remaining <= 0L -> expireSleepTimer()
+                remaining <= FADE_MS -> {
+                    player.volume = (remaining.toFloat() / FADE_MS.toFloat()).coerceIn(0f, 1f)
+                    mainHandler.postDelayed(this, 250L)
+                }
+                else -> mainHandler.postDelayed(this, 1000L)
+            }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -65,6 +101,20 @@ class PlaybackService : MediaSessionService() {
 
             override fun onRepeatModeChanged(repeatMode: Int) {
                 preferences.edit().putInt("repeat_mode", repeatMode).apply()
+            }
+
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                // End-of-track sleep timer: pause once the current track ends
+                // (transition to the next item or to the ended state).
+                if (sleepEndsAtTrackEnd && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+                    expireSleepTimer()
+                }
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (sleepEndsAtTrackEnd && playbackState == Player.STATE_ENDED) {
+                    expireSleepTimer()
+                }
             }
         })
         player.playbackParameters = PlaybackParameters(speed, if (lockPitch) 1f else speed)
@@ -162,6 +212,57 @@ class PlaybackService : MediaSessionService() {
         return player.repeatMode
     }
 
+    /**
+     * Sets or cancels the sleep timer. [minutes] <= 0 cancels.
+     * [endOfTrack] stops at the end of the current track instead of a deadline.
+     */
+    fun setSleepTimer(minutes: Int, endOfTrack: Boolean) {
+        mainHandler.removeCallbacks(sleepTick)
+        if (::player.isInitialized) player.volume = 1f
+        if (minutes <= 0 && !endOfTrack) {
+            sleepDeadlineMs = 0L
+            sleepEndsAtTrackEnd = false
+            sleepMinutes = 0
+            return
+        }
+        sleepMinutes = minutes
+        sleepEndsAtTrackEnd = endOfTrack
+        sleepDeadlineMs = if (endOfTrack) 0L
+            else SystemClock.elapsedRealtime() + minutes * 60_000L
+        mainHandler.post(sleepTick)
+    }
+
+    private fun expireSleepTimer() {
+        mainHandler.removeCallbacks(sleepTick)
+        sleepDeadlineMs = 0L
+        sleepEndsAtTrackEnd = false
+        sleepMinutes = 0
+        if (::player.isInitialized) {
+            player.pause()
+            player.volume = 1f
+        }
+    }
+
+    fun sleepRemainingMs(): Long = when {
+        sleepEndsAtTrackEnd -> {
+            if (!::player.isInitialized || player.duration <= 0) -1L
+            else (player.duration - player.currentPosition).coerceAtLeast(0L)
+        }
+        sleepDeadlineMs > 0L -> (sleepDeadlineMs - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+        else -> -1L
+    }
+
+    /** Play/pause used by the Flutter toggle: resuming restores full volume. */
+    fun togglePlay() {
+        if (!::player.isInitialized) return
+        if (player.isPlaying) {
+            player.pause()
+        } else {
+            if (player.volume < 1f) player.volume = 1f
+            player.play()
+        }
+    }
+
     fun dspState(): Map<String, Any> = mapOf(
         "processed" to dspConfiguration.processed,
         "mode" to dspConfiguration.mode,
@@ -186,6 +287,8 @@ class PlaybackService : MediaSessionService() {
                 .build()
         }
         if (items.isEmpty()) return
+        // A fresh queue starts at full volume; an active timer keeps running.
+        if (player.volume < 1f) player.volume = 1f
         player.setMediaItems(items, startIndex.coerceIn(0, items.lastIndex), 0L)
         player.prepare()
         player.play()
@@ -210,6 +313,10 @@ class PlaybackService : MediaSessionService() {
             "spatial" to dspConfiguration.spatial,
             "speed" to speed.toDouble(),
             "lockPitch" to lockPitch,
+            "sleepActive" to (sleepEndsAtTrackEnd || sleepDeadlineMs > 0L),
+            "sleepMinutes" to sleepMinutes,
+            "sleepEndsAtTrackEnd" to sleepEndsAtTrackEnd,
+            "sleepRemainingMs" to sleepRemainingMs(),
         )
     }
 
@@ -219,6 +326,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacks(sleepTick)
         instance = null
         mediaSession?.run { player.release(); release() }
         mediaSession = null

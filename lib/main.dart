@@ -217,6 +217,16 @@ class _PlayerHomeState extends State<PlayerHome> {
     } catch (_) {}
   }
 
+  Future<void> _setSleepTimer(int minutes, {bool endOfTrack = false}) async {
+    try {
+      await _channel.invokeMethod('setSleepTimer', {
+        'minutes': minutes,
+        'endOfTrack': endOfTrack,
+      });
+      await _refreshState();
+    } catch (_) {}
+  }
+
   String _time(int milliseconds) {
     final d = Duration(milliseconds: milliseconds.clamp(0, 1 << 31).toInt());
     return '${d.inMinutes}:${(d.inSeconds % 60).toString().padLeft(2, '0')}';
@@ -602,6 +612,7 @@ class _PlayerHomeState extends State<PlayerHome> {
             ),
           ),
           const SizedBox(height: 8),
+          _sleepTimerPanel(),
           const SizedBox(height: 10),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceEvenly,
@@ -660,6 +671,101 @@ class _PlayerHomeState extends State<PlayerHome> {
                 ),
               ),
             ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _sleepTimerPanel() {
+    final active = _state['sleepActive'] == true;
+    final endOfTrack = _state['sleepEndsAtTrackEnd'] == true;
+    final minutes = (_state['sleepMinutes'] as num?)?.toInt() ?? 0;
+    final remaining = (_state['sleepRemainingMs'] as num?)?.toInt() ?? -1;
+    final String status;
+    if (!active) {
+      status = 'Off';
+    } else if (endOfTrack) {
+      status = remaining >= 0
+          ? 'Ends with track · ${_time(remaining)} left'
+          : 'Ends with track';
+    } else {
+      status = remaining >= 0 ? '${_time(remaining)} left' : 'On';
+    }
+    const options = [5, 10, 15, 30, 60];
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+      decoration: BoxDecoration(
+        color: _panel,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Colors.white10),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.bedtime_outlined,
+                size: 16,
+                color: Colors.white54,
+              ),
+              const SizedBox(width: 7),
+              const Expanded(
+                child: Text(
+                  'SLEEP TIMER',
+                  style: TextStyle(
+                    color: Colors.white54,
+                    fontSize: 10,
+                    letterSpacing: 1.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              Text(
+                status,
+                style: TextStyle(
+                  color: active ? _accent : Colors.white54,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 5),
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            children: [
+              ChoiceChip(
+                label: const Text('Off'),
+                selected: !active,
+                selectedColor: const Color(0xFF35100E),
+                visualDensity: VisualDensity.compact,
+                onSelected: (_) => _setSleepTimer(0),
+              ),
+              for (final m in options)
+                ChoiceChip(
+                  label: Text('$m min'),
+                  selected: active && !endOfTrack && minutes == m,
+                  selectedColor: const Color(0xFF35100E),
+                  visualDensity: VisualDensity.compact,
+                  onSelected: (_) => _setSleepTimer(m),
+                ),
+              ChoiceChip(
+                label: const Text('End of track'),
+                selected: active && endOfTrack,
+                selectedColor: const Color(0xFF35100E),
+                visualDensity: VisualDensity.compact,
+                onSelected: (_) => _setSleepTimer(0, endOfTrack: true),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          const Text(
+            'Fades out over the last 10 seconds, then pauses.',
+            style: TextStyle(color: Colors.white38, fontSize: 10),
           ),
         ],
       ),
@@ -959,8 +1065,17 @@ class _PlayerHomeState extends State<PlayerHome> {
           'Media3 session and Android media notification.',
         ),
         _featureRow(
-          Icons.timer_outlined,
-          'Sleep timer, editing and export',
+          Icons.bedtime_outlined,
+          'Sleep timer',
+          _state['sleepActive'] == true
+              ? (_state['sleepEndsAtTrackEnd'] == true
+                    ? 'On · ends with the current track (set it from Playing).'
+                    : 'On · set it from the Playing tab.')
+              : 'Off · set it from the Playing tab.',
+        ),
+        _featureRow(
+          Icons.cut_rounded,
+          'Editing and export',
           'Not implemented in this build.',
         ),
       ],
