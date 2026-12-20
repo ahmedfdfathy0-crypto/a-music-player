@@ -73,7 +73,6 @@ class AMusicNotificationProvider(
             .setOnlyAlertOnce(true)
             .setOngoing(playing)
             .addAction(action(R.drawable.ic_shortcut_play, "السابق", 1, PlaybackService.ACTION_PREVIOUS))
-            .addAction(action(R.drawable.ic_shortcut_rewind, "‏-10 ثوانٍ", 4, PlaybackService.ACTION_REWIND))
             .addAction(
                 action(
                     if (playing) R.drawable.ic_shortcut_pause else R.drawable.ic_shortcut_play,
@@ -82,16 +81,50 @@ class AMusicNotificationProvider(
                     if (playing) PlaybackService.ACTION_PAUSE else PlaybackService.ACTION_PLAY,
                 ),
             )
-            .addAction(action(R.drawable.ic_shortcut_forward, "‏+10 ثوانٍ", 5, PlaybackService.ACTION_FORWARD))
             .addAction(action(R.drawable.ic_shortcut_play, "التالي", 3, PlaybackService.ACTION_NEXT))
+            .addAction(
+                action(
+                    if (isFavorite()) R.drawable.ic_shortcut_favorite else R.drawable.ic_shortcut_favorite_border,
+                    "المفضلة",
+                    6,
+                    PlaybackService.ACTION_FAVORITE,
+                ),
+            )
+            .addAction(action(R.drawable.ic_shortcut_close, "إغلاق", 7, PlaybackService.ACTION_CLOSE))
+        largeArtwork()?.let { builder.setLargeIcon(it) }
         if (token != null) {
             builder.setStyle(
                 Notification.MediaStyle()
                     .setMediaSession(token)
-                    .setShowActionsInCompactView(0, 2, 4),
+                    .setShowActionsInCompactView(0, 1, 2),
             )
         }
         return MediaNotification(NOTIFICATION_ID, builder.build())
+    }
+
+    private fun isFavorite(): Boolean {
+        val id = player.currentMediaItem?.mediaId ?: return false
+        val prefs = context.getSharedPreferences("a_settings", Context.MODE_PRIVATE)
+        return (prefs.getStringSet("favorites", emptySet()) ?: emptySet()).contains(id)
+    }
+
+    private fun largeArtwork(): android.graphics.Bitmap? {
+        val uri = player.currentMediaItem?.mediaMetadata?.artworkUri ?: return null
+        return try {
+            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(uri)?.use {
+                android.graphics.BitmapFactory.decodeStream(it, null, bounds)
+            }
+            if (bounds.outWidth <= 0) return null
+            var sample = 1
+            while (bounds.outWidth / sample > 512) sample *= 2
+            val options = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+            context.contentResolver.openInputStream(uri)?.use {
+                android.graphics.BitmapFactory.decodeStream(it, null, options)
+            }
+        } catch (_: Exception) {
+            null
+        }
     }
 
     override fun handleCustomCommand(session: MediaSession, action: String, extras: Bundle): Boolean = false

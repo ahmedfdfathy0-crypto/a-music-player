@@ -37,6 +37,8 @@ class PlaybackService : MediaSessionService() {
         const val ACTION_PAUSE = "com.a.musicplayer.action.PAUSE"
         const val ACTION_NEXT = "com.a.musicplayer.action.NEXT"
         const val ACTION_REWIND = "com.a.musicplayer.action.REWIND"
+        const val ACTION_FAVORITE = "com.a.musicplayer.action.FAVORITE"
+        const val ACTION_CLOSE = "com.a.musicplayer.action.CLOSE"
         const val ACTION_FORWARD = "com.a.musicplayer.action.FORWARD"
         const val ACTION_PREVIOUS = "com.a.musicplayer.action.PREVIOUS"
         const val ACTION_OPEN_AUDIO = "com.a.musicplayer.action.OPEN_AUDIO"
@@ -208,6 +210,11 @@ class PlaybackService : MediaSessionService() {
             ACTION_PAUSE -> if (player.isPlaying) togglePlay()
             ACTION_NEXT -> player.seekToNextMediaItem()
             ACTION_REWIND -> player.seekBack()
+            ACTION_FAVORITE -> toggleFavorite()
+            ACTION_CLOSE -> {
+                player.stop()
+                stopSelf()
+            }
             ACTION_FORWARD -> player.seekForward()
             ACTION_PREVIOUS -> player.seekToPreviousMediaItem()
             ACTION_OPEN_AUDIO, Intent.ACTION_VIEW -> intent.data?.let { playSingle(it) }
@@ -443,6 +450,21 @@ class PlaybackService : MediaSessionService() {
         )
     }
 
+    fun isCurrentFavorite(): Boolean {
+        if (!::player.isInitialized) return false
+        val id = player.currentMediaItem?.mediaId ?: return false
+        return (preferences.getStringSet("favorites", emptySet()) ?: emptySet()).contains(id)
+    }
+
+    fun toggleFavorite() {
+        if (!::player.isInitialized) return
+        val id = player.currentMediaItem?.mediaId ?: return
+        val favorites = HashSet(preferences.getStringSet("favorites", emptySet()) ?: emptySet())
+        if (!favorites.remove(id)) favorites.add(id)
+        preferences.edit().putStringSet("favorites", favorites).apply()
+        refreshNotification()
+    }
+
     fun refreshNotification() {
         mediaSession?.let { onUpdateNotification(it) }
     }
@@ -538,10 +560,18 @@ class PlaybackService : MediaSessionService() {
             .setArtist(row["artist"] as? String ?: "Unknown artist")
             .setAlbumTitle(row["album"] as? String ?: "")
             .build()
+        val albumId = (row["albumId"] as? Number)?.toLong() ?: -1L
+        val withArt = if (albumId > 0) {
+            metadata.buildUpon()
+                .setArtworkUri(android.net.Uri.parse("content://media/external/audio/albumart/$albumId"))
+                .build()
+        } else {
+            metadata
+        }
         return MediaItem.Builder()
             .setMediaId(row["id"] as? String ?: row["uri"] as? String ?: "")
             .setUri(row["uri"] as? String ?: "")
-            .setMediaMetadata(metadata)
+            .setMediaMetadata(withArt)
             .build()
     }
 
