@@ -228,6 +228,7 @@ class MainActivity : FlutterActivity() {
                     (args["pureBlack"] as? Boolean)?.let { editor.putBoolean("theme_pure_black", it) }
                     (args["sortMode"] as? Number)?.let { editor.putInt("sort_mode", it.toInt()) }
                     (args["includeVideos"] as? Boolean)?.let { editor.putBoolean("include_videos", it) }
+                    (args["fontScale"] as? Number)?.let { editor.putFloat("font_scale", it.toFloat()) }
                     (args["language"] as? String)?.let {
                         editor.putString("ui_language", if (it == "ar") "ar" else "en")
                     }
@@ -306,6 +307,7 @@ class MainActivity : FlutterActivity() {
         "sortMode" to prefs.getInt("sort_mode", 0),
         "language" to (prefs.getString("ui_language", "en") ?: "en"),
         "includeVideos" to prefs.getBoolean("include_videos", false),
+        "fontScale" to prefs.getFloat("font_scale", 1f).toDouble(),
         "favorites" to (prefs.getStringSet("favorites", emptySet()) ?: emptySet()).toList(),
     )
 

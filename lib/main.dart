@@ -13,7 +13,7 @@ const _panelHigh = Color(0xFF181818);
 const _playerChannel = MethodChannel('com.a.musicplayer/player');
 const _dspChannel = MethodChannel('com.a.musicplayer/dsp');
 const _settingsChannel = MethodChannel('com.a.musicplayer/settings');
-const _appVersion = '0.14.0';
+const _appVersion = '0.15.0';
 const _repoUrl = 'https://github.com/ahmedfdfathy0-crypto/a-music-player';
 const _instagramUrl = 'https://www.instagram.com/ahm._x8?fqnt=Z2gwZHdpMXloaThj';
 
@@ -31,6 +31,7 @@ class AppSettings {
     this.sortMode = 0,
     this.language = 'en',
     this.includeVideos = false,
+    this.fontScale = 1.0,
     this.favorites = const <String>{},
   });
 
@@ -40,6 +41,7 @@ class AppSettings {
   final int sortMode;
   final String language;
   final bool includeVideos;
+  final double fontScale;
   final Set<String> favorites;
 
   static const accents = <Color>[
@@ -65,6 +67,7 @@ class AppSettings {
     int? sortMode,
     String? language,
     bool? includeVideos,
+    double? fontScale,
     Set<String>? favorites,
   }) => AppSettings(
     accentIndex: accentIndex ?? this.accentIndex,
@@ -73,6 +76,7 @@ class AppSettings {
     sortMode: sortMode ?? this.sortMode,
     language: language ?? this.language,
     includeVideos: includeVideos ?? this.includeVideos,
+    fontScale: fontScale ?? this.fontScale,
     favorites: favorites ?? this.favorites,
   );
 
@@ -83,6 +87,7 @@ class AppSettings {
     sortMode: (map['sortMode'] as num?)?.toInt() ?? 0,
     language: '${map['language'] ?? 'en'}' == 'ar' ? 'ar' : 'en',
     includeVideos: map['includeVideos'] == true,
+    fontScale: ((map['fontScale'] as num?)?.toDouble() ?? 1.0).clamp(0.85, 1.4),
     favorites: ((map['favorites'] as List?) ?? const [])
         .map((e) => '$e')
         .toSet(),
@@ -95,6 +100,7 @@ class AppSettings {
     'sortMode': sortMode,
     'language': language,
     'includeVideos': includeVideos,
+    'fontScale': fontScale,
     'favorites': favorites.toList(),
   };
 }
@@ -189,7 +195,12 @@ class _AMusicAppState extends State<AMusicApp> {
       textDirection: _settings.value.language == 'ar'
           ? TextDirection.rtl
           : TextDirection.ltr,
-      child: child ?? const SizedBox.shrink(),
+      child: MediaQuery(
+        data: MediaQuery.of(context).copyWith(
+          textScaler: TextScaler.linear(_settings.value.fontScale),
+        ),
+        child: child ?? const SizedBox.shrink(),
+      ),
     ),
     home: PlayerHome(settings: _settings),
   );
@@ -648,6 +659,13 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
   }
 
   static const _sortNames = ['Title', 'Artist', 'Album', 'Longest', 'Newest'];
+  static const _themePresets = <String, List<double>>{
+    'OLED Black': [0, 0, 1],
+    'Crimson': [0, .45, 0],
+    'Scarlet': [1, .55, 0],
+    'Ember': [2, .4, 0],
+    'Midnight': [6, .3, 0],
+  };
 
   // -- build ---------------------------------------------------------------
 
@@ -1527,6 +1545,20 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     ),
   );
 
+  Future<void> _exportM3u() async {
+    final tracks = _visible;
+    if (tracks.isEmpty) return;
+    final buffer = StringBuffer('#EXTM3U\n');
+    for (final t in tracks) {
+      final seconds = (t.durationMs / 1000).round();
+      buffer.writeln('#EXTINF:$seconds,${t.artist} - ${t.title}');
+      buffer.writeln(t.uri);
+    }
+    try {
+      await _settingsChannel.invokeMethod('shareText', buffer.toString());
+    } catch (_) {}
+  }
+
   Future<void> _openQueue() async {
     await showModalBottomSheet<void>(
       context: context,
@@ -2306,6 +2338,44 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               1,
               (v) => _updateSettings(_settings.copyWith(blend: v)),
             ),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                for (final preset in _themePresets.entries)
+                  ActionChip(
+                    label: Text(_t(preset.key)),
+                    onPressed: () => _updateSettings(
+                      _settings.copyWith(
+                        accentIndex: preset.value[0].toInt(),
+                        blend: preset.value[1],
+                        pureBlack: preset.value[2] == 1,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Text(_t('TEXT SIZE'), style: const TextStyle(color: Colors.white54, fontSize: 10, letterSpacing: 1.4, fontWeight: FontWeight.w700)),
+                const Spacer(),
+                SegmentedButton<double>(
+                  segments: const [
+                    ButtonSegment(value: .9, label: Text('90%')),
+                    ButtonSegment(value: 1.0, label: Text('100%')),
+                    ButtonSegment(value: 1.15, label: Text('115%')),
+                  ],
+                  selected: {(_settings.fontScale * 20).round() / 20},
+                  style: SegmentedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    selectedBackgroundColor: accent.withValues(alpha: .22),
+                  ),
+                  onSelectionChanged: (v) =>
+                      _updateSettings(_settings.copyWith(fontScale: v.first)),
+                ),
+              ],
+            ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: Text(_t('TV layout'), style: const TextStyle(fontSize: 13)),
@@ -2397,6 +2467,15 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                     onPressed: () => _loadLibrary(force: true),
                     icon: const Icon(Icons.refresh_rounded, size: 17),
                     label: Text(_t('Rescan')),
+                    style: OutlinedButton.styleFrom(foregroundColor: Colors.white70, side: const BorderSide(color: Colors.white24)),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () => _exportM3u(),
+                    icon: const Icon(Icons.playlist_add_check_rounded, size: 17),
+                    label: Text(_t('Export M3U')),
                     style: OutlinedButton.styleFrom(foregroundColor: Colors.white70, side: const BorderSide(color: Colors.white24)),
                   ),
                 ),
@@ -3020,6 +3099,13 @@ const _arabic = <String, String>{
   'Include videos (audio only)': 'ضمّن الفيديوهات (صوت فقط)',
   'Lists video files and plays only their audio': 'يعرض ملفات الفيديو ويشغّل صوتها فقط',
   'Open on YouTube': 'افتح على YouTube',
+  'TEXT SIZE': 'حجم الخط',
+  'Export M3U': 'تصدير M3U',
+  'OLED Black': 'أسود OLED',
+  'Crimson': 'قرمزي',
+  'Scarlet': 'مشرق',
+  'Ember': 'جمرة',
+  'Midnight': 'منتصف الليل',
   'TV layout': 'تخطيط التلفاز',
   'Big buttons and remote-friendly navigation': 'أزرار كبيرة وتنقل مناسب للريموت',
   'A-B LOOP': 'تكرار A-B',
