@@ -61,6 +61,47 @@ class PlaybackService : MediaSessionService() {
     @Volatile private var lockPitch = true
     @Volatile private var lastError: String? = null
     private var lastFailedMediaId: String? = null
+    private var resumeAfterDisconnect = false
+
+    // Resumes playback when the headset is plugged back in or Bluetooth reconnects.
+    private val deviceReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context?, intent: android.content.Intent?) {
+            when (intent?.action) {
+                android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY ->
+                    resumeAfterDisconnect = ::player.isInitialized && player.isPlaying
+                android.media.AudioManager.ACTION_HEADSET_PLUG -> {
+                    val plugged = intent.getIntExtra("state", 0) == 1
+                    if (plugged) resumeIfNeeded() else resumeAfterDisconnect = ::player.isInitialized && player.isPlaying
+                }
+                android.bluetooth.BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED -> {
+                    val state = intent.getIntExtra(android.bluetooth.BluetoothProfile.EXTRA_STATE, -1)
+                    if (state == android.bluetooth.BluetoothProfile.STATE_CONNECTED) resumeIfNeeded()
+                }
+            }
+        }
+    }
+
+    private fun resumeIfNeeded() {
+        if (!resumeAfterDisconnect) return
+        resumeAfterDisconnect = false
+        if (::player.isInitialized && !player.isPlaying) player.play()
+    }
+
+    private fun registerDeviceReceiver() {
+        val filter = android.content.IntentFilter().apply {
+            addAction(android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+            addAction(android.media.AudioManager.ACTION_HEADSET_PLUG)
+            if (android.os.Build.VERSION.SDK_INT < 31 ||
+                checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            ) {
+                addAction(android.bluetooth.BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED)
+            }
+        }
+        androidx.core.content.ContextCompat.registerReceiver(
+            this, deviceReceiver, filter,
+            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+    }
 
     // A-B repeat: loops the current track between two positions.
     @Volatile private var abA = -1L
@@ -204,6 +245,7 @@ class PlaybackService : MediaSessionService() {
             .apply { if (sessionActivity != null) setSessionActivity(sessionActivity) }
             .build()
         restoreQueue()
+        registerDeviceReceiver()
         remoteServer = RemoteServer(8737, this).also { it.start() }
         mainHandler.postDelayed(saveTick, 5000L)
     }
@@ -789,6 +831,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        try { unregisterReceiver(deviceReceiver) } catch (_: Exception) {}
         remoteServer?.stop()
         mainHandler.removeCallbacks(abTick)
         mainHandler.removeCallbacks(sleepTick)
