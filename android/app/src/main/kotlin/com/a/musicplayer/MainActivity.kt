@@ -106,7 +106,10 @@ class MainActivity : FlutterActivity() {
                 "previous" -> { PlaybackService.instance?.player?.seekToPreviousMediaItem(); result.success(null) }
                 "getAlbumArt" -> {
                     val albumId = (call.argument<Number>("albumId") ?: -1).toLong()
-                    result.success(readAlbumArt(albumId))
+                    Thread {
+                        val bytes = readAlbumArt(albumId)
+                        runOnUiThread { result.success(bytes) }
+                    }.start()
                 }
                 "getQueue" -> result.success(PlaybackService.instance?.queueSnapshot() ?: emptyList<Map<String, Any?>>())
                 "jumpTo" -> {
@@ -164,7 +167,7 @@ class MainActivity : FlutterActivity() {
                             eqEnabled = args["eqEnabled"] as? Boolean ?: current["eqEnabled"] as Boolean,
                             eqGains = (args["eqGains"] as? List<*>)?.map { (it as? Number)?.toFloat() ?: 0f }
                                 ?: current["eqGains"] as List<Float>,
-                            eqPreamp = (args["eqPreamp"] as? Number)?.toFloat() ?: current["eqPreamp"] as Float,
+                            eqPreamp = (args["eqPreamp"] as? Number)?.toFloat() ?: (current["eqPreamp"] as Double).toFloat(),
                             resample96k = args["resample96k"] as? Boolean ?: current["resample96k"] as Boolean,
                             upmix71 = args["upmix71"] as? Boolean ?: current["upmix71"] as Boolean,
                             bassMono = args["bassMono"] as? Boolean ?: current["bassMono"] as Boolean,

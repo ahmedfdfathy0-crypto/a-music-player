@@ -12,8 +12,9 @@ const _panelHigh = Color(0xFF181818);
 const _playerChannel = MethodChannel('com.a.musicplayer/player');
 const _dspChannel = MethodChannel('com.a.musicplayer/dsp');
 const _settingsChannel = MethodChannel('com.a.musicplayer/settings');
-const _appVersion = '0.10.0';
+const _appVersion = '0.10.1';
 const _repoUrl = 'https://github.com/ahmedfdfathy0-crypto/a-music-player';
+const _instagramUrl = 'https://www.instagram.com/ahm._x8?fqnt=Z2gwZHdpMXloaThj';
 
 void main() => runApp(const AMusicApp());
 
@@ -546,7 +547,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     final key = '$albumId';
     final existing = _artCache[key];
     if (existing != null) return existing;
-    if (_artCache.length > 240) _artCache.clear();
+    if (_artCache.length > 80) _artCache.clear();
     final future = () async {
       if (albumId <= 0) return null;
       try {
@@ -2234,6 +2235,39 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               ],
             ),
             const SizedBox(height: 8),
+            Row(
+              children: [
+                const CircleAvatar(
+                  radius: 14,
+                  backgroundColor: Color(0xFF2A0B0A),
+                  child: Text(
+                    'A',
+                    style: TextStyle(color: Color(0xFFE10600), fontWeight: FontWeight.w800, fontSize: 13),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(_t('Developer'), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                      const Text('Ahmed', style: TextStyle(fontSize: 11, color: Colors.white54)),
+                    ],
+                  ),
+                ),
+                TextButton.icon(
+                  onPressed: () async {
+                    try {
+                      await _settingsChannel.invokeMethod('openUrl', _instagramUrl);
+                    } catch (_) {}
+                  },
+                  icon: const Icon(Icons.camera_alt_outlined, size: 16),
+                  label: const Text('Instagram'),
+                  style: TextButton.styleFrom(foregroundColor: accent),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
             Text(
               'Package com.a.musicplayer · signed with the same release key across updates.',
               style: TextStyle(color: Colors.white38, fontSize: 10, height: 1.4),
@@ -2634,6 +2668,7 @@ const _arabic = <String, String>{
   'Next': 'التالي',
   'Duration': 'المدة',
   'Close': 'إغلاق',
+  'Developer': 'المطوّر',
 };
 
 // ---------------------------------------------------------------------------

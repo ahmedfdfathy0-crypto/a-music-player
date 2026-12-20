@@ -2,6 +2,8 @@
 
 مشغّل موسيقى Flutter بواجهة OLED سوداء وشعار A أحمر، مع خدمة تشغيل Android أصلية مبنية على Media3/ExoPlayer. معرّف الحزمة ثابت: `com.a.musicplayer`.
 
+المطوّر: **Ahmed** · Instagram: [ahm._x8](https://www.instagram.com/ahm._x8) · الكود: [a-music-player](https://github.com/ahmedfdfathy0-crypto/a-music-player).
+
 ## إصدارات APK التي بُنيت
 
 | المرحلة | الإصدار | ما تتضمنه | حالة البناء |

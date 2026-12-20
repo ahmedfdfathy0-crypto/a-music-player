@@ -48,6 +48,7 @@ class PlaybackService : MediaSessionService() {
     @Volatile private var speed = 1f
     @Volatile private var lockPitch = true
     @Volatile private var lastError: String? = null
+    private var lastFailedMediaId: String? = null
     private var savedShuffleEnabled = false
     private var savedRepeatMode = Player.REPEAT_MODE_OFF
 
@@ -133,7 +134,10 @@ class PlaybackService : MediaSessionService() {
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_READY) lastError = null
+                if (playbackState == Player.STATE_READY) {
+                    lastError = null
+                    lastFailedMediaId = null
+                }
                 if (sleepEndsAtTrackEnd && playbackState == Player.STATE_ENDED) {
                     expireSleepTimer()
                 }
@@ -141,6 +145,13 @@ class PlaybackService : MediaSessionService() {
 
             override fun onPlayerError(error: PlaybackException) {
                 lastError = error.message ?: error.errorCodeName
+                val failedId = player.currentMediaItem?.mediaId
+                // If the same item keeps failing, stop instead of looping forever.
+                if (failedId != null && failedId == lastFailedMediaId) {
+                    player.pause()
+                    return
+                }
+                lastFailedMediaId = failedId
                 // A broken item should not kill the whole queue: skip ahead once.
                 if (player.hasNextMediaItem()) {
                     player.seekToNextMediaItem()
