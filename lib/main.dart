@@ -13,7 +13,7 @@ const _panelHigh = Color(0xFF181818);
 const _playerChannel = MethodChannel('com.a.musicplayer/player');
 const _dspChannel = MethodChannel('com.a.musicplayer/dsp');
 const _settingsChannel = MethodChannel('com.a.musicplayer/settings');
-const _appVersion = '0.19.0';
+const _appVersion = '0.20.0';
 const _repoUrl = 'https://github.com/ahmedfdfathy0-crypto/a-music-player';
 const _instagramUrl = 'https://www.instagram.com/ahm._x8?fqnt=Z2gwZHdpMXloaThj';
 
@@ -53,9 +53,23 @@ class AppSettings {
     Color(0xFFB388FF), // violet
     Color(0xFF00E5FF), // cyan
     Color(0xFFFFB300), // amber
+    Color(0xFF00C853), // emerald
+    Color(0xFFAEEA00), // lime
+    Color(0xFFFFD600), // gold
+    Color(0xFFFF9100), // tangerine
+    Color(0xFF1DE9B6), // teal
+    Color(0xFF2979FF), // ocean
+    Color(0xFF536DFE), // indigo
+    Color(0xFFAA00FF), // purple
+    Color(0xFFFF4081), // pink
+    Color(0xFFB0BEC5), // ice
+    Color(0xFFFFFFFF), // snow
+    Color(0xFFFF7043), // sunset
   ];
   static const accentNames = <String>[
     'A Red', 'Scarlet', 'Ember', 'Rose', 'Magenta', 'Violet', 'Cyan', 'Amber',
+    'Emerald', 'Lime', 'Gold', 'Tangerine', 'Teal', 'Ocean', 'Indigo', 'Purple',
+    'Pink', 'Ice', 'Snow', 'Sunset',
   ];
 
   Color get accent => accents[accentIndex.clamp(0, accents.length - 1)];
@@ -364,6 +378,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _startTicker();
     _loadTvMode();
+    _silentUpdateCheck();
   }
 
   Future<void> _loadTvMode() async {
@@ -469,6 +484,85 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
         _playCounts = counts.map((k, v) => MapEntry(k, (v as num).toInt()));
       });
     } catch (_) {}
+  }
+
+  Future<Map<String, dynamic>?> _checkForUpdates() async {
+    try {
+      return await _settingsChannel.invokeMapMethod<String, dynamic>('checkForUpdates');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  bool _isNewer(String latest, String current) {
+    final a = latest.split('.').map((e) => int.tryParse(e) ?? 0).toList();
+    final b = current.split('.').map((e) => int.tryParse(e) ?? 0).toList();
+    for (var i = 0; i < 3; i++) {
+      final x = i < a.length ? a[i] : 0;
+      final y = i < b.length ? b[i] : 0;
+      if (x != y) return x > y;
+    }
+    return false;
+  }
+
+  Future<void> _showUpdateCheck() async {
+    final info = await _checkForUpdates();
+    if (!mounted) return;
+    final latest = '${info?['latest'] ?? ''}'.replaceFirst(RegExp(r'^v'), '');
+    if (info == null || info['error'] != null || latest.isEmpty) {
+      _reportError(_t('Could not check for updates; opening GitHub.'));
+      try {
+        await _settingsChannel.invokeMethod('openUrl', '$_repoUrl/releases/latest');
+      } catch (_) {}
+      return;
+    }
+    final hasNew = _isNewer(latest, _appVersion);
+    await showDialog<void>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        backgroundColor: _panel,
+        title: Text(hasNew ? _t('Update available') : _t('Up to date')),
+        content: Text(
+          hasNew ? 'v$_appVersion → v$latest' : 'v$_appVersion',
+          style: const TextStyle(color: Colors.white70),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialog).pop(),
+            child: Text(_t('Later')),
+          ),
+          if (hasNew)
+            TextButton(
+              onPressed: () {
+                Navigator.of(dialog).pop();
+                _settingsChannel.invokeMethod('openUrl', '${info['url']}').catchError((_) => null);
+              },
+              child: Text(_t('Download')),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _silentUpdateCheck() async {
+    await Future<void>.delayed(const Duration(seconds: 4));
+    if (!mounted) return;
+    final info = await _checkForUpdates();
+    if (!mounted || info == null || info['error'] != null) return;
+    final latest = '${info['latest'] ?? ''}'.replaceFirst(RegExp(r'^v'), '');
+    if (latest.isEmpty || !_isNewer(latest, _appVersion)) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(
+        content: Text('${_t('Update available')}: v$latest'),
+        behavior: SnackBarBehavior.floating,
+        action: SnackBarAction(
+          label: _t('Download'),
+          onPressed: () {
+            _settingsChannel.invokeMethod('openUrl', '${info['url']}').catchError((_) => null);
+          },
+        ),
+      ),
+    );
   }
 
   Future<void> _refreshDsp() async {
@@ -684,7 +778,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
           titleSpacing: 20,
           title: Row(
             children: [
-              const _Logo(size: 30),
+              _Logo(size: 30, glow: _state['isPlaying'] == true),
               const SizedBox(width: 11),
               Text(
                 'A',
@@ -2576,11 +2670,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                 style: const TextStyle(fontSize: 11, color: Colors.white54),
               ),
               trailing: const Icon(Icons.open_in_new_rounded, size: 15, color: Colors.white54),
-              onTap: () async {
-                try {
-                  await _settingsChannel.invokeMethod('openUrl', '$_repoUrl/releases/latest');
-                } catch (_) {}
-              },
+              onTap: _showUpdateCheck,
             ),
             const SizedBox(height: 10),
             Row(
@@ -2914,11 +3004,29 @@ class _PulseDotState extends State<_PulseDot> with SingleTickerProviderStateMixi
 }
 
 class _Logo extends StatelessWidget {
-  const _Logo({this.size = 48});
+  const _Logo({this.size = 48, this.glow = false});
   final double size;
+  final bool glow;
+
   @override
-  Widget build(BuildContext context) =>
-      CustomPaint(size: Size.square(size), painter: _LogoPainter());
+  Widget build(BuildContext context) => AnimatedContainer(
+    duration: const Duration(milliseconds: 450),
+    width: size,
+    height: size,
+    decoration: glow
+        ? BoxDecoration(
+            shape: BoxShape.circle,
+            boxShadow: [
+              BoxShadow(
+                color: const Color(0xFFE10600).withValues(alpha: .35),
+                blurRadius: size * .5,
+                spreadRadius: size * .08,
+              ),
+            ],
+          )
+        : null,
+    child: CustomPaint(size: Size.square(size), painter: _LogoPainter()),
+  );
 }
 
 class _LogoPainter extends CustomPainter {
@@ -3099,6 +3207,11 @@ const _arabic = <String, String>{
   'Format': 'الصيغة',
   'Newest': 'الأحدث',
   'Next': 'التالي',
+  'Update available': 'يوجد تحديث',
+  'Up to date': 'أنت على آخر إصدار',
+  'Later': 'لاحقًا',
+  'Download': 'تنزيل',
+  'Could not check for updates; opening GitHub.': 'تعذّر فحص التحديثات؛ سأفتح GitHub.',
   'Duration': 'المدة',
   'Close': 'إغلاق',
   'Developer': 'المطوّر',

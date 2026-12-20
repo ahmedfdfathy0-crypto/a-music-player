@@ -153,6 +153,10 @@ class MainActivity : FlutterActivity() {
                     PlaybackService.instance?.clearQueue()
                     result.success(null)
                 }
+                "checkForUpdates" -> Thread {
+                    val info = fetchLatestRelease()
+                    runOnUiThread { result.success(info) }
+                }.start()
                 "getCrashLog" -> result.success(
                     try { File(filesDir, "crash.log").takeIf { it.exists() }?.readText() } catch (e: Exception) { null },
                 )
@@ -290,6 +294,28 @@ class MainActivity : FlutterActivity() {
                 }
                 else -> result.notImplemented()
             }
+        }
+    }
+
+    /** Latest GitHub release (the repository is public, no token needed). */
+    private fun fetchLatestRelease(): Map<String, Any?> {
+        return try {
+            val conn = java.net.URL(
+                "https://api.github.com/repos/ahmedfdfathy0-crypto/a-music-player/releases/latest",
+            ).openConnection() as java.net.HttpURLConnection
+            conn.setRequestProperty("Accept", "application/vnd.github+json")
+            conn.setRequestProperty("User-Agent", "A-Music-Player")
+            conn.connectTimeout = 8000
+            conn.readTimeout = 8000
+            if (conn.responseCode != 200) return mapOf("error" to "HTTP ${conn.responseCode}")
+            val json = JSONObject(conn.inputStream.bufferedReader().readText())
+            mapOf(
+                "latest" to json.optString("tag_name"),
+                "url" to json.optString("html_url"),
+                "notes" to json.optString("body"),
+            )
+        } catch (e: Exception) {
+            mapOf("error" to (e.message ?: "network"))
         }
     }
 

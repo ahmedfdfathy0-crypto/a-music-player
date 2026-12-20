@@ -34,6 +34,9 @@ class AMusicNotificationProvider(
         private val ACCENTS = intArrayOf(
             0xFFE10600.toInt(), 0xFFFF3B30.toInt(), 0xFFFF6B00.toInt(), 0xFFFF1744.toInt(),
             0xFFE91E63.toInt(), 0xFFB388FF.toInt(), 0xFF00E5FF.toInt(), 0xFFFFB300.toInt(),
+            0xFF00C853.toInt(), 0xFFAEEA00.toInt(), 0xFFFFD600.toInt(), 0xFFFF9100.toInt(),
+            0xFF1DE9B6.toInt(), 0xFF2979FF.toInt(), 0xFF536DFE.toInt(), 0xFFAA00FF.toInt(),
+            0xFFFF4081.toInt(), 0xFFB0BEC5.toInt(), 0xFFFFFFFF.toInt(), 0xFFFF7043.toInt(),
         )
 
         fun accentColor(context: Context): Int {
