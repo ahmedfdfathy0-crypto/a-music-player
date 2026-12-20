@@ -13,7 +13,7 @@ const _panelHigh = Color(0xFF181818);
 const _playerChannel = MethodChannel('com.a.musicplayer/player');
 const _dspChannel = MethodChannel('com.a.musicplayer/dsp');
 const _settingsChannel = MethodChannel('com.a.musicplayer/settings');
-const _appVersion = '0.12.0';
+const _appVersion = '0.12.1';
 const _repoUrl = 'https://github.com/ahmedfdfathy0-crypto/a-music-player';
 const _instagramUrl = 'https://www.instagram.com/ahm._x8?fqnt=Z2gwZHdpMXloaThj';
 
@@ -2103,14 +2103,17 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     ],
   );
 
-  Widget _card({required List<Widget> children}) => Container(
-    padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
-    decoration: BoxDecoration(
-      color: _panel,
+  Widget _card({required List<Widget> children}) => Material(
+    color: _panel,
+    clipBehavior: Clip.antiAlias,
+    shape: RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(18),
-      border: Border.all(color: Colors.white10),
+      side: const BorderSide(color: Colors.white10),
     ),
-    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children),
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children),
+    ),
   );
 
   // -- settings ------------------------------------------------------------
