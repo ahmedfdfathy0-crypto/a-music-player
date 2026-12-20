@@ -13,7 +13,7 @@ const _panelHigh = Color(0xFF181818);
 const _playerChannel = MethodChannel('com.a.musicplayer/player');
 const _dspChannel = MethodChannel('com.a.musicplayer/dsp');
 const _settingsChannel = MethodChannel('com.a.musicplayer/settings');
-const _appVersion = '0.12.1';
+const _appVersion = '0.13.0';
 const _repoUrl = 'https://github.com/ahmedfdfathy0-crypto/a-music-player';
 const _instagramUrl = 'https://www.instagram.com/ahm._x8?fqnt=Z2gwZHdpMXloaThj';
 
@@ -300,6 +300,8 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
   List<Track> _tracks = [];
   Map<dynamic, dynamic> _state = {};
   int _tab = 0;
+  bool _isTv = false;
+  bool? _tvOverride;
   bool _loading = true;
   String? _error;
   String? _lastPlayerError;
@@ -343,6 +345,14 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     _refreshDsp();
     WidgetsBinding.instance.addObserver(this);
     _startTicker();
+    _loadTvMode();
+  }
+
+  Future<void> _loadTvMode() async {
+    try {
+      final tv = await _settingsChannel.invokeMethod<bool>('isTelevision');
+      if (mounted && tv != null) setState(() => _isTv = tv);
+    } catch (_) {}
   }
 
   void _startTicker() {
@@ -674,7 +684,8 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
           ),
         ),
         body: SafeArea(
-          child: Column(
+          child: _withTvShell(
+            Column(
             children: [
               if (current != null && _tab != 1) _island(current, playing),
               Expanded(
@@ -708,8 +719,9 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               if (current != null) _miniPlayer(current, playing),
             ],
           ),
+          ),
         ),
-        bottomNavigationBar: NavigationBar(
+        bottomNavigationBar: (_tvOverride ?? _isTv) ? null : NavigationBar(
           height: 66,
           backgroundColor: Colors.black,
           indicatorColor: accent.withValues(alpha: .16),
@@ -740,6 +752,105 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               label: _t('Settings'),
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  // -- TV shell ------------------------------------------------------------
+
+  Widget _withTvShell(Widget content) {
+    final isTv = _tvOverride ?? _isTv;
+    if (!isTv) return content;
+    final accent = _settings.accent;
+    return Shortcuts(
+      shortcuts: const {
+        SingleActivator(LogicalKeyboardKey.space): _TogglePlayIntent(),
+        SingleActivator(LogicalKeyboardKey.mediaPlayPause): _TogglePlayIntent(),
+        SingleActivator(LogicalKeyboardKey.mediaTrackNext): _NextIntent(),
+        SingleActivator(LogicalKeyboardKey.mediaTrackPrevious): _PreviousIntent(),
+      },
+      child: Actions(
+        actions: {
+          _TogglePlayIntent: CallbackAction<_TogglePlayIntent>(
+            onInvoke: (_) {
+              _control('togglePlay');
+              return null;
+            },
+          ),
+          _NextIntent: CallbackAction<_NextIntent>(
+            onInvoke: (_) {
+              _control('next');
+              return null;
+            },
+          ),
+          _PreviousIntent: CallbackAction<_PreviousIntent>(
+            onInvoke: (_) {
+              _control('previous');
+              return null;
+            },
+          ),
+        },
+        child: Focus(
+          autofocus: true,
+          child: Row(
+            children: [
+              NavigationRail(
+                extended: true,
+                backgroundColor: Colors.black,
+                selectedIndex: _tab,
+                indicatorColor: accent.withValues(alpha: .18),
+                leading: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 18),
+                  child: Row(
+                    children: [
+                      const _Logo(size: 34),
+                      const SizedBox(width: 10),
+                      const Text(
+                        'A',
+                        style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, letterSpacing: 2),
+                      ),
+                    ],
+                  ),
+                ),
+                onDestinationSelected: (i) {
+                  setState(() => _tab = i);
+                  if (i == 2) _refreshDsp();
+                },
+                destinations: [
+                  NavigationRailDestination(
+                    icon: const Icon(Icons.library_music_outlined),
+                    selectedIcon: const Icon(Icons.library_music),
+                    label: Text(_t('Library')),
+                  ),
+                  NavigationRailDestination(
+                    icon: const Icon(Icons.album_outlined),
+                    selectedIcon: const Icon(Icons.album),
+                    label: Text(_t('Playing')),
+                  ),
+                  NavigationRailDestination(
+                    icon: const Icon(Icons.graphic_eq_outlined),
+                    selectedIcon: const Icon(Icons.graphic_eq),
+                    label: Text(_t('Sound')),
+                  ),
+                  NavigationRailDestination(
+                    icon: const Icon(Icons.tune_outlined),
+                    selectedIcon: const Icon(Icons.tune),
+                    label: Text(_t('Settings')),
+                  ),
+                ],
+              ),
+              const VerticalDivider(width: 1, color: Colors.white12),
+              Expanded(
+                child: MediaQuery(
+                  data: MediaQuery.of(context).copyWith(
+                    textScaler: const TextScaler.linear(1.12),
+                  ),
+                  child: content,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -2178,6 +2289,16 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
             ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
+              title: Text(_t('TV layout'), style: const TextStyle(fontSize: 13)),
+              subtitle: Text(
+                _t('Big buttons and remote-friendly navigation'),
+                style: const TextStyle(fontSize: 11, color: Colors.white54),
+              ),
+              value: _tvOverride ?? _isTv,
+              onChanged: (v) => setState(() => _tvOverride = v),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
               title: Text(_t('Pure OLED black'), style: TextStyle(fontSize: 13)),
               subtitle: Text(
                 _t('No gradient tint; saves power on OLED screens'),
@@ -2864,6 +2985,8 @@ const _arabic = <String, String>{
   'Duration': 'المدة',
   'Close': 'إغلاق',
   'Developer': 'المطوّر',
+  'TV layout': 'تخطيط التلفاز',
+  'Big buttons and remote-friendly navigation': 'أزرار كبيرة وتنقل مناسب للريموت',
   'A-B LOOP': 'تكرار A-B',
   'Set A': 'تحديد A',
   'Set B': 'تحديد B',
@@ -3147,4 +3270,17 @@ class _GlowPlayButtonState extends State<_GlowPlayButton> with SingleTickerProvi
       color: Colors.white,
     ),
   );
+}
+
+
+class _TogglePlayIntent extends Intent {
+  const _TogglePlayIntent();
+}
+
+class _NextIntent extends Intent {
+  const _NextIntent();
+}
+
+class _PreviousIntent extends Intent {
+  const _PreviousIntent();
 }
