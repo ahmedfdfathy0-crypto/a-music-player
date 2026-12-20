@@ -89,6 +89,9 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
 
     expect(find.text('BASS'), findsOneWidget);
+    // The 8D card is further down the scrollable sound view.
+    await tester.drag(find.byType(ListView).first, const Offset(0, -700));
+    await tester.pump();
     expect(find.text('8D ORBIT'), findsOneWidget);
     expect(find.text('DIRECTION'), findsOneWidget);
 
@@ -104,8 +107,11 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
 
     expect(find.text('THEME'), findsOneWidget);
-    expect(find.text('Pure OLED black'), findsOneWidget);
     expect(find.text('BACKGROUND BLEND'), findsOneWidget);
+    // The OLED switch sits lower in the theme card.
+    await tester.drag(find.byType(ListView).first, const Offset(0, -400));
+    await tester.pump();
+    expect(find.text('Pure OLED black'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
   });
