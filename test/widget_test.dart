@@ -85,7 +85,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
 
     await tester.tap(find.text('Sound'));
-    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
 
     expect(find.text('BASS'), findsOneWidget);
     expect(find.text('8D ORBIT'), findsOneWidget);
@@ -99,7 +100,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
 
     await tester.tap(find.text('Settings'));
-    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
 
     expect(find.text('THEME'), findsOneWidget);
     expect(find.text('Pure OLED black'), findsOneWidget);
