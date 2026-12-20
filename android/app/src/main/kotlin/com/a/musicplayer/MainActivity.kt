@@ -2,7 +2,9 @@ package com.a.musicplayer
 
 import android.Manifest
 import android.content.ContentUris
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
@@ -10,24 +12,60 @@ import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
 
 class MainActivity : FlutterActivity() {
     private val playerChannelName = "com.a.musicplayer/player"
     private val dspChannelName = "com.a.musicplayer/dsp"
+    private val settingsChannelName = "com.a.musicplayer/settings"
     private val requestCode = 4107
     private var pendingTrackResult: MethodChannel.Result? = null
+    private var pendingForceRescan = false
+    private var memoryTracks: List<Map<String, Any?>>? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        startService(android.content.Intent(this, PlaybackService::class.java))
+        startService(Intent(this, PlaybackService::class.java))
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        forwardIntent(intent)
+    }
+
+    /** Audio files opened from other apps and home-screen shortcuts reach the service. */
+    private fun forwardIntent(intent: Intent?) {
+        intent ?: return
+        when (intent.action) {
+            Intent.ACTION_VIEW -> intent.data?.let {
+                startService(
+                    Intent(this, PlaybackService::class.java)
+                        .setAction(PlaybackService.ACTION_OPEN_AUDIO)
+                        .setData(it),
+                )
+            }
+            "com.a.musicplayer.RESUME" -> startService(
+                Intent(this, PlaybackService::class.java).setAction(PlaybackService.ACTION_PLAY),
+            )
+            "com.a.musicplayer.PAUSE" -> startService(
+                Intent(this, PlaybackService::class.java).setAction(PlaybackService.ACTION_PAUSE),
+            )
+            "com.a.musicplayer.TOGGLE" -> startService(
+                Intent(this, PlaybackService::class.java).setAction(PlaybackService.ACTION_TOGGLE_PLAY),
+            )
+        }
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        forwardIntent(intent)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         MethodChannel(messenger, playerChannelName).setMethodCallHandler { call, result ->
             when (call.method) {
-                "getTracks" -> withAudioPermission(result)
+                "getTracks" -> withAudioPermission(result, call.argument<Boolean>("forceRescan") ?: false)
                 "getState" -> result.success(PlaybackService.instance?.playerState() ?: emptyMap<String, Any?>())
                 "playQueue" -> {
                     val rows = call.argument<List<Map<String, Any?>>>("tracks") ?: emptyList()
@@ -66,6 +104,10 @@ class MainActivity : FlutterActivity() {
                 }
                 "next" -> { PlaybackService.instance?.player?.seekToNextMediaItem(); result.success(null) }
                 "previous" -> { PlaybackService.instance?.player?.seekToPreviousMediaItem(); result.success(null) }
+                "getAlbumArt" -> {
+                    val albumId = (call.argument<Number>("albumId") ?: -1).toLong()
+                    result.success(readAlbumArt(albumId))
+                }
                 else -> result.notImplemented()
             }
         }
@@ -73,10 +115,7 @@ class MainActivity : FlutterActivity() {
         MethodChannel(messenger, dspChannelName).setMethodCallHandler { call, result ->
             val service = PlaybackService.instance
             when (call.method) {
-                "getDspState" -> result.success(service?.dspState() ?: mapOf(
-                    "processed" to false, "mode" to "airpods", "bassTier" to 0,
-                    "clarity" to 0.35, "spatial" to false, "speed" to 1.0, "lockPitch" to true,
-                ))
+                "getDspState" -> result.success(service?.dspState() ?: defaultDspState())
                 "setDsp" -> {
                     if (service == null) {
                         result.error("PLAYER_NOT_READY", "Audio service is starting.", null)
@@ -86,9 +125,12 @@ class MainActivity : FlutterActivity() {
                         service.updateDsp(
                             processed = args["processed"] as? Boolean ?: current["processed"] as Boolean,
                             mode = args["mode"] as? String ?: current["mode"] as String,
-                            bassTier = (args["bassTier"] as? Number)?.toInt() ?: current["bassTier"] as Int,
+                            bass = (args["bass"] as? Number)?.toFloat() ?: (current["bass"] as Double).toFloat(),
                             clarity = (args["clarity"] as? Number)?.toFloat() ?: (current["clarity"] as Double).toFloat(),
                             spatial = args["spatial"] as? Boolean ?: current["spatial"] as Boolean,
+                            orbitSpeed = (args["orbitSpeed"] as? Number)?.toFloat() ?: (current["orbitSpeed"] as Double).toFloat(),
+                            orbitDepth = (args["orbitDepth"] as? Number)?.toFloat() ?: (current["orbitDepth"] as Double).toFloat(),
+                            orbitDirection = (args["orbitDirection"] as? Number)?.toInt() ?: current["orbitDirection"] as Int,
                         )
                         result.success(service.dspState())
                     }
@@ -108,7 +150,61 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+
+        MethodChannel(messenger, settingsChannelName).setMethodCallHandler { call, result ->
+            val prefs = getSharedPreferences("a_settings", MODE_PRIVATE)
+            when (call.method) {
+                "getSettings" -> result.success(settingsSnapshot(prefs))
+                "setSettings" -> {
+                    val args = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
+                    val editor = prefs.edit()
+                    (args["accentIndex"] as? Number)?.let { editor.putInt("theme_accent", it.toInt()) }
+                    (args["blend"] as? Number)?.let { editor.putFloat("theme_blend", it.toFloat()) }
+                    (args["pureBlack"] as? Boolean)?.let { editor.putBoolean("theme_pure_black", it) }
+                    (args["sortMode"] as? Number)?.let { editor.putInt("sort_mode", it.toInt()) }
+                    (args["favorites"] as? List<*>)?.let { list ->
+                        editor.putStringSet("favorites", list.mapNotNull { it?.toString() }.toSet())
+                    }
+                    editor.apply()
+                    result.success(settingsSnapshot(prefs))
+                }
+                "openUrl" -> {
+                    val url = call.arguments as? String
+                    if (url.isNullOrBlank()) result.error("BAD_ARGUMENT", "Missing URL.", null)
+                    else {
+                        try {
+                            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                            result.success(null)
+                        } catch (e: Exception) {
+                            result.error("NO_APP", e.message, null)
+                        }
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
     }
+
+    private fun settingsSnapshot(prefs: android.content.SharedPreferences): Map<String, Any> = mapOf(
+        "accentIndex" to prefs.getInt("theme_accent", 0),
+        "blend" to prefs.getFloat("theme_blend", 0.35f).toDouble(),
+        "pureBlack" to prefs.getBoolean("theme_pure_black", false),
+        "sortMode" to prefs.getInt("sort_mode", 0),
+        "favorites" to (prefs.getStringSet("favorites", emptySet()) ?: emptySet()).toList(),
+    )
+
+    private fun defaultDspState(): Map<String, Any> = mapOf(
+        "processed" to false,
+        "mode" to "airpods",
+        "bass" to 0.0,
+        "clarity" to 0.35,
+        "spatial" to false,
+        "orbitSpeed" to 1.0,
+        "orbitDepth" to 0.6,
+        "orbitDirection" to 1,
+        "speed" to 1.0,
+        "lockPitch" to true,
+    )
 
     private fun audioPermission(): String = if (Build.VERSION.SDK_INT >= 33) {
         Manifest.permission.READ_MEDIA_AUDIO
@@ -116,9 +212,9 @@ class MainActivity : FlutterActivity() {
         Manifest.permission.READ_EXTERNAL_STORAGE
     }
 
-    private fun withAudioPermission(result: MethodChannel.Result) {
+    private fun withAudioPermission(result: MethodChannel.Result, force: Boolean) {
         if (ContextCompat.checkSelfPermission(this, audioPermission()) == PackageManager.PERMISSION_GRANTED) {
-            result.success(scanAudio())
+            result.success(loadTracks(force))
             return
         }
         if (pendingTrackResult != null) {
@@ -126,6 +222,7 @@ class MainActivity : FlutterActivity() {
             return
         }
         pendingTrackResult = result
+        pendingForceRescan = force
         val requested = mutableListOf(audioPermission())
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requested.add(Manifest.permission.POST_NOTIFICATIONS)
@@ -139,10 +236,70 @@ class MainActivity : FlutterActivity() {
         val result = pendingTrackResult ?: return
         pendingTrackResult = null
         if (ContextCompat.checkSelfPermission(this, audioPermission()) == PackageManager.PERMISSION_GRANTED) {
-            result.success(scanAudio())
+            result.success(loadTracks(pendingForceRescan))
         } else {
             result.error("AUDIO_PERMISSION_DENIED", "Allow audio access to scan music stored on this device.", null)
         }
+    }
+
+    /** Returns the cached library when possible so the app opens instantly. */
+    private fun loadTracks(force: Boolean): List<Map<String, Any?>> {
+        memoryTracks?.let { if (!force) return it }
+        val file = File(filesDir, "library_cache.json")
+        if (!force) {
+            try {
+                if (file.exists()) {
+                    val parsed = parseTracks(file.readText())
+                    memoryTracks = parsed
+                    return parsed
+                }
+            } catch (_: Exception) {
+            }
+        }
+        val rows = scanAudio()
+        memoryTracks = rows
+        try {
+            file.writeText(rows.toJson().toString())
+        } catch (_: Exception) {
+        }
+        return rows
+    }
+
+    private fun parseTracks(json: String): List<Map<String, Any?>> {
+        val arr = JSONArray(json)
+        return (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            mapOf(
+                "id" to o.optString("id"),
+                "uri" to o.optString("uri"),
+                "title" to o.optString("title"),
+                "artist" to o.optString("artist"),
+                "album" to o.optString("album"),
+                "albumId" to o.optLong("albumId"),
+                "durationMs" to o.optLong("durationMs"),
+                "mimeType" to o.optString("mimeType"),
+                "bitrateBps" to o.optLong("bitrateBps"),
+            )
+        }
+    }
+
+    private fun List<Map<String, Any?>>.toJson(): JSONArray {
+        val arr = JSONArray()
+        forEach { row ->
+            arr.put(
+                JSONObject()
+                    .put("id", row["id"])
+                    .put("uri", row["uri"])
+                    .put("title", row["title"])
+                    .put("artist", row["artist"])
+                    .put("album", row["album"])
+                    .put("albumId", row["albumId"])
+                    .put("durationMs", row["durationMs"])
+                    .put("mimeType", row["mimeType"])
+                    .put("bitrateBps", row["bitrateBps"]),
+            )
+        }
+        return arr
     }
 
     private fun scanAudio(): List<Map<String, Any?>> {
@@ -152,6 +309,7 @@ class MainActivity : FlutterActivity() {
             MediaStore.Audio.Media.TITLE,
             MediaStore.Audio.Media.ARTIST,
             MediaStore.Audio.Media.ALBUM,
+            MediaStore.Audio.Media.ALBUM_ID,
             MediaStore.Audio.Media.DURATION,
             MediaStore.Audio.Media.MIME_TYPE,
         )
@@ -176,6 +334,7 @@ class MainActivity : FlutterActivity() {
             val titleCol = it.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
             val artistCol = it.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
             val albumCol = it.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
+            val albumIdCol = it.getColumnIndex(MediaStore.Audio.Media.ALBUM_ID)
             val durationCol = it.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
             val mimeTypeCol = it.getColumnIndex(MediaStore.Audio.Media.MIME_TYPE)
             val bitrateCol = if (hasBitrateColumn) it.getColumnIndex(MediaStore.Audio.Media.BITRATE) else -1
@@ -188,6 +347,7 @@ class MainActivity : FlutterActivity() {
                     "title" to it.getString(titleCol).orEmpty(),
                     "artist" to it.getString(artistCol).orEmpty(),
                     "album" to it.getString(albumCol).orEmpty(),
+                    "albumId" to if (albumIdCol >= 0) it.getLong(albumIdCol) else -1L,
                     "durationMs" to it.getLong(durationCol),
                     "mimeType" to if (mimeTypeCol >= 0) it.getString(mimeTypeCol).orEmpty() else "",
                     "bitrateBps" to if (bitrateCol >= 0 && !it.isNull(bitrateCol)) it.getLong(bitrateCol) else 0L,
@@ -195,5 +355,16 @@ class MainActivity : FlutterActivity() {
             }
         }
         return rows
+    }
+
+    /** Reads embedded album art; returns null when the device has none. */
+    private fun readAlbumArt(albumId: Long): ByteArray? {
+        if (albumId <= 0) return null
+        val uri = ContentUris.withAppendedId(Uri.parse("content://media/external/audio/albumart"), albumId)
+        return try {
+            contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        } catch (_: Exception) {
+            null
+        }
     }
 }

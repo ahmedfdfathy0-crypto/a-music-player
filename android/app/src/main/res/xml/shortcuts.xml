@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="toggle"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_play"
+        android:shortcutShortLabel="@string/shortcut_toggle"
+        android:shortcutLongLabel="@string/shortcut_toggle_long">
+        <intent
+            android:action="com.a.musicplayer.TOGGLE"
+            android:targetPackage="com.a.musicplayer"
+            android:targetClass="com.a.musicplayer.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="resume"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_play"
+        android:shortcutShortLabel="@string/shortcut_resume"
+        android:shortcutLongLabel="@string/shortcut_resume_long">
+        <intent
+            android:action="com.a.musicplayer.RESUME"
+            android:targetPackage="com.a.musicplayer"
+            android:targetClass="com.a.musicplayer.MainActivity" />
+    </shortcut>
+</shortcuts>

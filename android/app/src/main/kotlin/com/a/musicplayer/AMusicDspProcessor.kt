@@ -16,20 +16,29 @@ import kotlin.math.max
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlin.math.tanh
 
 /** Immutable real-time controls: updated from the UI, read on the audio thread. */
 data class DspConfiguration(
     val processed: Boolean = false,
     val mode: String = "airpods",
-    val bassTier: Int = 0,
+    val bass: Float = 0f,
     val clarity: Float = 0.35f,
     val spatial: Boolean = false,
-) {
-    val isSpatialActive: Boolean get() = spatial && mode != "speaker"
-}
+    val orbitSpeed: Float = 1f,
+    val orbitDepth: Float = 0.6f,
+    val orbitDirection: Int = 1,
+)
 
-/** Interleaved PCM processor injected into Media3's DefaultAudioSink. */
+/**
+ * Interleaved PCM processor injected into Media3's DefaultAudioSink.
+ *
+ * Bass and 8D are independent: either, both or neither can run. The bass
+ * stage is a low-band extractor with mud compensation and a presence lift so
+ * the low end grows without swallowing vocals; the 8D stage orbits the stereo
+ * image with interaural time/level cues and a short room reflection.
+ */
 @OptIn(UnstableApi::class)
 @UnstableApi
 class AMusicDspProcessor : BaseAudioProcessor() {
@@ -39,9 +48,12 @@ class AMusicDspProcessor : BaseAudioProcessor() {
 
     fun setConfiguration(value: DspConfiguration) {
         configuration = value.copy(
-            bassTier = value.bassTier.coerceIn(0, 4),
+            bass = value.bass.coerceIn(0f, 1f),
             clarity = value.clarity.coerceIn(0f, 1f),
             mode = if (value.mode == "speaker") "speaker" else "airpods",
+            orbitSpeed = value.orbitSpeed.coerceIn(0.25f, 3f),
+            orbitDepth = value.orbitDepth.coerceIn(0f, 1f),
+            orbitDirection = if (value.orbitDirection < 0) -1 else 1,
         )
     }
 
@@ -57,11 +69,18 @@ class AMusicDspProcessor : BaseAudioProcessor() {
     private var bassLowRight = 0f
     private var mudLowLeft = 0f
     private var mudLowRight = 0f
+    private var dcLowLeft = 0f
+    private var dcLowRight = 0f
     private var bassAlpha = 0f
     private var mudAlpha = 0f
+    private var dcAlpha = 0f
     private var bassAmount = 0f
+    private var mudAmount = 0f
     private var orbitPhase = 0.0
     private var orbitStep = 0.0
+    private var panWidth = 0f
+    private var itdScale = 0f
+    private var roomMix = 0f
     private var itdLeft = FloatArray(8)
     private var itdRight = FloatArray(8)
     private var itdIndex = 0
@@ -85,7 +104,7 @@ class AMusicDspProcessor : BaseAudioProcessor() {
         encoding = inputAudioFormat.encoding
         bassAlpha = (1.0 - exp(-2.0 * PI * 105.0 / sampleRate)).toFloat()
         mudAlpha = (1.0 - exp(-2.0 * PI * 260.0 / sampleRate)).toFloat()
-        orbitStep = 2.0 * PI * 0.085 / sampleRate
+        dcAlpha = (1.0 - exp(-2.0 * PI * 24.0 / sampleRate)).toFloat()
         limiterAttack = (1.0 - exp(-1.0 / (sampleRate * 0.0015))).toFloat()
         limiterRelease = (1.0 - exp(-1.0 / (sampleRate * 0.085))).toFloat()
         val maxItd = max(4, ceil(sampleRate * 0.002).toInt() + 4)
@@ -94,6 +113,8 @@ class AMusicDspProcessor : BaseAudioProcessor() {
         roomDelay = max(1, (sampleRate * 0.031).toInt())
         roomLeft = FloatArray(roomDelay + 2)
         roomRight = FloatArray(roomDelay + 2)
+        // New sample rate invalidates the filter coefficients.
+        activeConfiguration = null
         return inputAudioFormat
     }
 
@@ -135,16 +156,16 @@ class AMusicDspProcessor : BaseAudioProcessor() {
 
     private fun updateForConfiguration(config: DspConfiguration) {
         if (config == activeConfiguration) return
-        val presenceDb = config.clarity * 4.0
+        // Presence lift grows a little with bass so added lows keep vocals clear.
+        val presenceDb = config.clarity * 4.0 + config.bass * 1.5
         presenceLeft.configure(sampleRate, 3200.0, 0.8, presenceDb)
         presenceRight.configure(sampleRate, 3200.0, 0.8, presenceDb)
-        bassAmount = when (config.bassTier.coerceIn(0, 4)) {
-            1 -> 0.35f
-            2 -> 0.68f
-            3 -> 0.98f
-            4 -> 1.28f
-            else -> 0f
-        }
+        bassAmount = config.bass * 1.2f
+        mudAmount = config.clarity * 0.13f + config.bass * 0.06f
+        val depth = config.orbitDepth
+        panWidth = 0.18f + 0.42f * depth
+        itdScale = 0.0004f + 0.0006f * depth
+        roomMix = (if (config.mode == "speaker") 0.03f else 0.055f) * depth
         activeConfiguration = config
     }
 
@@ -155,40 +176,53 @@ class AMusicDspProcessor : BaseAudioProcessor() {
     }
 
     private fun processFrame(leftIn: Float, rightIn: Float, config: DspConfiguration) {
-        var left = leftIn + bassLowLeft * bassAmount
+        var left = leftIn
+        var right = if (channelCount == 2) rightIn else leftIn
+
+        // Bass: add a 105 Hz low band on top of the dry signal.
         bassLowLeft += bassAlpha * (leftIn - bassLowLeft)
-        var right = left
+        left += bassLowLeft * bassAmount
         if (channelCount == 2) {
-            right = rightIn + bassLowRight * bassAmount
             bassLowRight += bassAlpha * (rightIn - bassLowRight)
+            right += bassLowRight * bassAmount
+        }
+
+        // Rumble/DC guard keeps boosted lows from pulling the mix down.
+        dcLowLeft += dcAlpha * (left - dcLowLeft)
+        left -= dcLowLeft
+        if (channelCount == 2) {
+            dcLowRight += dcAlpha * (right - dcLowRight)
+            right -= dcLowRight
         }
 
         left = presenceLeft.process(left)
-        if (channelCount == 2) right = presenceRight.process(right)
         mudLowLeft += mudAlpha * (left - mudLowLeft)
-        left -= mudLowLeft * config.clarity * 0.13f
+        left -= mudLowLeft * mudAmount
         if (channelCount == 2) {
+            right = presenceRight.process(right)
             mudLowRight += mudAlpha * (right - mudLowRight)
-            right -= mudLowRight * config.clarity * 0.13f
+            right -= mudLowRight * mudAmount
         }
 
-        if (channelCount == 2 && config.isSpatialActive) {
-            val pan = sin(orbitPhase).toFloat() * 0.34f
+        if (channelCount == 2 && config.spatial) {
+            val pan = sin(orbitPhase).toFloat() * panWidth
+            orbitStep = 2.0 * PI * 0.085 * config.orbitSpeed / sampleRate * config.orbitDirection
             orbitPhase += orbitStep
             if (orbitPhase >= 2.0 * PI) orbitPhase -= 2.0 * PI
-            val itd = abs(pan) * sampleRate * 0.00075f
+            else if (orbitPhase < 0.0) orbitPhase += 2.0 * PI
+            val itd = abs(pan) * sampleRate * itdScale
             left = fractionalDelay(itdLeft, left, if (pan > 0f) itd else 0f)
             right = fractionalDelay(itdRight, right, if (pan < 0f) itd else 0f)
             itdIndex = (itdIndex + 1) % itdLeft.size
             val angle = (pan + 1f) * (PI.toFloat() / 4f)
-            left *= (kotlin.math.sqrt(2.0) * cos(angle.toDouble())).toFloat()
-            right *= (kotlin.math.sqrt(2.0) * sin(angle.toDouble())).toFloat()
+            left *= (sqrt(2.0) * cos(angle.toDouble())).toFloat()
+            right *= (sqrt(2.0) * sin(angle.toDouble())).toFloat()
             val echoL = roomLeft[(roomIndex - roomDelay + roomLeft.size) % roomLeft.size]
             val echoR = roomRight[(roomIndex - roomDelay + roomRight.size) % roomRight.size]
             roomLeft[roomIndex] = left + echoL * 0.20f
             roomRight[roomIndex] = right + echoR * 0.20f
-            left += echoL * 0.055f
-            right += echoR * 0.055f
+            left += echoL * roomMix
+            right += echoR * roomMix
             roomIndex = (roomIndex + 1) % roomLeft.size
         }
 
@@ -233,6 +267,8 @@ class AMusicDspProcessor : BaseAudioProcessor() {
         bassLowRight = 0f
         mudLowLeft = 0f
         mudLowRight = 0f
+        dcLowLeft = 0f
+        dcLowRight = 0f
         orbitPhase = 0.0
         itdLeft.fill(0f)
         itdRight.fill(0f)

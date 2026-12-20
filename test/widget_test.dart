@@ -6,11 +6,14 @@ import 'package:a_music_player/main.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  const channel = MethodChannel('com.a.musicplayer/player');
+  const player = MethodChannel('com.a.musicplayer/player');
+  const dsp = MethodChannel('com.a.musicplayer/dsp');
+  const settings = MethodChannel('com.a.musicplayer/settings');
 
-  setUp(() {
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(channel, (call) async {
+  void mockChannels() {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(player, (call) async {
       switch (call.method) {
         case 'getTracks':
           return <dynamic>[];
@@ -20,14 +23,49 @@ void main() {
           return null;
       }
     });
-  });
+    messenger.setMockMethodCallHandler(dsp, (call) async {
+      if (call.method == 'getDspState') {
+        return <String, dynamic>{
+          'processed': false,
+          'mode': 'airpods',
+          'bass': 0.0,
+          'clarity': 0.35,
+          'spatial': false,
+          'orbitSpeed': 1.0,
+          'orbitDepth': 0.6,
+          'orbitDirection': 1,
+          'speed': 1.0,
+          'lockPitch': true,
+        };
+      }
+      return null;
+    });
+    messenger.setMockMethodCallHandler(settings, (call) async {
+      if (call.method == 'getSettings') {
+        return <String, dynamic>{
+          'accentIndex': 0,
+          'blend': 0.35,
+          'pureBlack': false,
+          'sortMode': 0,
+          'favorites': <String>[],
+        };
+      }
+      return null;
+    });
+  }
 
-  tearDown(() {
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(channel, null);
-  });
+  void clearChannels() {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(player, null);
+    messenger.setMockMethodCallHandler(dsp, null);
+    messenger.setMockMethodCallHandler(settings, null);
+  }
 
-  testWidgets('shows the A identity and three main destinations', (tester) async {
+  setUp(mockChannels);
+  tearDown(clearChannels);
+
+  testWidgets('shows the A identity and four main destinations', (tester) async {
     await tester.pumpWidget(const AMusicApp());
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
@@ -37,6 +75,35 @@ void main() {
     expect(find.text('Library'), findsOneWidget);
     expect(find.text('Playing'), findsOneWidget);
     expect(find.text('Sound'), findsOneWidget);
+    expect(find.text('Settings'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('sound tab exposes bass and 8D controls together', (tester) async {
+    await tester.pumpWidget(const AMusicApp());
+    await tester.pump(const Duration(milliseconds: 100));
+
+    await tester.tap(find.text('Sound'));
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(find.text('BASS'), findsOneWidget);
+    expect(find.text('8D ORBIT'), findsOneWidget);
+    expect(find.text('DIRECTION'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('settings tab exposes theme customization', (tester) async {
+    await tester.pumpWidget(const AMusicApp());
+    await tester.pump(const Duration(milliseconds: 100));
+
+    await tester.tap(find.text('Settings'));
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(find.text('THEME'), findsOneWidget);
+    expect(find.text('Pure OLED black'), findsOneWidget);
+    expect(find.text('BACKGROUND BLEND'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
   });

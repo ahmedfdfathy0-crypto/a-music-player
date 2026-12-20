@@ -6,36 +6,207 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-const _accent = Color(0xFFE10600);
 const _panel = Color(0xFF111111);
-const _channel = MethodChannel('com.a.musicplayer/player');
+const _panelHigh = Color(0xFF181818);
+const _playerChannel = MethodChannel('com.a.musicplayer/player');
 const _dspChannel = MethodChannel('com.a.musicplayer/dsp');
+const _settingsChannel = MethodChannel('com.a.musicplayer/settings');
+const _appVersion = '0.6.0';
+const _repoUrl = 'https://github.com/ahmedfdfathy0-crypto/a-music-player';
 
 void main() => runApp(const AMusicApp());
 
-class AMusicApp extends StatelessWidget {
-  const AMusicApp({super.key});
+// ---------------------------------------------------------------------------
+// Settings & theme
+// ---------------------------------------------------------------------------
+
+class AppSettings {
+  const AppSettings({
+    this.accentIndex = 0,
+    this.blend = 0.35,
+    this.pureBlack = false,
+    this.sortMode = 0,
+    this.favorites = const <String>{},
+  });
+
+  final int accentIndex;
+  final double blend;
+  final bool pureBlack;
+  final int sortMode;
+  final Set<String> favorites;
+
+  static const accents = <Color>[
+    Color(0xFFE10600), // A red
+    Color(0xFFFF3B30), // scarlet
+    Color(0xFFFF6B00), // ember
+    Color(0xFFFF1744), // rose
+    Color(0xFFE91E63), // magenta
+    Color(0xFFB388FF), // violet
+    Color(0xFF00E5FF), // cyan
+    Color(0xFFFFB300), // amber
+  ];
+  static const accentNames = <String>[
+    'A Red', 'Scarlet', 'Ember', 'Rose', 'Magenta', 'Violet', 'Cyan', 'Amber',
+  ];
+
+  Color get accent => accents[accentIndex.clamp(0, accents.length - 1)];
+
+  AppSettings copyWith({
+    int? accentIndex,
+    double? blend,
+    bool? pureBlack,
+    int? sortMode,
+    Set<String>? favorites,
+  }) => AppSettings(
+    accentIndex: accentIndex ?? this.accentIndex,
+    blend: blend ?? this.blend,
+    pureBlack: pureBlack ?? this.pureBlack,
+    sortMode: sortMode ?? this.sortMode,
+    favorites: favorites ?? this.favorites,
+  );
+
+  factory AppSettings.fromMap(Map<dynamic, dynamic> map) => AppSettings(
+    accentIndex: (map['accentIndex'] as num?)?.toInt() ?? 0,
+    blend: ((map['blend'] as num?)?.toDouble() ?? 0.35).clamp(0.0, 1.0),
+    pureBlack: map['pureBlack'] == true,
+    sortMode: (map['sortMode'] as num?)?.toInt() ?? 0,
+    favorites: ((map['favorites'] as List?) ?? const [])
+        .map((e) => '$e')
+        .toSet(),
+  );
+
+  Map<String, dynamic> toMap() => {
+    'accentIndex': accentIndex,
+    'blend': blend,
+    'pureBlack': pureBlack,
+    'sortMode': sortMode,
+    'favorites': favorites.toList(),
+  };
+}
+
+class SettingsController extends ChangeNotifier {
+  AppSettings value = const AppSettings();
+
+  Future<void> load() async {
+    try {
+      final map = await _settingsChannel.invokeMapMethod<String, dynamic>(
+        'getSettings',
+      );
+      if (map != null) {
+        value = AppSettings.fromMap(map);
+        notifyListeners();
+      }
+    } catch (_) {}
+  }
+
+  void update(AppSettings next) {
+    value = next;
+    notifyListeners();
+    _persist(next);
+  }
+
+  Future<void> _persist(AppSettings settings) async {
+    try {
+      await _settingsChannel.invokeMethod('setSettings', settings.toMap());
+    } catch (_) {}
+  }
+}
+
+ThemeData _appTheme(AppSettings settings) {
+  final accent = settings.accent;
+  return ThemeData(
+    brightness: Brightness.dark,
+    scaffoldBackgroundColor: Colors.black,
+    colorScheme: ColorScheme.dark(primary: accent, surface: _panel),
+    fontFamily: 'sans-serif',
+    appBarTheme: const AppBarTheme(backgroundColor: Colors.black, elevation: 0),
+    sliderTheme: SliderThemeData(activeTrackColor: accent, thumbColor: accent),
+    switchTheme: SwitchThemeData(
+      thumbColor: WidgetStateProperty.resolveWith(
+        (states) => states.contains(WidgetState.selected) ? accent : null,
+      ),
+      trackColor: WidgetStateProperty.resolveWith(
+        (states) => states.contains(WidgetState.selected)
+            ? accent.withValues(alpha: .35)
+            : null,
+      ),
+    ),
+    chipTheme: const ChipThemeData(
+      side: BorderSide(color: Colors.white12),
+      labelStyle: TextStyle(fontSize: 12, color: Colors.white70),
+    ),
+  );
+}
+
+class AMusicApp extends StatefulWidget {
+  const AMusicApp({super.key, this.controller});
+  final SettingsController? controller;
+
+  @override
+  State<AMusicApp> createState() => _AMusicAppState();
+}
+
+class _AMusicAppState extends State<AMusicApp> {
+  late final SettingsController _settings = widget.controller ?? SettingsController();
+
+  @override
+  void initState() {
+    super.initState();
+    _settings.addListener(_onSettings);
+    _settings.load();
+  }
+
+  void _onSettings() => setState(() {});
+
+  @override
+  void dispose() {
+    _settings.removeListener(_onSettings);
+    if (widget.controller == null) _settings.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) => MaterialApp(
     title: 'A',
     debugShowCheckedModeBanner: false,
-    theme: ThemeData(
-      brightness: Brightness.dark,
-      scaffoldBackgroundColor: Colors.black,
-      colorScheme: const ColorScheme.dark(primary: _accent, surface: _panel),
-      fontFamily: 'sans-serif',
-      appBarTheme: const AppBarTheme(
-        backgroundColor: Colors.black,
-        elevation: 0,
-      ),
-      sliderTheme: const SliderThemeData(
-        activeTrackColor: _accent,
-        thumbColor: _accent,
-      ),
-    ),
-    home: const PlayerHome(),
+    theme: _appTheme(_settings.value),
+    home: PlayerHome(settings: _settings),
   );
 }
+
+/// Black → accent gradient with a soft glow, used behind every screen.
+class AppBackground extends StatelessWidget {
+  const AppBackground({super.key, required this.settings, required this.child});
+  final AppSettings settings;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = settings.accent;
+    if (settings.pureBlack || settings.blend <= 0) {
+      return ColoredBox(color: Colors.black, child: child);
+    }
+    final tint = Color.alphaBlend(
+      accent.withValues(alpha: settings.blend * .5),
+      Colors.black,
+    );
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Colors.black, tint, Colors.black],
+          stops: const [0, .55, 1],
+        ),
+      ),
+      child: child,
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Models
+// ---------------------------------------------------------------------------
 
 class Track {
   const Track({
@@ -45,12 +216,15 @@ class Track {
     required this.uri,
     required this.durationMs,
     this.album = '',
+    this.albumId = -1,
     this.mimeType = '',
     this.bitrateBps = 0,
   });
+
   final String id, title, artist, uri, album;
-  final int durationMs, bitrateBps;
+  final int durationMs, bitrateBps, albumId;
   final String mimeType;
+
   factory Track.fromMap(Map<dynamic, dynamic> m) => Track(
     id: '${m['id'] ?? m['uri']}',
     title: '${m['title'] ?? 'Unknown track'}',
@@ -58,9 +232,19 @@ class Track {
     uri: '${m['uri'] ?? ''}',
     durationMs: (m['durationMs'] as num?)?.toInt() ?? 0,
     album: '${m['album'] ?? ''}',
+    albumId: (m['albumId'] as num?)?.toInt() ?? -1,
     mimeType: '${m['mimeType'] ?? ''}',
     bitrateBps: (m['bitrateBps'] as num?)?.toInt() ?? 0,
   );
+
+  Map<String, dynamic> toMap() => {
+    'id': id,
+    'title': title,
+    'artist': artist,
+    'uri': uri,
+    'durationMs': durationMs,
+    'album': album,
+  };
 
   String get qualityLabel {
     final mime = mimeType.toLowerCase();
@@ -72,39 +256,58 @@ class Track {
         : '';
     if (format.isEmpty) return '';
     if (bitrateBps <= 0) return format;
-    final kbps = bitrateBps >= 10000 ? (bitrateBps / 1000).round() : bitrateBps;
     return '$format · $kbps kbps';
   }
+
+  int get kbps => bitrateBps >= 10000 ? (bitrateBps / 1000).round() : bitrateBps;
+
+  bool get isHighQuality => kbps >= 256;
 }
 
+// ---------------------------------------------------------------------------
+// Home
+// ---------------------------------------------------------------------------
+
 class PlayerHome extends StatefulWidget {
-  const PlayerHome({super.key});
+  const PlayerHome({super.key, required this.settings});
+  final SettingsController settings;
+
   @override
   State<PlayerHome> createState() => _PlayerHomeState();
 }
 
 class _PlayerHomeState extends State<PlayerHome> {
   final _search = TextEditingController();
+  static final Map<String, Future<Uint8List?>> _artCache = {};
+
   List<Track> _tracks = [];
   Map<dynamic, dynamic> _state = {};
   int _tab = 0;
   bool _loading = true;
   String? _error;
+  String? _lastPlayerError;
   Timer? _ticker;
+  double? _seekDrag;
   Map<String, dynamic> _dsp = {
     'processed': false,
     'mode': 'airpods',
-    'bassTier': 0,
+    'bass': 0.0,
     'clarity': 0.35,
     'spatial': false,
+    'orbitSpeed': 1.0,
+    'orbitDepth': 0.6,
+    'orbitDirection': 1,
     'speed': 1.0,
     'lockPitch': true,
   };
 
+  AppSettings get _settings => widget.settings.value;
+  Set<String> get _favorites => _settings.favorites;
+
   @override
   void initState() {
     super.initState();
-    _refreshLibrary();
+    _loadLibrary();
     _refreshState();
     _refreshDsp();
     _ticker = Timer.periodic(
@@ -120,40 +323,49 @@ class _PlayerHomeState extends State<PlayerHome> {
     super.dispose();
   }
 
-  Future<void> _refreshLibrary() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+  // -- data ----------------------------------------------------------------
+
+  Future<void> _loadLibrary({bool force = false}) async {
+    if (_tracks.isEmpty) setState(() => _loading = true);
+    setState(() => _error = null);
     try {
-      final rows =
-          await _channel.invokeMethod<List<dynamic>>('getTracks') ?? [];
+      final rows = await _playerChannel.invokeMethod<List<dynamic>>(
+            'getTracks',
+            {'forceRescan': force},
+          ) ??
+          [];
       if (!mounted) return;
       setState(() {
         _tracks = rows.map((e) => Track.fromMap(e as Map)).toList();
         _loading = false;
       });
     } on PlatformException catch (e) {
-      if (mounted) {
-        setState(() {
-          _loading = false;
-          _error = e.message ?? 'Could not scan audio files.';
-        });
-      }
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = e.message ?? 'Could not scan audio files.';
+      });
     } on MissingPluginException {
-      if (mounted) {
-        setState(() {
-          _loading = false;
-          _error = 'Native audio module is not ready.';
-        });
-      }
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = 'Native audio module is not ready.';
+      });
     }
   }
 
   Future<void> _refreshState() async {
     try {
-      final s = await _channel.invokeMapMethod<dynamic, dynamic>('getState');
-      if (mounted && s != null) setState(() => _state = s);
+      final s = await _playerChannel.invokeMapMethod<dynamic, dynamic>(
+        'getState',
+      );
+      if (!mounted || s == null) return;
+      final error = s['error']?.toString();
+      setState(() => _state = s);
+      if (error != null && error.isNotEmpty && error != _lastPlayerError) {
+        _lastPlayerError = error;
+        _reportError('Playback: $error');
+      }
     } catch (_) {}
   }
 
@@ -190,42 +402,85 @@ class _PlayerHomeState extends State<PlayerHome> {
     } catch (_) {}
   }
 
-  Future<void> _play(Track track) async {
-    final i = _tracks.indexOf(track);
-    await _channel.invokeMethod('playQueue', {
-      'tracks': _tracks
-          .map(
-            (t) => {
-              'id': t.id,
-              'title': t.title,
-              'artist': t.artist,
-              'uri': t.uri,
-              'durationMs': t.durationMs,
-              'album': t.album,
-            },
-          )
-          .toList(),
-      'index': i < 0 ? 0 : i,
-    });
-    await _refreshState();
-  }
-
-  Future<void> _control(String method, [dynamic args]) async {
-    try {
-      await _channel.invokeMethod(method, args);
-      await _refreshState();
-    } catch (_) {}
-  }
-
   Future<void> _setSleepTimer(int minutes, {bool endOfTrack = false}) async {
     try {
-      await _channel.invokeMethod('setSleepTimer', {
+      await _playerChannel.invokeMethod('setSleepTimer', {
         'minutes': minutes,
         'endOfTrack': endOfTrack,
       });
       await _refreshState();
     } catch (_) {}
   }
+
+  Future<void> _play(Track track, {int attempt = 0}) async {
+    final queue = _visible;
+    final index = queue.indexOf(track);
+    try {
+      await _playerChannel.invokeMethod('playQueue', {
+        'tracks': queue.map((t) => t.toMap()).toList(),
+        'index': index < 0 ? 0 : index,
+      });
+      await _refreshState();
+    } on PlatformException catch (e) {
+      if (e.code == 'PLAYER_NOT_READY' && attempt < 3) {
+        await Future<void>.delayed(Duration(milliseconds: 350 * (attempt + 1)));
+        return _play(track, attempt: attempt + 1);
+      }
+      _reportError(e.message ?? 'Could not start playback.');
+    } on MissingPluginException {
+      _reportError('Native audio module is not ready.');
+    }
+  }
+
+  Future<void> _control(String method, [dynamic args]) async {
+    try {
+      await _playerChannel.invokeMethod(method, args);
+      await _refreshState();
+    } on PlatformException catch (e) {
+      _reportError(e.message ?? 'Playback command failed.');
+    } catch (_) {}
+  }
+
+  void _reportError(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(
+        content: Text(message),
+        backgroundColor: const Color(0xFF2A0B0A),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  void _updateSettings(AppSettings next) => widget.settings.update(next);
+
+  void _toggleFavorite(Track track) {
+    final next = Set<String>.from(_favorites);
+    if (!next.remove(track.id)) next.add(track.id);
+    _updateSettings(_settings.copyWith(favorites: next));
+  }
+
+  Future<Uint8List?> _albumArt(int albumId) {
+    final key = '$albumId';
+    final existing = _artCache[key];
+    if (existing != null) return existing;
+    if (_artCache.length > 240) _artCache.clear();
+    final future = () async {
+      if (albumId <= 0) return null;
+      try {
+        return await _playerChannel.invokeMethod<Uint8List>(
+          'getAlbumArt',
+          {'albumId': albumId},
+        );
+      } catch (_) {
+        return null;
+      }
+    }();
+    _artCache[key] = future;
+    return future;
+  }
+
+  // -- derived -------------------------------------------------------------
 
   String _time(int milliseconds) {
     final d = Duration(milliseconds: milliseconds.clamp(0, 1 << 31).toInt());
@@ -240,247 +495,353 @@ class _PlayerHomeState extends State<PlayerHome> {
     return null;
   }
 
-  List<Track> get _filtered {
+  List<Track> get _visible {
     final q = _search.text.trim().toLowerCase();
-    if (q.isEmpty) return _tracks;
-    return _tracks
-        .where(
-          (t) =>
-              t.title.toLowerCase().contains(q) ||
-              t.artist.toLowerCase().contains(q) ||
-              t.album.toLowerCase().contains(q),
-        )
-        .toList();
+    final list = _tracks.where((t) {
+      if (_favoritesOnly && !_favorites.contains(t.id)) return false;
+      if (q.isEmpty) return true;
+      return t.title.toLowerCase().contains(q) ||
+          t.artist.toLowerCase().contains(q) ||
+          t.album.toLowerCase().contains(q);
+    }).toList();
+    switch (_settings.sortMode) {
+      case 1:
+        list.sort((a, b) => a.artist.toLowerCase().compareTo(b.artist.toLowerCase()));
+        break;
+      case 2:
+        list.sort((a, b) => a.album.toLowerCase().compareTo(b.album.toLowerCase()));
+        break;
+      case 3:
+        list.sort((a, b) => b.durationMs.compareTo(a.durationMs));
+        break;
+      default:
+        list.sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+    }
+    return list;
   }
+
+  bool _favoritesOnly = false;
+
+  static const _sortNames = ['Title', 'Artist', 'Album', 'Longest'];
+
+  // -- build ---------------------------------------------------------------
 
   @override
   Widget build(BuildContext context) {
     final playing = _state['isPlaying'] == true;
     final current = _current;
-    return Scaffold(
-      appBar: AppBar(
-        titleSpacing: 20,
-        title: Row(
-          children: [
-            const _Logo(size: 34),
-            const SizedBox(width: 11),
-            const Text(
-              'A',
-              style: TextStyle(
-                fontWeight: FontWeight.w800,
-                letterSpacing: 2,
-                fontSize: 20,
+    final accent = _settings.accent;
+    return AppBackground(
+      settings: _settings,
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(
+          backgroundColor: Colors.transparent,
+          titleSpacing: 20,
+          title: Row(
+            children: [
+              const _Logo(size: 30),
+              const SizedBox(width: 11),
+              const Text(
+                'A',
+                style: TextStyle(
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 2,
+                  fontSize: 20,
+                ),
               ),
+              const Spacer(),
+              if (_state['isPlaying'] == true)
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: _PulseDot(color: accent),
+                ),
+              IconButton(
+                onPressed: () => _loadLibrary(force: true),
+                icon: const Icon(Icons.refresh_rounded),
+                tooltip: 'Rescan library',
+              ),
+            ],
+          ),
+        ),
+        body: SafeArea(
+          child: Column(
+            children: [
+              Expanded(
+                child: IndexedStack(
+                  index: _tab,
+                  children: [
+                    _libraryView(),
+                    _nowPlayingView(current, playing),
+                    _soundView(),
+                    _settingsView(),
+                  ],
+                ),
+              ),
+              if (current != null) _miniPlayer(current, playing),
+            ],
+          ),
+        ),
+        bottomNavigationBar: NavigationBar(
+          height: 66,
+          backgroundColor: Colors.black,
+          indicatorColor: accent.withValues(alpha: .16),
+          selectedIndex: _tab,
+          onDestinationSelected: (i) {
+            setState(() => _tab = i);
+            if (i == 2) _refreshDsp();
+          },
+          destinations: const [
+            NavigationDestination(
+              icon: Icon(Icons.library_music_outlined),
+              selectedIcon: Icon(Icons.library_music),
+              label: 'Library',
             ),
-            const Spacer(),
-            IconButton(
-              onPressed: _refreshLibrary,
-              icon: const Icon(Icons.refresh_rounded),
-              tooltip: 'Rescan library',
+            NavigationDestination(
+              icon: Icon(Icons.album_outlined),
+              selectedIcon: Icon(Icons.album),
+              label: 'Playing',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.graphic_eq_outlined),
+              selectedIcon: Icon(Icons.graphic_eq),
+              label: 'Sound',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.tune_outlined),
+              selectedIcon: Icon(Icons.tune),
+              label: 'Settings',
             ),
           ],
         ),
-      ),
-      body: SafeArea(
-        child: Column(
-          children: [
-            Expanded(
-              child: IndexedStack(
-                index: _tab,
-                children: [
-                  _libraryView(),
-                  _nowPlayingView(current, playing),
-                  _soundView(),
-                ],
-              ),
-            ),
-            if (current != null) _miniPlayer(current, playing),
-          ],
-        ),
-      ),
-      bottomNavigationBar: NavigationBar(
-        height: 66,
-        backgroundColor: Colors.black,
-        indicatorColor: _accent.withValues(alpha: .16),
-        selectedIndex: _tab,
-        onDestinationSelected: (i) {
-          setState(() => _tab = i);
-          if (i == 2) _refreshDsp();
-        },
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.library_music_outlined),
-            selectedIcon: Icon(Icons.library_music),
-            label: 'Library',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.album_outlined),
-            selectedIcon: Icon(Icons.album),
-            label: 'Playing',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.graphic_eq_outlined),
-            selectedIcon: Icon(Icons.graphic_eq),
-            label: 'Sound',
-          ),
-        ],
       ),
     );
   }
 
-  Widget _libraryView() => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      const Padding(
-        padding: EdgeInsets.fromLTRB(20, 8, 20, 2),
-        child: Text(
-          'YOUR MUSIC',
-          style: TextStyle(
-            color: Colors.white54,
-            fontSize: 11,
-            fontWeight: FontWeight.w700,
-            letterSpacing: 2,
-          ),
-        ),
-      ),
-      Padding(
-        padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
-        child: TextField(
-          controller: _search,
-          onChanged: (_) => setState(() {}),
-          decoration: InputDecoration(
-            prefixIcon: const Icon(Icons.search, color: Colors.white54),
-            hintText: 'Search tracks, artists, albums',
-            filled: true,
-            fillColor: _panel,
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(14),
-              borderSide: BorderSide.none,
-            ),
-            contentPadding: EdgeInsets.zero,
-          ),
-        ),
-      ),
-      Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
-        child: Row(
-          children: [
-            Text(
-              '${_tracks.length} tracks',
-              style: const TextStyle(color: Colors.white60, fontSize: 13),
-            ),
-            const Spacer(),
-            const Icon(
-              Icons.folder_open_outlined,
-              size: 15,
-              color: Colors.white38,
-            ),
-            const SizedBox(width: 6),
-            const Text(
-              'On this device',
-              style: TextStyle(color: Colors.white38, fontSize: 12),
-            ),
-          ],
-        ),
-      ),
-      const SizedBox(height: 6),
-      Expanded(
-        child: _loading
-            ? const Center(child: CircularProgressIndicator(color: _accent))
-            : _error != null
-            ? _empty(_error!, Icons.error_outline)
-            : _filtered.isEmpty
-            ? _empty(
-                _tracks.isEmpty
-                    ? 'No music found on this device. Add audio files and refresh.'
-                    : 'No matching tracks.',
-                Icons.music_off_outlined,
-              )
-            : RefreshIndicator(
-                color: _accent,
-                backgroundColor: _panel,
-                onRefresh: _refreshLibrary,
-                child: ListView.separated(
-                  padding: const EdgeInsets.fromLTRB(14, 4, 14, 14),
-                  itemCount: _filtered.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 4),
-                  itemBuilder: (_, i) {
-                    final t = _filtered[i];
-                    final active = t.id == '${_state['trackId'] ?? ''}';
-                    return ListTile(
-                      onTap: () => _play(t),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      tileColor: active
-                          ? const Color(0xFF1A0B0A)
-                          : Colors.transparent,
-                      leading: _Art(active: active),
-                      title: Text(
-                        t.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: active
-                              ? FontWeight.w700
-                              : FontWeight.w500,
-                          color: active ? _accent : Colors.white,
-                        ),
-                      ),
-                      subtitle: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            t.artist,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: Colors.white54,
-                              fontSize: 12,
-                            ),
-                          ),
-                          if (t.qualityLabel.isNotEmpty)
-                            Text(
-                              t.qualityLabel,
-                              maxLines: 1,
-                              style: const TextStyle(
-                                color: Colors.white38,
-                                fontSize: 10,
-                              ),
-                            ),
-                        ],
-                      ),
-                      trailing: Text(
-                        _time(t.durationMs),
-                        style: const TextStyle(
-                          color: Colors.white38,
-                          fontSize: 11,
-                        ),
-                      ),
-                    );
-                  },
+  // -- library -------------------------------------------------------------
+
+  Widget _libraryView() {
+    final accent = _settings.accent;
+    final list = _visible;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 8, 12, 2),
+          child: Row(
+            children: [
+              const Text(
+                'YOUR MUSIC',
+                style: TextStyle(
+                  color: Colors.white54,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 2,
                 ),
               ),
-      ),
-    ],
-  );
+              const Spacer(),
+              PopupMenuButton<int>(
+                tooltip: 'Sort',
+                icon: const Icon(Icons.sort_rounded, size: 19, color: Colors.white54),
+                color: _panelHigh,
+                onSelected: (v) => _updateSettings(_settings.copyWith(sortMode: v)),
+                itemBuilder: (_) => [
+                  for (var i = 0; i < _sortNames.length; i++)
+                    PopupMenuItem(
+                      value: i,
+                      child: Row(
+                        children: [
+                          if (_settings.sortMode == i)
+                            Icon(Icons.check, size: 16, color: accent)
+                          else
+                            const SizedBox(width: 16),
+                          const SizedBox(width: 8),
+                          Text(_sortNames[i]),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
+          child: TextField(
+            controller: _search,
+            onChanged: (_) => setState(() {}),
+            decoration: InputDecoration(
+              prefixIcon: const Icon(Icons.search, color: Colors.white54),
+              suffixIcon: _search.text.isEmpty
+                  ? null
+                  : IconButton(
+                      icon: const Icon(Icons.close, size: 18),
+                      onPressed: () {
+                        _search.clear();
+                        setState(() {});
+                      },
+                    ),
+              hintText: 'Search tracks, artists, albums',
+              filled: true,
+              fillColor: _panel,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: BorderSide.none,
+              ),
+              contentPadding: EdgeInsets.zero,
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+          child: Row(
+            children: [
+              FilterChip(
+                label: Text('${_tracks.length} tracks'),
+                selected: false,
+                showCheckmark: false,
+                onSelected: (_) {},
+                visualDensity: VisualDensity.compact,
+              ),
+              const SizedBox(width: 6),
+              FilterChip(
+                avatar: Icon(
+                  _favoritesOnly ? Icons.favorite : Icons.favorite_border,
+                  size: 15,
+                  color: _favoritesOnly ? accent : Colors.white60,
+                ),
+                label: Text('Favorites · ${_favorites.length}'),
+                selected: _favoritesOnly,
+                selectedColor: accent.withValues(alpha: .2),
+                showCheckmark: false,
+                onSelected: (v) => setState(() => _favoritesOnly = v),
+                visualDensity: VisualDensity.compact,
+              ),
+              const Spacer(),
+              const Icon(Icons.folder_open_outlined, size: 15, color: Colors.white38),
+            ],
+          ),
+        ),
+        const SizedBox(height: 4),
+        Expanded(
+          child: _loading
+              ? Center(child: CircularProgressIndicator(color: accent))
+              : _error != null
+              ? _empty(_error!, Icons.error_outline)
+              : list.isEmpty
+              ? _empty(
+                  _tracks.isEmpty
+                      ? 'No music found on this device. Add audio files and refresh.'
+                      : _favoritesOnly
+                      ? 'No favorites yet. Tap the heart on a track.'
+                      : 'No matching tracks.',
+                  Icons.music_off_outlined,
+                )
+              : RefreshIndicator(
+                  color: accent,
+                  backgroundColor: _panel,
+                  onRefresh: () => _loadLibrary(force: true),
+                  child: ListView.separated(
+                    padding: const EdgeInsets.fromLTRB(14, 4, 14, 14),
+                    itemCount: list.length,
+                    separatorBuilder: (_, __) => const SizedBox(height: 4),
+                    itemBuilder: (_, i) {
+                      final t = list[i];
+                      final active = t.id == '${_state['trackId'] ?? ''}';
+                      final fav = _favorites.contains(t.id);
+                      return ListTile(
+                        onTap: () => _play(t),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        tileColor: active ? accent.withValues(alpha: .12) : null,
+                        leading: _Artwork(
+                          albumId: t.albumId,
+                          size: 42,
+                          active: active,
+                          art: _albumArt,
+                        ),
+                        title: Text(
+                          t.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                            color: active ? accent : Colors.white,
+                          ),
+                        ),
+                        subtitle: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              t.artist,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(color: Colors.white54, fontSize: 12),
+                            ),
+                            if (t.qualityLabel.isNotEmpty)
+                              Text(
+                                t.qualityLabel,
+                                maxLines: 1,
+                                style: TextStyle(
+                                  color: t.isHighQuality ? accent.withValues(alpha: .8) : Colors.white38,
+                                  fontSize: 10,
+                                  fontWeight: t.isHighQuality ? FontWeight.w700 : null,
+                                ),
+                              ),
+                          ],
+                        ),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              _time(t.durationMs),
+                              style: const TextStyle(color: Colors.white38, fontSize: 11),
+                            ),
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              onPressed: () => _toggleFavorite(t),
+                              icon: Icon(
+                                fav ? Icons.favorite : Icons.favorite_border,
+                                size: 17,
+                                color: fav ? accent : Colors.white30,
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
+        ),
+      ],
+    );
+  }
+
+  // -- now playing ---------------------------------------------------------
 
   Widget _nowPlayingView(Track? current, bool playing) {
+    final accent = _settings.accent;
     if (current == null) {
       return _empty(
         'Choose a track from your library to start listening.',
         Icons.headphones_rounded,
       );
     }
-    final duration =
-        (_state['durationMs'] as num?)?.toInt() ?? current.durationMs;
+    final rawDuration = (_state['durationMs'] as num?)?.toInt() ?? 0;
+    final duration = rawDuration > 0 ? rawDuration : current.durationMs;
     final position = (_state['positionMs'] as num?)?.toInt() ?? 0;
     final shuffleEnabled = _state['shuffleEnabled'] == true;
     final repeatMode = (_state['repeatMode'] as num?)?.toInt() ?? 0;
+    final shown = (_seekDrag ?? position.toDouble()).clamp(
+      0.0,
+      duration > 0 ? duration.toDouble() : 1.0,
+    );
+    final favorite = _favorites.contains(current.id);
     return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(24, 24, 24, 24),
+      padding: const EdgeInsets.fromLTRB(24, 18, 24, 24),
       child: Column(
         children: [
           const Align(
@@ -495,125 +856,130 @@ class _PlayerHomeState extends State<PlayerHome> {
               ),
             ),
           ),
-          const SizedBox(height: 24),
+          const SizedBox(height: 18),
           Container(
-            height: 270,
-            width: 270,
+            height: 260,
+            width: 260,
             decoration: BoxDecoration(
               color: _panel,
               borderRadius: BorderRadius.circular(28),
               border: Border.all(color: Colors.white10),
+              boxShadow: [
+                BoxShadow(
+                  color: accent.withValues(alpha: .12),
+                  blurRadius: 40,
+                  spreadRadius: 2,
+                ),
+              ],
             ),
-            child: const Center(child: _Logo(size: 116)),
+            clipBehavior: Clip.antiAlias,
+            child: _Artwork(
+              albumId: current.albumId,
+              size: 260,
+              active: true,
+              art: _albumArt,
+              fallback: const Center(child: _Logo(size: 110)),
+            ),
           ),
-          const SizedBox(height: 30),
-          Text(
-            current.title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            current.artist,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(color: Colors.white60, fontSize: 15),
+          const SizedBox(height: 22),
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      current.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w800),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      current.artist,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: Colors.white60, fontSize: 14),
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                tooltip: favorite ? 'Remove favorite' : 'Favorite',
+                onPressed: () => _toggleFavorite(current),
+                icon: Icon(
+                  favorite ? Icons.favorite : Icons.favorite_border,
+                  color: favorite ? accent : Colors.white54,
+                ),
+              ),
+            ],
           ),
           if (current.qualityLabel.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Text(
-              current.qualityLabel,
-              style: const TextStyle(color: Colors.white38, fontSize: 12),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: _panelHigh,
+                    borderRadius: BorderRadius.circular(7),
+                    border: Border.all(color: Colors.white10),
+                  ),
+                  child: Text(
+                    current.qualityLabel,
+                    style: TextStyle(
+                      color: current.isHighQuality ? accent : Colors.white54,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                if (current.isHighQuality) ...[
+                  const SizedBox(width: 6),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: accent.withValues(alpha: .18),
+                      borderRadius: BorderRadius.circular(7),
+                    ),
+                    child: Text(
+                      'HQ',
+                      style: TextStyle(
+                        color: accent,
+                        fontSize: 10,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 1,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
             ),
           ],
-          const SizedBox(height: 18),
+          const SizedBox(height: 12),
           Slider(
-            value: duration > 0 ? position.clamp(0, duration).toDouble() : 0,
+            value: shown.toDouble(),
             min: 0,
             max: duration > 0 ? duration.toDouble() : 1,
-            onChanged: (v) => _control('seekTo', v.toInt()),
+            onChanged: duration > 0
+                ? (v) => setState(() => _seekDrag = v)
+                : null,
+            onChangeEnd: (v) {
+              setState(() => _seekDrag = null);
+              _control('seekTo', v.toInt());
+            },
           ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 8),
             child: Row(
               children: [
-                Text(
-                  _time(position),
-                  style: const TextStyle(color: Colors.white54, fontSize: 12),
-                ),
+                Text(_time(shown.toInt()), style: const TextStyle(color: Colors.white54, fontSize: 12)),
                 const Spacer(),
-                Text(
-                  _time(duration),
-                  style: const TextStyle(color: Colors.white54, fontSize: 12),
-                ),
+                Text(_time(duration), style: const TextStyle(color: Colors.white54, fontSize: 12)),
               ],
             ),
           ),
-          const SizedBox(height: 10),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-            decoration: BoxDecoration(
-              color: _panel,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: Colors.white10),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    const Expanded(
-                      child: Text(
-                        'QUICK BASS',
-                        style: TextStyle(
-                          color: Colors.white54,
-                          fontSize: 10,
-                          letterSpacing: 1.5,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                    Text(
-                      const [
-                        'Off',
-                        'Soft',
-                        'Punch',
-                        'Heavy',
-                        'Club',
-                      ][(_dsp['bassTier'] as num?)?.toInt().clamp(0, 4) ?? 0],
-                      style: const TextStyle(
-                        color: _accent,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 5),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 0,
-                  children: List.generate(
-                    5,
-                    (i) => ChoiceChip(
-                      label: Text(
-                        const ['Off', 'Soft', 'Punch', 'Heavy', 'Club'][i],
-                      ),
-                      selected: ((_dsp['bassTier'] as num?)?.toInt() ?? 0) == i,
-                      selectedColor: const Color(0xFF35100E),
-                      visualDensity: VisualDensity.compact,
-                      onSelected: (_) => _setDsp({'bassTier': i}),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 8),
-          _sleepTimerPanel(),
-          const SizedBox(height: 10),
+          const SizedBox(height: 6),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceEvenly,
             children: [
@@ -623,7 +989,7 @@ class _PlayerHomeState extends State<PlayerHome> {
                 onPressed: () => _control('toggleShuffle'),
                 icon: Icon(
                   Icons.shuffle_rounded,
-                  color: shuffleEnabled ? _accent : Colors.white60,
+                  color: shuffleEnabled ? accent : Colors.white60,
                 ),
               ),
               IconButton(
@@ -634,16 +1000,11 @@ class _PlayerHomeState extends State<PlayerHome> {
                 iconSize: 34,
               ),
               Container(
-                decoration: const BoxDecoration(
-                  color: _accent,
-                  shape: BoxShape.circle,
-                ),
+                decoration: BoxDecoration(color: accent, shape: BoxShape.circle),
                 child: IconButton(
                   tooltip: playing ? 'Pause' : 'Play',
                   onPressed: () => _control('togglePlay'),
-                  icon: Icon(
-                    playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                  ),
+                  icon: Icon(playing ? Icons.pause_rounded : Icons.play_arrow_rounded),
                   iconSize: 34,
                   color: Colors.white,
                 ),
@@ -664,13 +1025,91 @@ class _PlayerHomeState extends State<PlayerHome> {
                 visualDensity: VisualDensity.compact,
                 onPressed: () => _control('cycleRepeat'),
                 icon: Icon(
-                  repeatMode == 1
-                      ? Icons.repeat_one_rounded
-                      : Icons.repeat_rounded,
-                  color: repeatMode == 0 ? Colors.white60 : _accent,
+                  repeatMode == 1 ? Icons.repeat_one_rounded : Icons.repeat_rounded,
+                  color: repeatMode == 0 ? Colors.white60 : accent,
                 ),
               ),
             ],
+          ),
+          const SizedBox(height: 14),
+          _mixPanel(),
+          const SizedBox(height: 10),
+          _sleepTimerPanel(),
+        ],
+      ),
+    );
+  }
+
+  Widget _mixPanel() {
+    final accent = _settings.accent;
+    final bass = ((_dsp['bass'] as num?)?.toDouble() ?? 0).clamp(0.0, 1.0);
+    final spatial = _dsp['spatial'] == true;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+      decoration: BoxDecoration(
+        color: _panel,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Colors.white10),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.tune_rounded, size: 16, color: Colors.white54),
+              const SizedBox(width: 7),
+              const Expanded(
+                child: Text(
+                  'LOW END · 8D',
+                  style: TextStyle(
+                    color: Colors.white54,
+                    fontSize: 10,
+                    letterSpacing: 1.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              TextButton(
+                onPressed: () => setState(() => _tab = 2),
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                ),
+                child: Text('Open controls', style: TextStyle(color: accent, fontSize: 11)),
+              ),
+            ],
+          ),
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            children: [
+              for (var i = 0; i < 5; i++)
+                ChoiceChip(
+                  label: Text(const ['Off', 'Soft', 'Punch', 'Heavy', 'Club'][i]),
+                  selected: (bass * 4).round() == i,
+                  selectedColor: accent.withValues(alpha: .22),
+                  visualDensity: VisualDensity.compact,
+                  onSelected: (_) => _setDsp({'bass': i / 4, 'processed': i > 0 || _dsp['processed'] == true}),
+                ),
+              ChoiceChip(
+                avatar: Icon(
+                  Icons.threed_rotation,
+                  size: 15,
+                  color: spatial ? accent : Colors.white54,
+                ),
+                label: const Text('8D'),
+                selected: spatial,
+                selectedColor: accent.withValues(alpha: .22),
+                visualDensity: VisualDensity.compact,
+                onSelected: (v) => _setDsp({'spatial': v, 'processed': v || _dsp['processed'] == true}),
+              ),
+            ],
+          ),
+          const SizedBox(height: 2),
+          Text(
+            'Bass and 8D run together; each keeps its own level.',
+            style: TextStyle(color: Colors.white38, fontSize: 10),
           ),
         ],
       ),
@@ -682,13 +1121,12 @@ class _PlayerHomeState extends State<PlayerHome> {
     final endOfTrack = _state['sleepEndsAtTrackEnd'] == true;
     final minutes = (_state['sleepMinutes'] as num?)?.toInt() ?? 0;
     final remaining = (_state['sleepRemainingMs'] as num?)?.toInt() ?? -1;
+    final accent = _settings.accent;
     final String status;
     if (!active) {
       status = 'Off';
     } else if (endOfTrack) {
-      status = remaining >= 0
-          ? 'Ends with track · ${_time(remaining)} left'
-          : 'Ends with track';
+      status = remaining >= 0 ? 'Ends with track · ${_time(remaining)} left' : 'Ends with track';
     } else {
       status = remaining >= 0 ? '${_time(remaining)} left' : 'On';
     }
@@ -706,11 +1144,7 @@ class _PlayerHomeState extends State<PlayerHome> {
         children: [
           Row(
             children: [
-              const Icon(
-                Icons.bedtime_outlined,
-                size: 16,
-                color: Colors.white54,
-              ),
+              const Icon(Icons.bedtime_outlined, size: 16, color: Colors.white54),
               const SizedBox(width: 7),
               const Expanded(
                 child: Text(
@@ -726,7 +1160,7 @@ class _PlayerHomeState extends State<PlayerHome> {
               Text(
                 status,
                 style: TextStyle(
-                  color: active ? _accent : Colors.white54,
+                  color: active ? accent : Colors.white54,
                   fontSize: 11,
                   fontWeight: FontWeight.w700,
                 ),
@@ -741,7 +1175,7 @@ class _PlayerHomeState extends State<PlayerHome> {
               ChoiceChip(
                 label: const Text('Off'),
                 selected: !active,
-                selectedColor: const Color(0xFF35100E),
+                selectedColor: accent.withValues(alpha: .22),
                 visualDensity: VisualDensity.compact,
                 onSelected: (_) => _setSleepTimer(0),
               ),
@@ -749,14 +1183,14 @@ class _PlayerHomeState extends State<PlayerHome> {
                 ChoiceChip(
                   label: Text('$m min'),
                   selected: active && !endOfTrack && minutes == m,
-                  selectedColor: const Color(0xFF35100E),
+                  selectedColor: accent.withValues(alpha: .22),
                   visualDensity: VisualDensity.compact,
                   onSelected: (_) => _setSleepTimer(m),
                 ),
               ChoiceChip(
                 label: const Text('End of track'),
                 selected: active && endOfTrack,
-                selectedColor: const Color(0xFF35100E),
+                selectedColor: accent.withValues(alpha: .22),
                 visualDensity: VisualDensity.compact,
                 onSelected: (_) => _setSleepTimer(0, endOfTrack: true),
               ),
@@ -772,71 +1206,307 @@ class _PlayerHomeState extends State<PlayerHome> {
     );
   }
 
-  Widget _miniPlayer(Track t, bool playing) => InkWell(
-    onTap: () => setState(() => _tab = 1),
-    child: Container(
-      margin: const EdgeInsets.fromLTRB(12, 4, 12, 7),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-      decoration: BoxDecoration(
-        color: _panel,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Colors.white10),
-      ),
-      child: Row(
-        children: [
-          _Art(active: true, size: 38),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  t.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                Text(
-                  t.artist,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 11, color: Colors.white54),
-                ),
-              ],
-            ),
-          ),
-          IconButton(
-            onPressed: () => _control('togglePlay'),
-            icon: Icon(
-              playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-              color: Colors.white,
-            ),
-            visualDensity: VisualDensity.compact,
-          ),
-        ],
-      ),
-    ),
-  );
+  // -- sound ---------------------------------------------------------------
 
   Widget _soundView() {
+    final accent = _settings.accent;
     final processed = _dsp['processed'] == true;
     final mode = '${_dsp['mode'] ?? 'airpods'}';
-    final bassTier = (_dsp['bassTier'] as num?)?.toInt().clamp(0, 4) ?? 0;
-    final clarity = ((_dsp['clarity'] as num?)?.toDouble() ?? 0.35)
-        .clamp(0.0, 1.0)
-        .toDouble();
+    final bass = ((_dsp['bass'] as num?)?.toDouble() ?? 0).clamp(0.0, 1.0);
+    final clarity = ((_dsp['clarity'] as num?)?.toDouble() ?? 0.35).clamp(0.0, 1.0);
     final spatial = _dsp['spatial'] == true;
-    final speed = (_dsp['speed'] as num?)?.toDouble().clamp(0.75, 1.25) ?? 1.0;
+    final orbitSpeed = ((_dsp['orbitSpeed'] as num?)?.toDouble() ?? 1).clamp(0.25, 3.0);
+    final orbitDepth = ((_dsp['orbitDepth'] as num?)?.toDouble() ?? 0.6).clamp(0.0, 1.0);
+    final orbitDirection = (_dsp['orbitDirection'] as num?)?.toInt() ?? 1;
+    final speed = ((_dsp['speed'] as num?)?.toDouble() ?? 1).clamp(0.75, 1.25);
     final lockPitch = _dsp['lockPitch'] != false;
     const bassNames = ['Off', 'Soft', 'Punch', 'Heavy', 'Club'];
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
       children: [
+        Row(
+          children: [
+            const Text(
+              'SOUND STUDIO',
+              style: TextStyle(
+                fontSize: 11,
+                color: Colors.white54,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 2,
+              ),
+            ),
+            const Spacer(),
+            Text(
+              'BASS ${(bass * 100).round()}% · ${spatial ? '8D ON' : '8D OFF'}',
+              style: TextStyle(color: accent, fontSize: 10, fontWeight: FontWeight.w700),
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        _card(
+          children: [
+            Row(
+              children: [
+                Icon(Icons.graphic_eq_rounded, color: accent, size: 25),
+                const SizedBox(width: 11),
+                const Expanded(
+                  child: Text(
+                    'Live DSP · A/B',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                  ),
+                ),
+                Text(
+                  processed ? 'B · ON' : 'A · RAW',
+                  style: TextStyle(
+                    color: processed ? accent : Colors.white54,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                Switch(
+                  value: processed,
+                  onChanged: (v) => _setDsp({'processed': v}),
+                ),
+              ],
+            ),
+            const Text(
+              'A bypasses effects; B crossfades to native PCM processing.',
+              style: TextStyle(height: 1.4, color: Colors.white60, fontSize: 12),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        _card(
+          children: [
+            _cardHeader(
+              Icons.surround_sound_outlined,
+              'BASS',
+              '${(bass * 100).round()}%',
+              switchValue: bass > 0,
+              onSwitch: (v) => _setDsp({'bass': v ? .5 : 0, 'processed': v || processed}),
+            ),
+            const Text(
+              'Adds a 105 Hz low band with mud compensation and a matching presence lift, so the low end grows without swallowing vocals.',
+              style: TextStyle(height: 1.4, color: Colors.white60, fontSize: 12),
+            ),
+            const SizedBox(height: 8),
+            Slider(
+              value: bass,
+              onChanged: (v) => _setDsp({'bass': v, 'processed': v > 0 || processed}),
+            ),
+            Wrap(
+              spacing: 7,
+              children: [
+                for (var i = 0; i < 5; i++)
+                  ChoiceChip(
+                    label: Text(bassNames[i]),
+                    selected: (bass * 4).round() == i,
+                    selectedColor: accent.withValues(alpha: .22),
+                    onSelected: (_) => _setDsp({'bass': i / 4, 'processed': i > 0 || processed}),
+                  ),
+              ],
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        _card(
+          children: [
+            _cardHeader(
+              Icons.threed_rotation,
+              '8D ORBIT',
+              spatial ? 'ON' : 'OFF',
+              switchValue: spatial,
+              onSwitch: (v) => _setDsp({'spatial': v, 'processed': v || processed}),
+            ),
+            const Text(
+              'Rotates the stereo image around the head with micro-delay, level panning and a short room reflection. Works together with bass.',
+              style: TextStyle(height: 1.4, color: Colors.white60, fontSize: 12),
+            ),
+            const SizedBox(height: 10),
+            _labeledSlider('SPEED', '${orbitSpeed.toStringAsFixed(2)}×', orbitSpeed, 0.25, 3, (v) => _setDsp({'orbitSpeed': v}), enabled: spatial),
+            _labeledSlider('DEPTH · WIDTH', '${(orbitDepth * 100).round()}%', orbitDepth, 0, 1, (v) => _setDsp({'orbitDepth': v}), enabled: spatial),
+            const SizedBox(height: 4),
+            Row(
+              children: [
+                const Text('DIRECTION', style: TextStyle(color: Colors.white54, fontSize: 10, letterSpacing: 1.4, fontWeight: FontWeight.w700)),
+                const Spacer(),
+                SegmentedButton<int>(
+                  segments: const [
+                    ButtonSegment(value: 1, icon: Icon(Icons.rotate_right, size: 16), label: Text('Right')),
+                    ButtonSegment(value: -1, icon: Icon(Icons.rotate_left, size: 16), label: Text('Left')),
+                  ],
+                  selected: {orbitDirection},
+                  style: SegmentedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    selectedBackgroundColor: accent.withValues(alpha: .22),
+                  ),
+                  onSelectionChanged: (v) => _setDsp({'orbitDirection': v.first}),
+                ),
+              ],
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        _card(
+          children: [
+            _cardHeader(Icons.auto_awesome_outlined, 'CLARITY', '${(clarity * 100).round()}%'),
+            const Text(
+              'Vocal presence around 3.2 kHz plus a gentle mud cut under 260 Hz.',
+              style: TextStyle(height: 1.4, color: Colors.white60, fontSize: 12),
+            ),
+            Slider(
+              value: clarity,
+              onChanged: (v) => _setDsp({'clarity': v}),
+            ),
+            const SizedBox(height: 4),
+            const Text('OUTPUT PROFILE', style: TextStyle(color: Colors.white54, fontSize: 10, letterSpacing: 1.5, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              children: [
+                ChoiceChip(
+                  label: const Text('AirPods · 8D'),
+                  selected: mode == 'airpods',
+                  selectedColor: accent.withValues(alpha: .22),
+                  onSelected: (_) => _setDsp({'mode': 'airpods'}),
+                ),
+                ChoiceChip(
+                  label: const Text('Speakers · Tight'),
+                  selected: mode == 'speaker',
+                  selectedColor: accent.withValues(alpha: .22),
+                  onSelected: (_) => _setDsp({'mode': 'speaker'}),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            const Text(
+              'The profile changes tone and room depth only; Android still picks the real output device.',
+              style: TextStyle(color: Colors.white38, fontSize: 10, height: 1.4),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        _card(
+          children: [
+            Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    'PLAYBACK SPEED',
+                    style: TextStyle(fontSize: 11, color: Colors.white54, letterSpacing: 1.4, fontWeight: FontWeight.w700),
+                  ),
+                ),
+                Text(
+                  '${speed.toStringAsFixed(2)}×',
+                  style: TextStyle(color: accent, fontWeight: FontWeight.w700),
+                ),
+              ],
+            ),
+            Slider(
+              value: speed,
+              min: 0.75,
+              max: 1.25,
+              onChanged: (v) => _setPlayback({'speed': v}),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Lock pitch', style: TextStyle(fontSize: 13)),
+              subtitle: const Text(
+                'Preserve pitch while changing speed',
+                style: TextStyle(fontSize: 11, color: Colors.white54),
+              ),
+              value: lockPitch,
+              onChanged: (v) => _setPlayback({'lockPitch': v}),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        OutlinedButton.icon(
+          onPressed: () => _setDsp({
+            'bass': 0.0,
+            'clarity': 0.35,
+            'spatial': false,
+            'orbitSpeed': 1.0,
+            'orbitDepth': 0.6,
+            'orbitDirection': 1,
+            'mode': 'airpods',
+          }),
+          icon: const Icon(Icons.restart_alt_rounded, size: 18),
+          label: const Text('Reset sound settings'),
+          style: OutlinedButton.styleFrom(
+            foregroundColor: Colors.white70,
+            side: const BorderSide(color: Colors.white24),
+            padding: const EdgeInsets.symmetric(vertical: 12),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _cardHeader(
+    IconData icon,
+    String title,
+    String value, {
+    bool? switchValue,
+    ValueChanged<bool>? onSwitch,
+  }) {
+    final accent = _settings.accent;
+    return Row(
+      children: [
+        Icon(icon, size: 19, color: accent),
+        const SizedBox(width: 8),
+        Text(title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13, letterSpacing: .5)),
+        const Spacer(),
+        Text(value, style: TextStyle(color: accent, fontSize: 11, fontWeight: FontWeight.w700)),
+        if (switchValue != null && onSwitch != null)
+          Switch(value: switchValue, onChanged: onSwitch),
+      ],
+    );
+  }
+
+  Widget _labeledSlider(
+    String label,
+    String value,
+    double current,
+    double min,
+    double max,
+    ValueChanged<double> onChanged, {
+    bool enabled = true,
+  }) => Column(
+    children: [
+      Row(
+        children: [
+          Text(label, style: const TextStyle(color: Colors.white54, fontSize: 10, letterSpacing: 1.4, fontWeight: FontWeight.w700)),
+          const Spacer(),
+          Text(value, style: const TextStyle(color: Colors.white60, fontSize: 11)),
+        ],
+      ),
+      Slider(
+        value: current,
+        min: min,
+        max: max,
+        onChanged: enabled ? onChanged : null,
+      ),
+    ],
+  );
+
+  Widget _card({required List<Widget> children}) => Container(
+    padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+    decoration: BoxDecoration(
+      color: _panel,
+      borderRadius: BorderRadius.circular(18),
+      border: Border.all(color: Colors.white10),
+    ),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children),
+  );
+
+  // -- settings ------------------------------------------------------------
+
+  Widget _settingsView() {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+      children: [
         const Text(
-          'SOUND STUDIO',
+          'SETTINGS',
           style: TextStyle(
             fontSize: 11,
             color: Colors.white54,
@@ -844,277 +1514,255 @@ class _PlayerHomeState extends State<PlayerHome> {
             letterSpacing: 2,
           ),
         ),
-        const SizedBox(height: 16),
-        Container(
-          padding: const EdgeInsets.fromLTRB(16, 8, 12, 14),
-          decoration: BoxDecoration(
-            color: _panel,
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: Colors.white10),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  const Icon(
-                    Icons.graphic_eq_rounded,
-                    color: _accent,
-                    size: 25,
-                  ),
-                  const SizedBox(width: 11),
-                  const Expanded(
-                    child: Text(
-                      'Live DSP · A/B',
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
+        const SizedBox(height: 14),
+        _card(
+          children: [
+            _cardHeader(Icons.palette_outlined, 'THEME', AppSettings.accentNames[_settings.accentIndex.clamp(0, AppSettings.accentNames.length - 1)]),
+            const Text(
+              'Black base with an accent blend. Pick a color and how strongly it tints the background.',
+              style: TextStyle(height: 1.4, color: Colors.white60, fontSize: 12),
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              children: [
+                for (var i = 0; i < AppSettings.accents.length; i++)
+                  GestureDetector(
+                    onTap: () => _updateSettings(_settings.copyWith(accentIndex: i)),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 180),
+                      width: 34,
+                      height: 34,
+                      decoration: BoxDecoration(
+                        color: AppSettings.accents[i],
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: _settings.accentIndex == i ? Colors.white : Colors.white24,
+                          width: _settings.accentIndex == i ? 2.5 : 1,
+                        ),
                       ),
+                      child: _settings.accentIndex == i
+                          ? const Icon(Icons.check, size: 18, color: Colors.white)
+                          : null,
                     ),
                   ),
-                  Text(
-                    processed ? 'B · ON' : 'A · RAW',
-                    style: TextStyle(
-                      color: processed ? _accent : Colors.white54,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  Switch(
-                    value: processed,
-                    activeThumbColor: _accent,
-                    onChanged: (v) => _setDsp({'processed': v}),
-                  ),
-                ],
+              ],
+            ),
+            const SizedBox(height: 8),
+            _labeledSlider(
+              'BACKGROUND BLEND',
+              '${(_settings.blend * 100).round()}%',
+              _settings.blend,
+              0,
+              1,
+              (v) => _updateSettings(_settings.copyWith(blend: v)),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Pure OLED black', style: TextStyle(fontSize: 13)),
+              subtitle: const Text(
+                'No gradient tint; saves power on OLED screens',
+                style: TextStyle(fontSize: 11, color: Colors.white54),
               ),
-              Text(
-                'A bypasses effects; B crossfades to native PCM processing.',
-                style: TextStyle(
-                  height: 1.4,
-                  color: Colors.white60,
-                  fontSize: 12,
-                ),
-              ),
-              const SizedBox(height: 16),
-              const Text(
-                'OUTPUT PROFILE',
-                style: TextStyle(
-                  color: Colors.white54,
-                  fontSize: 10,
-                  letterSpacing: 1.5,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                children: [
-                  ChoiceChip(
-                    label: const Text('AirPods · 8D'),
-                    selected: mode == 'airpods',
-                    selectedColor: const Color(0xFF35100E),
-                    onSelected: (_) => _setDsp({'mode': 'airpods'}),
-                  ),
-                  ChoiceChip(
-                    label: const Text('Speakers · Sub'),
-                    selected: mode == 'speaker',
-                    selectedColor: const Color(0xFF35100E),
-                    onSelected: (_) =>
-                        _setDsp({'mode': 'speaker', 'spatial': false}),
-                  ),
-                ],
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text(
-                  'Spatial orbit',
-                  style: TextStyle(fontSize: 13),
-                ),
-                subtitle: const Text(
-                  'Slow stereo pan + micro-delay + room reflections',
-                  style: TextStyle(fontSize: 11, color: Colors.white54),
-                ),
-                value: spatial && mode != 'speaker',
-                activeThumbColor: _accent,
-                onChanged: mode == 'speaker'
-                    ? null
-                    : (v) => _setDsp({'spatial': v}),
-              ),
-              const SizedBox(height: 5),
-              Row(
-                children: [
-                  const Expanded(
-                    child: Text(
-                      'BASS ENGINE',
-                      style: TextStyle(
-                        color: Colors.white54,
-                        fontSize: 10,
-                        letterSpacing: 1.5,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                  Text(
-                    bassNames[bassTier],
-                    style: const TextStyle(
-                      color: _accent,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ],
-              ),
-              Wrap(
-                spacing: 7,
-                runSpacing: 0,
-                children: List.generate(
-                  5,
-                  (i) => ChoiceChip(
-                    label: Text(bassNames[i]),
-                    selected: bassTier == i,
-                    selectedColor: const Color(0xFF35100E),
-                    onSelected: (_) => _setDsp({'bassTier': i}),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 6),
-              Row(
-                children: [
-                  const Expanded(
-                    child: Text(
-                      'Clarity · vocal presence / mud reduction',
-                      style: TextStyle(fontSize: 12),
-                    ),
-                  ),
-                  Text(
-                    '${(clarity * 100).round()}%',
-                    style: const TextStyle(color: Colors.white60, fontSize: 11),
-                  ),
-                ],
-              ),
-              Slider(
-                value: clarity,
-                min: 0,
-                max: 1,
-                onChanged: (v) => _setDsp({'clarity': v}),
-              ),
-            ],
-          ),
+              value: _settings.pureBlack,
+              onChanged: (v) => _updateSettings(_settings.copyWith(pureBlack: v)),
+            ),
+          ],
         ),
         const SizedBox(height: 12),
-        Container(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-          decoration: BoxDecoration(
-            color: _panel,
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: Colors.white10),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  const Expanded(
-                    child: Text(
-                      'PLAYBACK SPEED',
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: Colors.white54,
-                        letterSpacing: 1.4,
-                        fontWeight: FontWeight.w700,
+        _card(
+          children: [
+            _cardHeader(Icons.library_music_outlined, 'LIBRARY', '${_tracks.length} tracks'),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              title: const Text('Default sort', style: TextStyle(fontSize: 13)),
+              subtitle: Text(_sortNames[_settings.sortMode], style: const TextStyle(fontSize: 11, color: Colors.white54)),
+              trailing: const Icon(Icons.sort_rounded, size: 18, color: Colors.white54),
+              onTap: () => _updateSettings(
+                _settings.copyWith(sortMode: (_settings.sortMode + 1) % _sortNames.length),
+              ),
+            ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              title: const Text('Favorites', style: TextStyle(fontSize: 13)),
+              subtitle: Text('${_favorites.length} saved', style: const TextStyle(fontSize: 11, color: Colors.white54)),
+              trailing: const Icon(Icons.favorite_border, size: 18, color: Colors.white54),
+              onTap: () => setState(() {
+                _favoritesOnly = true;
+                _tab = 0;
+              }),
+            ),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () => _loadLibrary(force: true),
+                    icon: const Icon(Icons.refresh_rounded, size: 17),
+                    label: const Text('Rescan'),
+                    style: OutlinedButton.styleFrom(foregroundColor: Colors.white70, side: const BorderSide(color: Colors.white24)),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _favorites.isEmpty
+                        ? null
+                        : () => _updateSettings(_settings.copyWith(favorites: <String>{})),
+                    icon: const Icon(Icons.favorite_border, size: 17),
+                    label: const Text('Clear favorites'),
+                    style: OutlinedButton.styleFrom(foregroundColor: Colors.white70, side: const BorderSide(color: Colors.white24)),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        _card(
+          children: [
+            _cardHeader(Icons.play_circle_outline, 'PLAYBACK', 'MEDIA3'),
+            const _SettingRow(
+              icon: Icons.notifications_active_outlined,
+              title: 'Background playback',
+              subtitle: 'Media3 session keeps playing when the app is in the background; the queue is restored after a restart.',
+            ),
+            const _SettingRow(
+              icon: Icons.open_in_new_rounded,
+              title: 'Fast open',
+              subtitle: 'Library is cached for instant startup. Tap an audio file anywhere to open it here.',
+            ),
+            const _SettingRow(
+              icon: Icons.bedtime_outlined,
+              title: 'Sleep timer',
+              subtitle: 'Set it from the Playing tab: 5-60 min or end of track, with a 10 s fade.',
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        _card(
+          children: [
+            _cardHeader(Icons.info_outline, 'ABOUT', 'v$_appVersion'),
+            const Text(
+              'A · offline music player with native Media3 playback and real-time DSP.',
+              style: TextStyle(height: 1.4, color: Colors.white60, fontSize: 12),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () async {
+                      try {
+                        await _settingsChannel.invokeMethod('openUrl', _repoUrl);
+                      } catch (_) {}
+                    },
+                    icon: const Icon(Icons.code_rounded, size: 17),
+                    label: const Text('GitHub'),
+                    style: OutlinedButton.styleFrom(foregroundColor: Colors.white70, side: const BorderSide(color: Colors.white24)),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () => ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                      const SnackBar(
+                        content: Text('Saved settings live in app storage (a_settings).'),
+                        behavior: SnackBarBehavior.floating,
                       ),
                     ),
+                    icon: const Icon(Icons.save_outlined, size: 17),
+                    label: const Text('Storage'),
+                    style: OutlinedButton.styleFrom(foregroundColor: Colors.white70, side: const BorderSide(color: Colors.white24)),
                   ),
-                  Text(
-                    '${speed.toStringAsFixed(2)}×',
-                    style: const TextStyle(
-                      color: _accent,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ],
-              ),
-              Slider(
-                value: speed,
-                min: 0.75,
-                max: 1.25,
-                onChanged: (v) => _setPlayback({'speed': v}),
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Lock pitch', style: TextStyle(fontSize: 13)),
-                subtitle: const Text(
-                  'Preserve pitch while changing speed',
-                  style: TextStyle(fontSize: 11, color: Colors.white54),
                 ),
-                value: lockPitch,
-                activeThumbColor: _accent,
-                onChanged: (v) => _setPlayback({'lockPitch': v}),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 14),
-        _featureRow(
-          Icons.bluetooth_audio_rounded,
-          'Device routing',
-          'Android controls connected devices; this profile changes DSP only.',
-        ),
-        _featureRow(
-          Icons.notifications_active_outlined,
-          'Background controls',
-          'Media3 session and Android media notification.',
-        ),
-        _featureRow(
-          Icons.bedtime_outlined,
-          'Sleep timer',
-          _state['sleepActive'] == true
-              ? (_state['sleepEndsAtTrackEnd'] == true
-                    ? 'On · ends with the current track (set it from Playing).'
-                    : 'On · set it from the Playing tab.')
-              : 'Off · set it from the Playing tab.',
-        ),
-        _featureRow(
-          Icons.cut_rounded,
-          'Editing and export',
-          'Not implemented in this build.',
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Package com.a.musicplayer · signed with the same release key across updates.',
+              style: TextStyle(color: Colors.white38, fontSize: 10, height: 1.4),
+            ),
+          ],
         ),
       ],
     );
   }
 
-  Widget _featureRow(IconData icon, String title, String sub) => Container(
-    margin: const EdgeInsets.only(bottom: 8),
-    padding: const EdgeInsets.all(15),
-    decoration: BoxDecoration(
-      color: _panel,
-      borderRadius: BorderRadius.circular(14),
-    ),
-    child: Row(
-      children: [
-        Icon(icon, size: 20, color: Colors.white70),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                title,
-                style: const TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: 3),
-              Text(
-                sub,
-                style: const TextStyle(color: Colors.white54, fontSize: 11),
-              ),
-            ],
-          ),
+  // -- mini player & helpers ----------------------------------------------
+
+  Widget _miniPlayer(Track t, bool playing) {
+    final accent = _settings.accent;
+    final position = (_state['positionMs'] as num?)?.toInt() ?? 0;
+    final rawDuration = (_state['durationMs'] as num?)?.toInt() ?? 0;
+    final duration = rawDuration > 0 ? rawDuration : t.durationMs;
+    final progress = duration > 0 ? (position / duration).clamp(0.0, 1.0) : 0.0;
+    return InkWell(
+      onTap: () => setState(() => _tab = 1),
+      child: Container(
+        margin: const EdgeInsets.fromLTRB(12, 4, 12, 7),
+        decoration: BoxDecoration(
+          color: _panel,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: Colors.white10),
         ),
-      ],
-    ),
-  );
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            LinearProgressIndicator(value: progress, minHeight: 2, color: accent, backgroundColor: Colors.white10),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+              child: Row(
+                children: [
+                  _Artwork(albumId: t.albumId, size: 38, active: true, art: _albumArt),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          t.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                        ),
+                        Text(
+                          t.artist,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 11, color: Colors.white54),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () => _control('previous'),
+                    icon: const Icon(Icons.skip_previous_rounded, size: 22),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  IconButton(
+                    onPressed: () => _control('togglePlay'),
+                    icon: Icon(playing ? Icons.pause_rounded : Icons.play_arrow_rounded),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  IconButton(
+                    onPressed: () => _control('next'),
+                    icon: const Icon(Icons.skip_next_rounded, size: 22),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _empty(String message, IconData icon) => Center(
     child: Padding(
       padding: const EdgeInsets.all(32),
@@ -1134,22 +1782,122 @@ class _PlayerHomeState extends State<PlayerHome> {
   );
 }
 
-class _Art extends StatelessWidget {
-  const _Art({this.active = false, this.size = 42});
-  final bool active;
-  final double size;
+// ---------------------------------------------------------------------------
+// Small widgets
+// ---------------------------------------------------------------------------
+
+class _SettingRow extends StatelessWidget {
+  const _SettingRow({required this.icon, required this.title, required this.subtitle});
+  final IconData icon;
+  final String title;
+  final String subtitle;
+
   @override
-  Widget build(BuildContext context) => Container(
-    width: size,
-    height: size,
-    decoration: BoxDecoration(
-      color: active ? const Color(0xFF27110F) : const Color(0xFF191919),
-      borderRadius: BorderRadius.circular(11),
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 7),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(icon, size: 18, color: Colors.white54),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+              const SizedBox(height: 2),
+              Text(subtitle, style: const TextStyle(fontSize: 11, color: Colors.white54, height: 1.4)),
+            ],
+          ),
+        ),
+      ],
     ),
-    child: Icon(
-      Icons.music_note_rounded,
-      color: active ? _accent : Colors.white38,
-      size: size * .55,
+  );
+}
+
+class _Artwork extends StatelessWidget {
+  const _Artwork({
+    required this.albumId,
+    required this.size,
+    required this.art,
+    this.active = false,
+    this.fallback,
+  });
+
+  final int albumId;
+  final double size;
+  final Future<Uint8List?> Function(int albumId) art;
+  final bool active;
+  final Widget? fallback;
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = Theme.of(context).colorScheme.primary;
+    final placeholder = fallback ??
+        Container(
+          width: size,
+          height: size,
+          decoration: BoxDecoration(
+            color: active ? accent.withValues(alpha: .16) : const Color(0xFF191919),
+            borderRadius: BorderRadius.circular(size * .26),
+          ),
+          child: Icon(
+            Icons.music_note_rounded,
+            color: active ? accent : Colors.white38,
+            size: size * .55,
+          ),
+        );
+    if (albumId <= 0) return placeholder;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(size * .26),
+      child: SizedBox(
+        width: size,
+        height: size,
+        child: FutureBuilder<Uint8List?>(
+          future: art(albumId),
+          builder: (context, snapshot) {
+            final bytes = snapshot.data;
+            if (bytes == null || bytes.isEmpty) return placeholder;
+            return Image.memory(
+              bytes,
+              fit: BoxFit.cover,
+              gaplessPlayback: true,
+              cacheWidth: (size * 3).round(),
+              errorBuilder: (_, __, ___) => placeholder,
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class _PulseDot extends StatefulWidget {
+  const _PulseDot({required this.color});
+  final Color color;
+  @override
+  State<_PulseDot> createState() => _PulseDotState();
+}
+
+class _PulseDotState extends State<_PulseDot> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 900),
+  )..repeat(reverse: true);
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => FadeTransition(
+    opacity: Tween(begin: .35, end: 1.0).animate(_c),
+    child: Container(
+      width: 8,
+      height: 8,
+      decoration: BoxDecoration(color: widget.color, shape: BoxShape.circle),
     ),
   );
 }
@@ -1165,19 +1913,44 @@ class _Logo extends StatelessWidget {
 class _LogoPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
-    final p = Paint()
-      ..color = _accent
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = size.width * .12
-      ..strokeCap = StrokeCap.square
-      ..strokeJoin = StrokeJoin.miter;
+    final paint = Paint()
+      ..color = const Color(0xFFE10600)
+      ..style = PaintingStyle.fill;
+    final w = size.width;
+    final h = size.height;
     final path = Path()
-      ..moveTo(size.width * .16, size.height * .82)
-      ..lineTo(size.width * .50, size.height * .15)
-      ..lineTo(size.width * .84, size.height * .82)
-      ..moveTo(size.width * .32, size.height * .58)
-      ..lineTo(size.width * .68, size.height * .58);
-    canvas.drawPath(path, p);
+      // left leg
+      ..moveTo(w * .08, h * .86)
+      ..lineTo(w * .38, h * .16)
+      ..lineTo(w * .50, h * .16)
+      ..lineTo(w * .20, h * .86)
+      ..close();
+    // right stroke with the inner hook
+    path
+      ..moveTo(w * .44, h * .16)
+      ..lineTo(w * .66, h * .55)
+      ..lineTo(w * .56, h * .55)
+      ..lineTo(w * .48, h * .70)
+      ..lineTo(w * .64, h * .70)
+      ..lineTo(w * .58, h * .86)
+      ..lineTo(w * .38, h * .86)
+      ..lineTo(w * .52, h * .55)
+      ..lineTo(w * .40, h * .32)
+      ..close();
+    // crossbar
+    path
+      ..moveTo(w * .26, h * .62)
+      ..lineTo(w * .54, h * .62)
+      ..lineTo(w * .49, h * .74)
+      ..lineTo(w * .19, h * .74)
+      ..close();
+    // dot
+    path
+      ..moveTo(w * .76, h * .62)
+      ..lineTo(w * .84, h * .86)
+      ..lineTo(w * .64, h * .86)
+      ..close();
+    canvas.drawPath(path, paint);
   }
 
   @override

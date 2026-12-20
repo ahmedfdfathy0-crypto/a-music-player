@@ -3,11 +3,14 @@ package com.a.musicplayer
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -17,6 +20,8 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import org.json.JSONArray
+import org.json.JSONObject
 
 /** Owns Media3 playback and real-time PCM DSP independently from the Flutter Activity. */
 @OptIn(UnstableApi::class)
@@ -25,8 +30,12 @@ class PlaybackService : MediaSessionService() {
         @Volatile var instance: PlaybackService? = null
             private set
         private const val PREFS = "a_settings"
-        private const val SETTINGS_SCHEMA = 2
+        private const val SETTINGS_SCHEMA = 3
         private const val FADE_MS = 10_000L
+        const val ACTION_TOGGLE_PLAY = "com.a.musicplayer.action.TOGGLE_PLAY"
+        const val ACTION_PLAY = "com.a.musicplayer.action.PLAY"
+        const val ACTION_PAUSE = "com.a.musicplayer.action.PAUSE"
+        const val ACTION_OPEN_AUDIO = "com.a.musicplayer.action.OPEN_AUDIO"
     }
 
     lateinit var player: ExoPlayer
@@ -37,6 +46,7 @@ class PlaybackService : MediaSessionService() {
     @Volatile private var dspConfiguration = DspConfiguration()
     @Volatile private var speed = 1f
     @Volatile private var lockPitch = true
+    @Volatile private var lastError: String? = null
     private var savedShuffleEnabled = false
     private var savedRepeatMode = Player.REPEAT_MODE_OFF
 
@@ -72,6 +82,15 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    // Periodically persist the queue position so a process restart resumes where
+    // the user left off instead of opening on a dead session.
+    private val saveTick = object : Runnable {
+        override fun run() {
+            savePosition()
+            mainHandler.postDelayed(this, 5000L)
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         instance = this
@@ -92,6 +111,7 @@ class PlaybackService : MediaSessionService() {
             .setAudioAttributes(androidx.media3.common.AudioAttributes.DEFAULT, true)
             .setHandleAudioBecomingNoisy(true)
             .build()
+        player.setWakeMode(C.WAKE_MODE_LOCAL)
         player.shuffleModeEnabled = savedShuffleEnabled
         player.repeatMode = savedRepeatMode
         player.addListener(object : Player.Listener {
@@ -104,16 +124,26 @@ class PlaybackService : MediaSessionService() {
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                // End-of-track sleep timer: pause once the current track ends
-                // (transition to the next item or to the ended state).
+                saveQueue()
                 if (sleepEndsAtTrackEnd && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
                     expireSleepTimer()
                 }
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY) lastError = null
                 if (sleepEndsAtTrackEnd && playbackState == Player.STATE_ENDED) {
                     expireSleepTimer()
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                lastError = error.message ?: error.errorCodeName
+                // A broken item should not kill the whole queue: skip ahead once.
+                if (player.hasNextMediaItem()) {
+                    player.seekToNextMediaItem()
+                    player.prepare()
+                    player.play()
                 }
             }
         })
@@ -125,9 +155,21 @@ class PlaybackService : MediaSessionService() {
         mediaSession = MediaSession.Builder(this, player)
             .apply { if (sessionActivity != null) setSessionActivity(sessionActivity) }
             .build()
+        restoreQueue()
+        mainHandler.postDelayed(saveTick, 5000L)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_TOGGLE_PLAY -> togglePlay()
+            ACTION_PLAY -> if (!player.isPlaying) togglePlay()
+            ACTION_PAUSE -> if (player.isPlaying) togglePlay()
+            ACTION_OPEN_AUDIO, Intent.ACTION_VIEW -> intent.data?.let { playSingle(it) }
+        }
+        return START_STICKY
+    }
 
     private fun migrateSettingsIfNeeded() {
         val version = preferences.getInt("settings_schema", 0)
@@ -150,17 +192,35 @@ class PlaybackService : MediaSessionService() {
                 .putInt("settings_schema", 2)
                 .apply()
         }
-        // Preserve unknown keys if an app version newer than this one wrote the preferences.
-        if (version > SETTINGS_SCHEMA) return
+        if (version < 3) {
+            val tier = preferences.getInt("dsp_bass_tier", 0)
+            val bass = when (tier) {
+                1 -> 0.28f
+                2 -> 0.52f
+                3 -> 0.76f
+                4 -> 1f
+                else -> 0f
+            }
+            preferences.edit()
+                .putFloat("dsp_bass", bass)
+                .putFloat("dsp_orbit_speed", 1f)
+                .putFloat("dsp_orbit_depth", 0.6f)
+                .putInt("dsp_orbit_direction", 1)
+                .putInt("settings_schema", 3)
+                .apply()
+        }
     }
 
     private fun loadSettings() {
         dspConfiguration = DspConfiguration(
             processed = preferences.getBoolean("dsp_processed", false),
             mode = preferences.getString("dsp_mode", "airpods") ?: "airpods",
-            bassTier = preferences.getInt("dsp_bass_tier", 0),
+            bass = preferences.getFloat("dsp_bass", 0f),
             clarity = preferences.getFloat("dsp_clarity", 0.35f),
             spatial = preferences.getBoolean("dsp_spatial", false),
+            orbitSpeed = preferences.getFloat("dsp_orbit_speed", 1f),
+            orbitDepth = preferences.getFloat("dsp_orbit_depth", 0.6f),
+            orbitDirection = preferences.getInt("dsp_orbit_direction", 1),
         )
         dspProcessor.setConfiguration(dspConfiguration)
         speed = preferences.getFloat("playback_speed", 1f).coerceIn(0.75f, 1.25f)
@@ -170,22 +230,37 @@ class PlaybackService : MediaSessionService() {
             .coerceIn(Player.REPEAT_MODE_OFF, Player.REPEAT_MODE_ALL)
     }
 
-    fun updateDsp(processed: Boolean, mode: String, bassTier: Int, clarity: Float, spatial: Boolean) {
+    fun updateDsp(
+        processed: Boolean,
+        mode: String,
+        bass: Float,
+        clarity: Float,
+        spatial: Boolean,
+        orbitSpeed: Float,
+        orbitDepth: Float,
+        orbitDirection: Int,
+    ) {
         val next = DspConfiguration(
             processed = processed,
             mode = if (mode == "speaker") "speaker" else "airpods",
-            bassTier = bassTier,
+            bass = bass,
             clarity = clarity,
             spatial = spatial,
+            orbitSpeed = orbitSpeed,
+            orbitDepth = orbitDepth,
+            orbitDirection = orbitDirection,
         )
         dspConfiguration = next
         dspProcessor.setConfiguration(next)
         preferences.edit()
             .putBoolean("dsp_processed", next.processed)
             .putString("dsp_mode", next.mode)
-            .putInt("dsp_bass_tier", next.bassTier)
+            .putFloat("dsp_bass", next.bass)
             .putFloat("dsp_clarity", next.clarity)
             .putBoolean("dsp_spatial", next.spatial)
+            .putFloat("dsp_orbit_speed", next.orbitSpeed)
+            .putFloat("dsp_orbit_depth", next.orbitDepth)
+            .putInt("dsp_orbit_direction", next.orbitDirection)
             .apply()
     }
 
@@ -266,9 +341,12 @@ class PlaybackService : MediaSessionService() {
     fun dspState(): Map<String, Any> = mapOf(
         "processed" to dspConfiguration.processed,
         "mode" to dspConfiguration.mode,
-        "bassTier" to dspConfiguration.bassTier,
+        "bass" to dspConfiguration.bass.toDouble(),
         "clarity" to dspConfiguration.clarity.toDouble(),
         "spatial" to dspConfiguration.spatial,
+        "orbitSpeed" to dspConfiguration.orbitSpeed.toDouble(),
+        "orbitDepth" to dspConfiguration.orbitDepth.toDouble(),
+        "orbitDirection" to dspConfiguration.orbitDirection,
         "speed" to speed.toDouble(),
         "lockPitch" to lockPitch,
     )
@@ -292,6 +370,22 @@ class PlaybackService : MediaSessionService() {
         player.setMediaItems(items, startIndex.coerceIn(0, items.lastIndex), 0L)
         player.prepare()
         player.play()
+        saveQueue()
+    }
+
+    /** Plays a single audio file opened from another app (e.g. a 320 kbps MP3). */
+    fun playSingle(uri: Uri) {
+        val name = uri.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.') ?: "Audio"
+        val item = MediaItem.Builder()
+            .setMediaId(uri.toString())
+            .setUri(uri)
+            .setMediaMetadata(MediaMetadata.Builder().setTitle(name).build())
+            .build()
+        if (player.volume < 1f) player.volume = 1f
+        player.setMediaItem(item)
+        player.prepare()
+        player.play()
+        saveQueue()
     }
 
     fun playerState(): Map<String, Any?> {
@@ -306,13 +400,8 @@ class PlaybackService : MediaSessionService() {
             "positionMs" to player.currentPosition.coerceAtLeast(0L),
             "durationMs" to (if (player.duration < 0) 0L else player.duration),
             "isReady" to (player.playbackState == Player.STATE_READY),
-            "processed" to dspConfiguration.processed,
-            "mode" to dspConfiguration.mode,
-            "bassTier" to dspConfiguration.bassTier,
-            "clarity" to dspConfiguration.clarity.toDouble(),
-            "spatial" to dspConfiguration.spatial,
-            "speed" to speed.toDouble(),
-            "lockPitch" to lockPitch,
+            "hasQueue" to (player.mediaItemCount > 0),
+            "error" to lastError,
             "sleepActive" to (sleepEndsAtTrackEnd || sleepDeadlineMs > 0L),
             "sleepMinutes" to sleepMinutes,
             "sleepEndsAtTrackEnd" to sleepEndsAtTrackEnd,
@@ -320,13 +409,78 @@ class PlaybackService : MediaSessionService() {
         )
     }
 
+    private fun saveQueue() {
+        if (!::player.isInitialized || player.mediaItemCount == 0) return
+        try {
+            val arr = JSONArray()
+            for (i in 0 until player.mediaItemCount) {
+                val item = player.getMediaItemAt(i)
+                arr.put(
+                    JSONObject()
+                        .put("id", item.mediaId)
+                        .put("uri", item.localConfiguration?.uri?.toString() ?: "")
+                        .put("title", item.mediaMetadata.title?.toString() ?: "")
+                        .put("artist", item.mediaMetadata.artist?.toString() ?: "")
+                        .put("album", item.mediaMetadata.albumTitle?.toString() ?: ""),
+                )
+            }
+            preferences.edit()
+                .putString("queue_json", arr.toString())
+                .putInt("queue_index", player.currentMediaItemIndex)
+                .putLong("queue_position", player.currentPosition.coerceAtLeast(0L))
+                .apply()
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun savePosition() {
+        if (!::player.isInitialized || player.mediaItemCount == 0) return
+        preferences.edit()
+            .putInt("queue_index", player.currentMediaItemIndex)
+            .putLong("queue_position", player.currentPosition.coerceAtLeast(0L))
+            .apply()
+    }
+
+    private fun restoreQueue() {
+        val json = preferences.getString("queue_json", null) ?: return
+        try {
+            val arr = JSONArray(json)
+            val items = (0 until arr.length()).mapNotNull { i ->
+                val row = arr.getJSONObject(i)
+                val uri = row.optString("uri")
+                if (uri.isEmpty()) return@mapNotNull null
+                MediaItem.Builder()
+                    .setMediaId(row.optString("id"))
+                    .setUri(uri)
+                    .setMediaMetadata(
+                        MediaMetadata.Builder()
+                            .setTitle(row.optString("title"))
+                            .setArtist(row.optString("artist"))
+                            .setAlbumTitle(row.optString("album"))
+                            .build(),
+                    )
+                    .build()
+            }
+            if (items.isEmpty()) return
+            val index = preferences.getInt("queue_index", 0).coerceIn(0, items.lastIndex)
+            val position = preferences.getLong("queue_position", 0L)
+            player.setMediaItems(items, index, position)
+            player.prepare()
+        } catch (_: Exception) {
+        }
+    }
+
     override fun onTaskRemoved(rootIntent: Intent?) {
+        saveQueue()
+        // Keep a playing session alive; a paused one is restored next launch.
         if (!player.isPlaying) stopSelf()
         super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
         mainHandler.removeCallbacks(sleepTick)
+        mainHandler.removeCallbacks(saveTick)
+        saveQueue()
         instance = null
         mediaSession?.run { player.release(); release() }
         mediaSession = null
