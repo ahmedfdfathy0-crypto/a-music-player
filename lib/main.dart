@@ -13,7 +13,7 @@ const _panelHigh = Color(0xFF181818);
 const _playerChannel = MethodChannel('com.a.musicplayer/player');
 const _dspChannel = MethodChannel('com.a.musicplayer/dsp');
 const _settingsChannel = MethodChannel('com.a.musicplayer/settings');
-const _appVersion = '0.13.0';
+const _appVersion = '0.14.0';
 const _repoUrl = 'https://github.com/ahmedfdfathy0-crypto/a-music-player';
 const _instagramUrl = 'https://www.instagram.com/ahm._x8?fqnt=Z2gwZHdpMXloaThj';
 
@@ -30,6 +30,7 @@ class AppSettings {
     this.pureBlack = false,
     this.sortMode = 0,
     this.language = 'en',
+    this.includeVideos = false,
     this.favorites = const <String>{},
   });
 
@@ -38,6 +39,7 @@ class AppSettings {
   final bool pureBlack;
   final int sortMode;
   final String language;
+  final bool includeVideos;
   final Set<String> favorites;
 
   static const accents = <Color>[
@@ -62,6 +64,7 @@ class AppSettings {
     bool? pureBlack,
     int? sortMode,
     String? language,
+    bool? includeVideos,
     Set<String>? favorites,
   }) => AppSettings(
     accentIndex: accentIndex ?? this.accentIndex,
@@ -69,6 +72,7 @@ class AppSettings {
     pureBlack: pureBlack ?? this.pureBlack,
     sortMode: sortMode ?? this.sortMode,
     language: language ?? this.language,
+    includeVideos: includeVideos ?? this.includeVideos,
     favorites: favorites ?? this.favorites,
   );
 
@@ -78,6 +82,7 @@ class AppSettings {
     pureBlack: map['pureBlack'] == true,
     sortMode: (map['sortMode'] as num?)?.toInt() ?? 0,
     language: '${map['language'] ?? 'en'}' == 'ar' ? 'ar' : 'en',
+    includeVideos: map['includeVideos'] == true,
     favorites: ((map['favorites'] as List?) ?? const [])
         .map((e) => '$e')
         .toSet(),
@@ -89,6 +94,7 @@ class AppSettings {
     'pureBlack': pureBlack,
     'sortMode': sortMode,
     'language': language,
+    'includeVideos': includeVideos,
     'favorites': favorites.toList(),
   };
 }
@@ -1454,6 +1460,19 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               },
             ),
             ListTile(
+              leading: const Icon(Icons.smart_display_outlined),
+              title: Text(_t('Open on YouTube')),
+              onTap: () async {
+                Navigator.of(sheet).pop();
+                try {
+                  await _settingsChannel.invokeMethod(
+                    'openUrl',
+                    'https://www.youtube.com/results?search_query=${Uri.encodeComponent('${track.title} ${track.artist}')}',
+                  );
+                } catch (_) {}
+              },
+            ),
+            ListTile(
               leading: const Icon(Icons.info_outline_rounded),
               title: Text(_t('Track details')),
               onTap: () {
@@ -2336,6 +2355,19 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
         _card(
           children: [
             _cardHeader(Icons.library_music_outlined, _t('LIBRARY'), '${_tracks.length} tracks'),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(_t('Include videos (audio only)'), style: const TextStyle(fontSize: 13)),
+              subtitle: Text(
+                _t('Lists video files and plays only their audio'),
+                style: const TextStyle(fontSize: 11, color: Colors.white54),
+              ),
+              value: _settings.includeVideos,
+              onChanged: (v) {
+                _updateSettings(_settings.copyWith(includeVideos: v));
+                _loadLibrary(force: true);
+              },
+            ),
             ListTile(
               contentPadding: EdgeInsets.zero,
               dense: true,
@@ -2985,6 +3017,9 @@ const _arabic = <String, String>{
   'Duration': 'المدة',
   'Close': 'إغلاق',
   'Developer': 'المطوّر',
+  'Include videos (audio only)': 'ضمّن الفيديوهات (صوت فقط)',
+  'Lists video files and plays only their audio': 'يعرض ملفات الفيديو ويشغّل صوتها فقط',
+  'Open on YouTube': 'افتح على YouTube',
   'TV layout': 'تخطيط التلفاز',
   'Big buttons and remote-friendly navigation': 'أزرار كبيرة وتنقل مناسب للريموت',
   'A-B LOOP': 'تكرار A-B',

@@ -227,6 +227,7 @@ class MainActivity : FlutterActivity() {
                     (args["blend"] as? Number)?.let { editor.putFloat("theme_blend", it.toFloat()) }
                     (args["pureBlack"] as? Boolean)?.let { editor.putBoolean("theme_pure_black", it) }
                     (args["sortMode"] as? Number)?.let { editor.putInt("sort_mode", it.toInt()) }
+                    (args["includeVideos"] as? Boolean)?.let { editor.putBoolean("include_videos", it) }
                     (args["language"] as? String)?.let {
                         editor.putString("ui_language", if (it == "ar") "ar" else "en")
                     }
@@ -304,6 +305,7 @@ class MainActivity : FlutterActivity() {
         "pureBlack" to prefs.getBoolean("theme_pure_black", false),
         "sortMode" to prefs.getInt("sort_mode", 0),
         "language" to (prefs.getString("ui_language", "en") ?: "en"),
+        "includeVideos" to prefs.getBoolean("include_videos", false),
         "favorites" to (prefs.getStringSet("favorites", emptySet()) ?: emptySet()).toList(),
     )
 
@@ -366,7 +368,7 @@ class MainActivity : FlutterActivity() {
     /** Returns the cached library when possible so the app opens instantly. */
     private fun loadTracks(force: Boolean): List<Map<String, Any?>> {
         memoryTracks?.let { if (!force) return it }
-        val file = File(filesDir, "library_cache2.json")
+        val file = File(filesDir, "library_cache3.json")
         if (!force) {
             try {
                 if (file.exists()) {
@@ -377,7 +379,7 @@ class MainActivity : FlutterActivity() {
             } catch (_: Exception) {
             }
         }
-        val rows = scanAudio()
+        val rows = scanAudio(getSharedPreferences("a_settings", MODE_PRIVATE).getBoolean("include_videos", false))
         memoryTracks = rows
         try {
             file.writeText(rows.toJson().toString())
@@ -425,7 +427,7 @@ class MainActivity : FlutterActivity() {
         return arr
     }
 
-    private fun scanAudio(): List<Map<String, Any?>> {
+    private fun scanAudio(includeVideos: Boolean): List<Map<String, Any?>> {
         val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
         val baseProjection = arrayOf(
             MediaStore.Audio.Media._ID,
@@ -477,6 +479,59 @@ class MainActivity : FlutterActivity() {
                     "dateAdded" to if (dateAddedCol >= 0) it.getLong(dateAddedCol) else 0L,
                     "mimeType" to if (mimeTypeCol >= 0) it.getString(mimeTypeCol).orEmpty() else "",
                     "bitrateBps" to if (bitrateCol >= 0 && !it.isNull(bitrateCol)) it.getLong(bitrateCol) else 0L,
+                ))
+            }
+        }
+        if (includeVideos) {
+            rows += scanVideos()
+            rows.sortBy { (it["title"] as? String)?.lowercase() ?: "" }
+        }
+        return rows
+    }
+
+    /**
+     * Video files are listed too: the playback service has no video surface,
+     * so ExoPlayer renders only their audio track.
+     */
+    private fun scanVideos(): List<Map<String, Any?>> {
+        val collection = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        val projection = arrayOf(
+            MediaStore.Video.Media._ID,
+            MediaStore.Video.Media.TITLE,
+            MediaStore.Video.Media.DURATION,
+            MediaStore.Video.Media.MIME_TYPE,
+            MediaStore.Video.Media.DATE_ADDED,
+        )
+        val rows = mutableListOf<Map<String, Any?>>()
+        val cursor = try {
+            contentResolver.query(
+                collection, projection,
+                "${MediaStore.Video.Media.DURATION} >= ?", arrayOf("30000"),
+                "${MediaStore.Video.Media.TITLE} COLLATE NOCASE ASC",
+            )
+        } catch (_: Exception) {
+            null
+        } ?: return rows
+        cursor.use {
+            val idCol = it.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
+            val titleCol = it.getColumnIndexOrThrow(MediaStore.Video.Media.TITLE)
+            val durationCol = it.getColumnIndexOrThrow(MediaStore.Video.Media.DURATION)
+            val mimeCol = it.getColumnIndex(MediaStore.Video.Media.MIME_TYPE)
+            val dateCol = it.getColumnIndex(MediaStore.Video.Media.DATE_ADDED)
+            while (it.moveToNext()) {
+                val id = it.getLong(idCol)
+                val uri = ContentUris.withAppendedId(collection, id).toString()
+                rows.add(mapOf(
+                    "id" to uri,
+                    "uri" to uri,
+                    "title" to (it.getString(titleCol) ?: "Video"),
+                    "artist" to "Video · audio only",
+                    "album" to "",
+                    "albumId" to -1L,
+                    "durationMs" to it.getLong(durationCol),
+                    "dateAdded" to if (dateCol >= 0) it.getLong(dateCol) else 0L,
+                    "mimeType" to ((if (mimeCol >= 0) it.getString(mimeCol) else "") ?: ""),
+                    "bitrateBps" to 0L,
                 ))
             }
         }
