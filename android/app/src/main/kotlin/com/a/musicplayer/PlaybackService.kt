@@ -50,6 +50,7 @@ class PlaybackService : MediaSessionService() {
         private set
     private val dspProcessor = AMusicDspProcessor()
     private var mediaSession: MediaSession? = null
+    private var remoteServer: RemoteServer? = null
     private val preferences by lazy { getSharedPreferences(PREFS, MODE_PRIVATE) }
     @Volatile private var dspConfiguration = DspConfiguration()
     @Volatile private var speed = 1f
@@ -190,6 +191,7 @@ class PlaybackService : MediaSessionService() {
             .apply { if (sessionActivity != null) setSessionActivity(sessionActivity) }
             .build()
         restoreQueue()
+        remoteServer = RemoteServer(8737, this).also { it.start() }
         mainHandler.postDelayed(saveTick, 5000L)
     }
 
@@ -391,6 +393,49 @@ class PlaybackService : MediaSessionService() {
     }
 
     fun installCrashHandler() = installCrashHandlerStatic(filesDir)
+
+    /** Runs [block] on the player thread and returns its result. */
+    fun <T> onMain(block: () -> T): T {
+        if (Looper.myLooper() == Looper.getMainLooper()) return block()
+        val latch = java.util.concurrent.CountDownLatch(1)
+        var result: T? = null
+        mainHandler.post {
+            result = block()
+            latch.countDown()
+        }
+        latch.await(2, java.util.concurrent.TimeUnit.SECONDS)
+        @Suppress("UNCHECKED_CAST")
+        return result as T
+    }
+
+    fun remoteUrl(): String? = remoteServer?.url
+
+    fun nudgeBass(delta: Float) {
+        val c = dspConfiguration
+        updateDsp(
+            c.processed, c.mode, (c.bass + delta).coerceIn(0f, 1f), c.clarity, c.spatial,
+            c.orbitSpeed, c.orbitDepth, c.orbitDirection, c.eqEnabled, c.eqGains, c.eqPreamp,
+            c.resample96k, c.upmix71, c.bassMono, c.stereoWidth,
+        )
+    }
+
+    fun toggleSpatial() {
+        val c = dspConfiguration
+        updateDsp(
+            c.processed, c.mode, c.bass, c.clarity, !c.spatial,
+            c.orbitSpeed, c.orbitDepth, c.orbitDirection, c.eqEnabled, c.eqGains, c.eqPreamp,
+            c.resample96k, c.upmix71, c.bassMono, c.stereoWidth,
+        )
+    }
+
+    fun toggleEqualizer() {
+        val c = dspConfiguration
+        updateDsp(
+            c.processed, c.mode, c.bass, c.clarity, c.spatial,
+            c.orbitSpeed, c.orbitDepth, c.orbitDirection, !c.eqEnabled, c.eqGains, c.eqPreamp,
+            c.resample96k, c.upmix71, c.bassMono, c.stereoWidth,
+        )
+    }
 
     fun refreshNotification() {
         mediaSession?.let { onUpdateNotification(it) }
@@ -622,6 +667,7 @@ class PlaybackService : MediaSessionService() {
             "abB" to abB,
             "nextArtist" to (if (player.hasNextMediaItem()) player.getMediaItemAt(player.currentMediaItemIndex + 1).mediaMetadata.artist?.toString() ?: "" else ""),
             "error" to lastError,
+            "remoteUrl" to remoteUrl(),
             "sleepActive" to (sleepEndsAtTrackEnd || sleepDeadlineMs > 0L),
             "sleepMinutes" to sleepMinutes,
             "sleepEndsAtTrackEnd" to sleepEndsAtTrackEnd,
@@ -700,6 +746,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        remoteServer?.stop()
         mainHandler.removeCallbacks(abTick)
         mainHandler.removeCallbacks(sleepTick)
         mainHandler.removeCallbacks(saveTick)

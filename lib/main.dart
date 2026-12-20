@@ -13,7 +13,7 @@ const _panelHigh = Color(0xFF181818);
 const _playerChannel = MethodChannel('com.a.musicplayer/player');
 const _dspChannel = MethodChannel('com.a.musicplayer/dsp');
 const _settingsChannel = MethodChannel('com.a.musicplayer/settings');
-const _appVersion = '0.11.1';
+const _appVersion = '0.12.0';
 const _repoUrl = 'https://github.com/ahmedfdfathy0-crypto/a-music-player';
 const _instagramUrl = 'https://www.instagram.com/ahm._x8?fqnt=Z2gwZHdpMXloaThj';
 
@@ -2276,6 +2276,25 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
             ListTile(
               contentPadding: EdgeInsets.zero,
               dense: true,
+              leading: const Icon(Icons.wifi_tethering_rounded, size: 18, color: Colors.white54),
+              title: Text(_t('Wi-Fi remote'), style: const TextStyle(fontSize: 13)),
+              subtitle: Text(
+                '${_state['remoteUrl'] ?? _t('Starts with the app on the same Wi-Fi')}',
+                style: const TextStyle(fontSize: 11, color: Colors.white54),
+              ),
+              trailing: _state['remoteUrl'] == null
+                  ? null
+                  : IconButton(
+                      tooltip: 'Copy',
+                      onPressed: () => Clipboard.setData(
+                        ClipboardData(text: '${_state['remoteUrl']}'),
+                      ),
+                      icon: const Icon(Icons.copy_rounded, size: 16, color: Colors.white54),
+                    ),
+            ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
               leading: const Icon(Icons.battery_saver_outlined, size: 18, color: Colors.white54),
               title: Text(_t('Battery optimization'), style: const TextStyle(fontSize: 13)),
               subtitle: Text(
@@ -2802,6 +2821,8 @@ const _arabic = <String, String>{
   'Battery optimization': 'تحسين البطارية',
   'Exempt to keep playing in the background': 'استثناء لإكمال التشغيل في الخلفية',
   'Exempt': 'استثناء',
+  'Wi-Fi remote': 'التحكم عبر الواي فاي',
+  'Starts with the app on the same Wi-Fi': 'يبدأ مع التطبيق على نفس شبكة الواي فاي',
   'saved': 'محفوظ',
   'English': 'English',
   'العربية': 'العربية',
