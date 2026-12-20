@@ -13,6 +13,7 @@ import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -29,19 +30,33 @@ data class DspConfiguration(
     val orbitSpeed: Float = 1f,
     val orbitDepth: Float = 0.6f,
     val orbitDirection: Int = 1,
+    val eqEnabled: Boolean = false,
+    val eqGains: List<Float> = List(10) { 0f },
+    val eqPreamp: Float = 0f,
+    val resample96k: Boolean = false,
+    val upmix71: Boolean = false,
+    val bassMono: Boolean = false,
+    val stereoWidth: Float = 1f,
 )
 
 /**
  * Interleaved PCM processor injected into Media3's DefaultAudioSink.
  *
- * Bass and 8D are independent: either, both or neither can run. The bass
- * stage is a low-band extractor with mud compensation and a presence lift so
- * the low end grows without swallowing vocals; the 8D stage orbits the stereo
- * image with interaural time/level cues and a short room reflection.
+ * Chain: bass -> rumble guard -> clarity -> 8D orbit -> 10-band EQ ->
+ * limiter, then optional polyphase resampling to 96 kHz and an optional
+ * stereo-to-7.1 matrix upmix. Bass, 8D and EQ are independent and can run
+ * together; resampling and upmix change the output format and therefore take
+ * effect when the audio pipeline is (re)configured.
  */
 @OptIn(UnstableApi::class)
 @UnstableApi
 class AMusicDspProcessor : BaseAudioProcessor() {
+    companion object {
+        private val EQ_FREQUENCIES = doubleArrayOf(31.0, 62.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0)
+        private const val RESAMPLE_TAPS = 48
+        private const val UPMIX_CHANNELS = 8
+    }
+
     @Volatile
     var configuration: DspConfiguration = DspConfiguration()
         private set
@@ -54,15 +69,26 @@ class AMusicDspProcessor : BaseAudioProcessor() {
             orbitSpeed = value.orbitSpeed.coerceIn(0.25f, 3f),
             orbitDepth = value.orbitDepth.coerceIn(0f, 1f),
             orbitDirection = if (value.orbitDirection < 0) -1 else 1,
+            eqGains = List(10) { i -> value.eqGains.getOrElse(i) { 0f }.coerceIn(-12f, 12f) },
+            eqPreamp = value.eqPreamp.coerceIn(-12f, 12f),
+            stereoWidth = value.stereoWidth.coerceIn(0f, 2f),
         )
     }
 
+    // Input / output formats.
     private var sampleRate = 0
     private var channelCount = 0
     private var encoding = C.ENCODING_INVALID
+    private var outputSampleRate = 0
+    private var outputChannelCount = 0
+    private var activeResample = false
+    private var activeUpmix = false
+
     private var activeConfiguration: DspConfiguration? = null
     private val frameResult = FloatArray(2)
     private var wetMix = 0f
+
+    // Bass / clarity / 8D state.
     private var presenceLeft = PeakingEq()
     private var presenceRight = PeakingEq()
     private var bassLowLeft = 0f
@@ -92,6 +118,39 @@ class AMusicDspProcessor : BaseAudioProcessor() {
     private var limiterAttack = 0f
     private var limiterRelease = 0f
 
+    // 10-band equalizer.
+    private val eqLeft = Array(10) { PeakingEq() }
+    private val eqRight = Array(10) { PeakingEq() }
+    private var eqPreampLinear = 1f
+
+    // Polyphase resampler (SoX-style windowed-sinc, rational ratio).
+    private var resL = 1
+    private var resM = 1
+    private var resTaps = RESAMPLE_TAPS
+    private var resMask = 63
+    private var resCoefficients = FloatArray(0)
+    private var resRingL = FloatArray(64)
+    private var resRingR = FloatArray(64)
+    private var resWrite = 0
+    private var resInCount = 0L
+    private var resNextOut = 0L
+    private val resOutL = FloatArray(16)
+    private val resOutR = FloatArray(16)
+    private var resOutCount = 0
+
+    // 7.1 upmix state (runs at the output rate).
+    private var upmixRear = FloatArray(2048)
+    private var upmixSide = FloatArray(2048)
+    private var upmixRearWrite = 0
+    private var upmixSideWrite = 0
+    private var upmixRearDelay = 1
+    private var upmixSideDelay = 1
+    private var upmixRearMask = 2047
+    private var upmixSideMask = 2047
+    private var lfeLow = 0f
+    private var lfeAlpha = 0f
+    private val upmixOut = FloatArray(UPMIX_CHANNELS)
+
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT &&
             inputAudioFormat.encoding != C.ENCODING_PCM_FLOAT
@@ -102,6 +161,13 @@ class AMusicDspProcessor : BaseAudioProcessor() {
         sampleRate = inputAudioFormat.sampleRate
         channelCount = inputAudioFormat.channelCount
         encoding = inputAudioFormat.encoding
+
+        val config = configuration
+        activeResample = config.resample96k && sampleRate != 96000
+        activeUpmix = config.upmix71
+        outputSampleRate = if (activeResample) 96000 else sampleRate
+        outputChannelCount = if (activeUpmix) UPMIX_CHANNELS else channelCount
+
         bassAlpha = (1.0 - exp(-2.0 * PI * 105.0 / sampleRate)).toFloat()
         mudAlpha = (1.0 - exp(-2.0 * PI * 260.0 / sampleRate)).toFloat()
         dcAlpha = (1.0 - exp(-2.0 * PI * 24.0 / sampleRate)).toFloat()
@@ -113,42 +179,111 @@ class AMusicDspProcessor : BaseAudioProcessor() {
         roomDelay = max(1, (sampleRate * 0.031).toInt())
         roomLeft = FloatArray(roomDelay + 2)
         roomRight = FloatArray(roomDelay + 2)
+
+        if (activeResample) configureResampler(sampleRate, outputSampleRate)
+        if (activeUpmix) configureUpmix(outputSampleRate)
+
         // New sample rate invalidates the filter coefficients.
         activeConfiguration = null
-        return inputAudioFormat
+        return AudioProcessor.AudioFormat(outputSampleRate, outputChannelCount, encoding)
+    }
+
+    private fun configureResampler(inputRate: Int, outputRate: Int) {
+        val g = gcd(inputRate, outputRate)
+        resL = outputRate / g
+        resM = inputRate / g
+        var size = 1
+        while (size < resTaps + 2) size = size shl 1
+        resMask = size - 1
+        resRingL = FloatArray(size)
+        resRingR = FloatArray(size)
+        resWrite = 0
+        resInCount = 0L
+        resNextOut = 0L
+        resOutCount = 0
+        val length = resL * resTaps
+        resCoefficients = FloatArray(length)
+        // Ideal low-pass at the lower Nyquist, Kaiser-windowed sinc.
+        val fc = min(1.0, resL.toDouble() / resM) / (2.0 * resL)
+        val center = resTaps / 2.0 * resL
+        val beta = 9.0
+        val i0Beta = besselI0(beta)
+        for (k in 0 until length) {
+            val x = k - center
+            val sincValue = if (abs(x) < 1e-9) 1.0 else sin(2.0 * PI * fc * x) / (2.0 * PI * fc * x)
+            val windowArg = 1.0 - ((k - center) / center).let { it * it }
+            val window = if (windowArg <= 0.0) 0.0
+                else besselI0(beta * sqrt(windowArg)) / i0Beta
+            resCoefficients[k] = (2.0 * fc * sincValue * window).toFloat()
+        }
+    }
+
+    private fun configureUpmix(rate: Int) {
+        upmixRearDelay = (rate * 0.019).toInt().coerceAtLeast(1)
+        upmixSideDelay = (rate * 0.009).toInt().coerceAtLeast(1)
+        var rearSize = 1
+        while (rearSize < upmixRearDelay + 2) rearSize = rearSize shl 1
+        var sideSize = 1
+        while (sideSize < upmixSideDelay + 2) sideSize = sideSize shl 1
+        upmixRear = FloatArray(rearSize)
+        upmixSide = FloatArray(sideSize)
+        upmixRearMask = rearSize - 1
+        upmixSideMask = sideSize - 1
+        upmixRearWrite = 0
+        upmixSideWrite = 0
+        lfeAlpha = (1.0 - exp(-2.0 * PI * 120.0 / rate)).toFloat()
+        lfeLow = 0f
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
         val config = configuration
         val bytes = inputBuffer.remaining()
-        val output = replaceOutputBuffer(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        val bytesPerSample = if (encoding == C.ENCODING_PCM_FLOAT) 4 else 2
+        val frameBytes = channelCount * bytesPerSample
+        val inputFrames = if (frameBytes > 0) bytes / frameBytes else 0
+        val maxOutFrames = if (activeResample) {
+            ((inputFrames.toLong() + 2) * resL / resM).toInt() + 8
+        } else {
+            inputFrames
+        }
+        val output = replaceOutputBuffer(max(1, maxOutFrames * outputChannelCount * bytesPerSample))
+            .order(ByteOrder.LITTLE_ENDIAN)
         if (bytes == 0) {
             output.flip()
             return
         }
-        if (!config.processed && wetMix <= 0f) {
+        val effectsActive = config.processed || wetMix > 0f
+        if (!effectsActive && !activeResample && !activeUpmix) {
             output.put(inputBuffer)
             output.flip()
             return
         }
         updateForConfiguration(config)
         val src = inputBuffer.order(ByteOrder.LITTLE_ENDIAN)
-        when (encoding) {
-            C.ENCODING_PCM_16BIT -> while (src.remaining() >= channelCount * 2) {
-                val left = src.short / 32768f
-                val right = if (channelCount == 2) src.short / 32768f else left
-                processFrame(left, right, config)
-                val mix = advanceWetMix(config.processed)
-                output.putShort(toPcm16(left + (frameResult[0] - left) * mix))
-                if (channelCount == 2) output.putShort(toPcm16(right + (frameResult[1] - right) * mix))
+        while (src.remaining() >= frameBytes) {
+            val leftIn: Float
+            val rightIn: Float
+            if (encoding == C.ENCODING_PCM_16BIT) {
+                leftIn = src.short / 32768f
+                rightIn = if (channelCount == 2) src.short / 32768f else leftIn
+            } else {
+                leftIn = src.float
+                rightIn = if (channelCount == 2) src.float else leftIn
             }
-            C.ENCODING_PCM_FLOAT -> while (src.remaining() >= channelCount * 4) {
-                val left = src.float
-                val right = if (channelCount == 2) src.float else left
-                processFrame(left, right, config)
+            var l = leftIn
+            var r = rightIn
+            if (effectsActive) {
+                processFrame(leftIn, rightIn, config)
                 val mix = advanceWetMix(config.processed)
-                output.putFloat((left + (frameResult[0] - left) * mix).coerceIn(-1f, 1f))
-                if (channelCount == 2) output.putFloat((right + (frameResult[1] - right) * mix).coerceIn(-1f, 1f))
+                l = leftIn + (frameResult[0] - leftIn) * mix
+                r = rightIn + (frameResult[1] - rightIn) * mix
+            }
+            if (activeResample) {
+                pushResampler(l, r)
+                for (i in 0 until resOutCount) writeFrame(output, resOutL[i], resOutR[i])
+                resOutCount = 0
+            } else {
+                writeFrame(output, l, r)
             }
         }
         output.flip()
@@ -166,6 +301,13 @@ class AMusicDspProcessor : BaseAudioProcessor() {
         panWidth = 0.18f + 0.42f * depth
         itdScale = 0.0004f + 0.0006f * depth
         roomMix = (if (config.mode == "speaker") 0.03f else 0.055f) * depth
+        eqPreampLinear = if (config.eqEnabled) 10.0.pow(config.eqPreamp / 20.0).toFloat() else 1f
+        for (i in 0 until 10) {
+            val gain = if (config.eqEnabled) config.eqGains.getOrElse(i) { 0f }.toDouble() else 0.0
+            val frequency = min(EQ_FREQUENCIES[i], sampleRate * 0.45)
+            eqLeft[i].configure(sampleRate, frequency, 1.4, gain)
+            eqRight[i].configure(sampleRate, frequency, 1.4, gain)
+        }
         activeConfiguration = config
     }
 
@@ -179,12 +321,17 @@ class AMusicDspProcessor : BaseAudioProcessor() {
         var left = leftIn
         var right = if (channelCount == 2) rightIn else leftIn
 
-        // Bass: add a 105 Hz low band on top of the dry signal.
+        // Bass: add a 105 Hz low band on top of the dry signal. Mono bass keeps
+        // the low end centered (tighter, no phase smear on headphones).
         bassLowLeft += bassAlpha * (leftIn - bassLowLeft)
-        left += bassLowLeft * bassAmount
-        if (channelCount == 2) {
-            bassLowRight += bassAlpha * (rightIn - bassLowRight)
-            right += bassLowRight * bassAmount
+        if (channelCount == 2) bassLowRight += bassAlpha * (rightIn - bassLowRight)
+        if (config.bassMono && channelCount == 2) {
+            val lowMono = (bassLowLeft + bassLowRight) * 0.5f
+            left += lowMono * bassAmount
+            right += lowMono * bassAmount
+        } else {
+            left += bassLowLeft * bassAmount
+            if (channelCount == 2) right += bassLowRight * bassAmount
         }
 
         // Rumble/DC guard keeps boosted lows from pulling the mix down.
@@ -226,6 +373,24 @@ class AMusicDspProcessor : BaseAudioProcessor() {
             roomIndex = (roomIndex + 1) % roomLeft.size
         }
 
+        if (channelCount == 2 && config.stereoWidth != 1f) {
+            val mid = (left + right) * 0.5f
+            val side = (left - right) * 0.5f * config.stereoWidth
+            left = mid + side
+            right = mid - side
+        }
+
+        if (config.eqEnabled) {
+            var l = left * eqPreampLinear
+            var r = right * eqPreampLinear
+            for (i in 0 until 10) {
+                l = eqLeft[i].process(l)
+                r = eqRight[i].process(r)
+            }
+            left = l
+            right = r
+        }
+
         // Stereo-linked peak reduction keeps the image centered; tanh supplies a soft clip knee.
         val peak = max(abs(left), abs(right))
         val targetGain = if (peak > 0.88f) 0.88f / peak else 1f
@@ -234,6 +399,81 @@ class AMusicDspProcessor : BaseAudioProcessor() {
         frameResult[0] = softClip(left * limiterGain)
         frameResult[1] = if (channelCount == 2) softClip(right * limiterGain) else frameResult[0]
     }
+
+    // -- resampling ----------------------------------------------------------
+
+    private fun pushResampler(l: Float, r: Float) {
+        resRingL[resWrite] = l
+        resRingR[resWrite] = r
+        resWrite = (resWrite + 1) and resMask
+        resInCount++
+        while (resNextOut * resM / resL < resInCount) {
+            val position = resNextOut * resM
+            val base = (position / resL).toInt()
+            val phase = (position % resL).toInt()
+            var accL = 0f
+            var accR = 0f
+            var read = (resWrite - 1 - base) and resMask
+            val coefficientOffset = phase * resTaps
+            for (j in 0 until resTaps) {
+                val c = resCoefficients[coefficientOffset + j]
+                accL += c * resRingL[read]
+                accR += c * resRingR[read]
+                read = (read - 1) and resMask
+            }
+            if (resOutCount < resOutL.size) {
+                resOutL[resOutCount] = accL
+                resOutR[resOutCount] = accR
+                resOutCount++
+            }
+            resNextOut++
+        }
+    }
+
+    // -- 7.1 upmix -----------------------------------------------------------
+
+    private fun upmix(l: Float, r: Float) {
+        val mid = (l + r) * 0.5f
+        val side = (l - r) * 0.5f
+        lfeLow += lfeAlpha * (mid - lfeLow)
+        upmixRear[upmixRearWrite and upmixRearMask] = mid
+        upmixSide[upmixSideWrite and upmixSideMask] = side
+        val rear = upmixRear[(upmixRearWrite - upmixRearDelay) and upmixRearMask]
+        val sideDelayed = upmixSide[(upmixSideWrite - upmixSideDelay) and upmixSideMask]
+        upmixRearWrite++
+        upmixSideWrite++
+        upmixOut[0] = l * 0.85f
+        upmixOut[1] = r * 0.85f
+        upmixOut[2] = mid * 0.55f
+        upmixOut[3] = lfeLow * 0.6f
+        upmixOut[4] = rear * 0.45f + sideDelayed * 0.15f
+        upmixOut[5] = rear * 0.45f - sideDelayed * 0.15f
+        upmixOut[6] = sideDelayed * 0.55f
+        upmixOut[7] = -sideDelayed * 0.55f
+    }
+
+    // -- output --------------------------------------------------------------
+
+    private fun writeFrame(output: ByteBuffer, l: Float, r: Float) {
+        if (activeUpmix) {
+            upmix(l, r)
+            for (channel in 0 until UPMIX_CHANNELS) writeSample(output, upmixOut[channel])
+            return
+        }
+        if (outputChannelCount == 1) {
+            writeSample(output, l)
+            return
+        }
+        writeSample(output, l)
+        writeSample(output, r)
+    }
+
+    private fun writeSample(output: ByteBuffer, value: Float) {
+        if (encoding == C.ENCODING_PCM_16BIT) output.putShort(toPcm16(value))
+        else output.putFloat(value.coerceIn(-1f, 1f))
+    }
+
+    // -- helpers -------------------------------------------------------------
 
     private fun fractionalDelay(buffer: FloatArray, value: Float, delaySamples: Float): Float {
         if (delaySamples < 0.5f) {
@@ -262,6 +502,30 @@ class AMusicDspProcessor : BaseAudioProcessor() {
     private fun toPcm16(value: Float): Short =
         (value.coerceIn(-1f, 1f) * 32767f).roundToInt().coerceIn(-32768, 32767).toShort()
 
+    private fun gcd(a: Int, b: Int): Int {
+        var x = a
+        var y = b
+        while (y != 0) {
+            val t = x % y
+            x = y
+            y = t
+        }
+        return x
+    }
+
+    private fun besselI0(x: Double): Double {
+        var sum = 1.0
+        var term = 1.0
+        val half = x / 2.0
+        var k = 1
+        while (k < 24) {
+            term *= (half / k) * (half / k)
+            sum += term
+            k++
+        }
+        return sum
+    }
+
     override fun onFlush() {
         bassLowLeft = 0f
         bassLowRight = 0f
@@ -280,6 +544,19 @@ class AMusicDspProcessor : BaseAudioProcessor() {
         wetMix = if (configuration.processed) 1f else 0f
         presenceLeft.reset()
         presenceRight.reset()
+        eqLeft.forEach { it.reset() }
+        eqRight.forEach { it.reset() }
+        resRingL.fill(0f)
+        resRingR.fill(0f)
+        resWrite = 0
+        resInCount = 0L
+        resNextOut = 0L
+        resOutCount = 0
+        upmixRear.fill(0f)
+        upmixSide.fill(0f)
+        upmixRearWrite = 0
+        upmixSideWrite = 0
+        lfeLow = 0f
         activeConfiguration = null
     }
 

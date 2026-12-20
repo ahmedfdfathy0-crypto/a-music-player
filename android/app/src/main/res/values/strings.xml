@@ -5,4 +5,5 @@
     <string name="shortcut_toggle_long">Toggle playback</string>
     <string name="shortcut_resume">Resume</string>
     <string name="shortcut_resume_long">Resume last track</string>
+    <string name="notification_channel_name">A playback</string>
 </resources>

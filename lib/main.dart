@@ -12,7 +12,7 @@ const _panelHigh = Color(0xFF181818);
 const _playerChannel = MethodChannel('com.a.musicplayer/player');
 const _dspChannel = MethodChannel('com.a.musicplayer/dsp');
 const _settingsChannel = MethodChannel('com.a.musicplayer/settings');
-const _appVersion = '0.6.0';
+const _appVersion = '0.9.0';
 const _repoUrl = 'https://github.com/ahmedfdfathy0-crypto/a-music-player';
 
 void main() => runApp(const AMusicApp());
@@ -314,6 +314,13 @@ class _PlayerHomeState extends State<PlayerHome> {
     'orbitSpeed': 1.0,
     'orbitDepth': 0.6,
     'orbitDirection': 1,
+    'eqEnabled': false,
+    'eqGains': <double>[0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    'eqPreamp': 0.0,
+    'resample96k': false,
+    'upmix71': false,
+    'bassMono': false,
+    'stereoWidth': 1.0,
     'speed': 1.0,
     'lockPitch': true,
   };
@@ -866,6 +873,7 @@ class _PlayerHomeState extends State<PlayerHome> {
                       final fav = _favorites.contains(t.id);
                       return ListTile(
                         onTap: () => _play(t),
+                        onLongPress: () => _showTrackActions(t),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(12),
                         ),
@@ -1166,6 +1174,95 @@ class _PlayerHomeState extends State<PlayerHome> {
     );
   }
 
+  Future<void> _showTrackActions(Track track) async {
+    final favorite = _favorites.contains(track.id);
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: _panel,
+      showDragHandle: true,
+      builder: (sheet) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: _Artwork(albumId: track.albumId, size: 42, art: _albumArt),
+              title: Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+              subtitle: Text(track.artist, maxLines: 1, overflow: TextOverflow.ellipsis),
+            ),
+            const Divider(height: 1, color: Colors.white12),
+            ListTile(
+              leading: const Icon(Icons.playlist_play_rounded),
+              title: Text(_t('Play next')),
+              onTap: () async {
+                Navigator.of(sheet).pop();
+                try {
+                  await _playerChannel.invokeMethod('playNext', {'track': track.toMap()});
+                } catch (_) {}
+              },
+            ),
+            ListTile(
+              leading: Icon(favorite ? Icons.favorite : Icons.favorite_border),
+              title: Text(favorite ? _t('Remove favorite') : _t('Add to favorites')),
+              onTap: () {
+                Navigator.of(sheet).pop();
+                _toggleFavorite(track);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.info_outline_rounded),
+              title: Text(_t('Track details')),
+              onTap: () {
+                Navigator.of(sheet).pop();
+                showDialog<void>(
+                  context: context,
+                  builder: (dialog) => AlertDialog(
+                    backgroundColor: _panel,
+                    title: Text(_t('Track details')),
+                    content: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _detailRow(_t('Title'), track.title),
+                        _detailRow(_t('Artist'), track.artist),
+                        _detailRow(_t('Album'), track.album),
+                        _detailRow(_t('Format'), track.qualityLabel),
+                        _detailRow(_t('Duration'), _time(track.durationMs)),
+                        _detailRow('URI', track.uri),
+                      ],
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.of(dialog).pop(),
+                        child: Text(_t('Close')),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _detailRow(String label, String value) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 3),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: 74,
+          child: Text(label, style: const TextStyle(color: Colors.white54, fontSize: 12)),
+        ),
+        Expanded(
+          child: Text(value.isEmpty ? '—' : value, style: const TextStyle(fontSize: 12)),
+        ),
+      ],
+    ),
+  );
+
   Future<void> _openQueue() async {
     await showModalBottomSheet<void>(
       context: context,
@@ -1364,6 +1461,16 @@ class _PlayerHomeState extends State<PlayerHome> {
     final orbitDirection = (_dsp['orbitDirection'] as num?)?.toInt() ?? 1;
     final speed = ((_dsp['speed'] as num?)?.toDouble() ?? 1).clamp(0.75, 1.25);
     final lockPitch = _dsp['lockPitch'] != false;
+    final eqEnabled = _dsp['eqEnabled'] == true;
+    final eqRaw = ((_dsp['eqGains'] as List?) ?? const [])
+        .map((e) => (e as num).toDouble())
+        .toList();
+    final eqGains = List<double>.generate(10, (i) => i < eqRaw.length ? eqRaw[i] : 0);
+    final eqPreamp = ((_dsp['eqPreamp'] as num?)?.toDouble() ?? 0).clamp(-12.0, 12.0);
+    final resample96k = _dsp['resample96k'] == true;
+    final upmix71 = _dsp['upmix71'] == true;
+    final bassMono = _dsp['bassMono'] == true;
+    final stereoWidth = ((_dsp['stereoWidth'] as num?)?.toDouble() ?? 1).clamp(0.0, 2.0);
     final bassNames = [_t('Off'), _t('Soft'), _t('Punch'), _t('Heavy'), _t('Club')];
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
@@ -1462,6 +1569,16 @@ class _PlayerHomeState extends State<PlayerHome> {
                   ),
               ],
             ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(_t('Mono bass')),
+              subtitle: Text(
+                _t('Center the low end for tighter, cleaner bass'),
+                style: const TextStyle(fontSize: 11, color: Colors.white54),
+              ),
+              value: bassMono,
+              onChanged: (v) => _setDsp({'bassMono': v, 'processed': true}),
+            ),
           ],
         ),
         const SizedBox(height: 12),
@@ -1499,6 +1616,14 @@ class _PlayerHomeState extends State<PlayerHome> {
                   onSelectionChanged: (v) => _setDsp({'orbitDirection': v.first}),
                 ),
               ],
+            ),
+            _labeledSlider(
+              'STEREO WIDTH',
+              '${(stereoWidth * 100).round()}%',
+              stereoWidth,
+              0,
+              2,
+              (v) => _setDsp({'stereoWidth': v, 'processed': true}),
             ),
           ],
         ),
@@ -1538,6 +1663,38 @@ class _PlayerHomeState extends State<PlayerHome> {
             Text(
               _t('The profile changes tone and room depth only; Android still picks the real output device.'),
               style: TextStyle(color: Colors.white38, fontSize: 10, height: 1.4),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        _eqCard(eqEnabled, eqGains, eqPreamp, processed, accent),
+        const SizedBox(height: 12),
+        _card(
+          children: [
+            _cardHeader(Icons.multitrack_audio_rounded, _t('AUDIO ENGINE'), '96 kHz · 7.1'),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(_t('96 kHz resampler')),
+              subtitle: Text(
+                _t('SoX-style polyphase resampling for high-rate output'),
+                style: const TextStyle(fontSize: 11, color: Colors.white54),
+              ),
+              value: resample96k,
+              onChanged: (v) => _setDsp({'resample96k': v}),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(_t('Upmix to 7.1')),
+              subtitle: Text(
+                _t('Matrix upmix: center, LFE, rear and side channels'),
+                style: const TextStyle(fontSize: 11, color: Colors.white54),
+              ),
+              value: upmix71,
+              onChanged: (v) => _setDsp({'upmix71': v}),
+            ),
+            Text(
+              _t('Format options apply when the next track starts.'),
+              style: const TextStyle(color: Colors.white38, fontSize: 10),
             ),
           ],
         ),
@@ -1597,6 +1754,125 @@ class _PlayerHomeState extends State<PlayerHome> {
         ),
       ],
     );
+  }
+
+  static const _eqFrequencies = [
+    '31', '62', '125', '250', '500', '1k', '2k', '4k', '8k', '16k',
+  ];
+  static const _eqPresets = <String, List<double>>{
+    'Flat': [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    'Rock': [4, 3, 1, -2, -1, 1, 3, 4, 4, 4],
+    'Pop': [-1, 1, 3, 4, 3, 1, -1, -1, 0, 1],
+    'Jazz': [3, 2, 1, 2, -1, -1, 0, 1, 2, 3],
+    'Classical': [4, 3, 2, 1, 0, 0, 0, 1, 2, 3],
+    'Bass': [6, 5, 4, 2, 0, 0, 0, 0, 0, 0],
+    'Vocal': [-2, -1, 0, 1, 3, 4, 4, 2, 0, -1],
+    'Electronic': [4, 3, 0, -2, -1, 1, 2, 3, 4, 5],
+  };
+
+  Widget _eqCard(bool enabled, List<double> gains, double preamp, bool processed, Color accent) => _card(
+    children: [
+      _cardHeader(
+        Icons.equalizer_rounded,
+        _t('EQUALIZER'),
+        enabled ? _t('ON') : _t('OFF'),
+        switchValue: enabled,
+        onSwitch: (v) => _setDsp({'eqEnabled': v, 'processed': v || processed}),
+      ),
+      Text(
+        _t('10-band graphic EQ with preamp, applied before the limiter.'),
+        style: const TextStyle(height: 1.4, color: Colors.white60, fontSize: 12),
+      ),
+      const SizedBox(height: 6),
+      Wrap(
+        spacing: 6,
+        runSpacing: 4,
+        children: [
+          for (final entry in _eqPresets.entries)
+            ChoiceChip(
+              label: Text(_t(entry.key)),
+              selected: _eqMatches(gains, entry.value),
+              selectedColor: accent.withValues(alpha: .22),
+              visualDensity: VisualDensity.compact,
+              onSelected: (_) => _setDsp({
+                'eqGains': entry.value,
+                'eqEnabled': true,
+                'processed': true,
+              }),
+            ),
+        ],
+      ),
+      const SizedBox(height: 4),
+      Row(
+        children: [
+          Text(_t('PREAMP'), style: const TextStyle(color: Colors.white54, fontSize: 10, letterSpacing: 1.4, fontWeight: FontWeight.w700)),
+          const Spacer(),
+          Text('${preamp.toStringAsFixed(1)} dB', style: const TextStyle(color: Colors.white60, fontSize: 11)),
+        ],
+      ),
+      Slider(
+        value: preamp,
+        min: -12,
+        max: 12,
+        onChanged: (v) => _setDsp({'eqPreamp': v, 'processed': true}),
+      ),
+      SizedBox(
+        height: 168,
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              for (var i = 0; i < 10; i++)
+                SizedBox(
+                  width: 42,
+                  child: Column(
+                    children: [
+                      Text(
+                        gains[i].round() > 0
+                            ? '+${gains[i].round()}'
+                            : '${gains[i].round()}',
+                        style: TextStyle(
+                          color: gains[i] == 0 ? Colors.white38 : accent,
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      RotatedBox(
+                        quarterTurns: 3,
+                        child: SizedBox(
+                          width: 96,
+                          child: Slider(
+                            value: gains[i],
+                            min: -12,
+                            max: 12,
+                            onChanged: (v) {
+                              final next = List<double>.from(gains)..[i] = v;
+                              _setDsp({
+                                'eqGains': next,
+                                'eqEnabled': true,
+                                'processed': true,
+                              });
+                            },
+                          ),
+                        ),
+                      ),
+                      Text(_eqFrequencies[i], style: const TextStyle(color: Colors.white54, fontSize: 9)),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    ],
+  );
+
+  bool _eqMatches(List<double> a, List<double> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if ((a[i] - b[i]).abs() > 0.5) return false;
+    }
+    return true;
   }
 
   static const _soundPresets = <String, Map<String, dynamic>>{
@@ -2262,6 +2538,33 @@ const _arabic = <String, String>{
   'Could not start playback.': 'تعذّر بدء التشغيل.',
   'Playback command failed.': 'فشل أمر التشغيل.',
   'Saved settings live in app storage (a_settings).': 'الإعدادات محفوظة في تخزين التطبيق (a_settings).',
+  'AUDIO ENGINE': 'محرك الصوت',
+  '96 kHz resampler': 'إعادة معاينة 96 كيلوهرتز',
+  'SoX-style polyphase resampling for high-rate output': 'إعادة معاينة متعددة الأطوار بأسلوب SoX لمخرج عالي التردد',
+  'Upmix to 7.1': 'رفع إلى 7.1',
+  'Matrix upmix: center, LFE, rear and side channels': 'مزج مصفوفي: وسط، LFE، خلفي وجانبي',
+  'Format options apply when the next track starts.': 'خيارات الصيغة تُطبّق عند بدء المقطع التالي.',
+  'EQUALIZER': 'المعادل',
+  'ON': 'مفعّل',
+  'OFF': 'متوقف',
+  '10-band graphic EQ with preamp, applied before the limiter.': 'معادل رسومي بعشرة نطاقات مع preamp، يُطبّق قبل المحدد.',
+  'PREAMP': 'ماقبل التضخيم',
+  'Flat': 'مسطح',
+  'Rock': 'روك',
+  'Pop': 'بوب',
+  'Jazz': 'جاز',
+  'Classical': 'كلاسيكي',
+  'Electronic': 'إلكتروني',
+  'Mono bass': 'جهير أحادي',
+  'Center the low end for tighter, cleaner bass': 'توسيط الترددات المنخفضة لجهير أنظف وأكثر إحكامًا',
+  'STEREO WIDTH': 'اتساع الستيريو',
+  'Play next': 'تشغيل تاليًا',
+  'Add to favorites': 'إضافة إلى المفضلة',
+  'Remove favorite': 'إزالة من المفضلة',
+  'Track details': 'تفاصيل المقطع',
+  'Format': 'الصيغة',
+  'Duration': 'المدة',
+  'Close': 'إغلاق',
 };
 
 // ---------------------------------------------------------------------------

@@ -18,6 +18,7 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import org.json.JSONArray
@@ -30,7 +31,7 @@ class PlaybackService : MediaSessionService() {
         @Volatile var instance: PlaybackService? = null
             private set
         private const val PREFS = "a_settings"
-        private const val SETTINGS_SCHEMA = 3
+        private const val SETTINGS_SCHEMA = 5
         private const val FADE_MS = 10_000L
         const val ACTION_TOGGLE_PLAY = "com.a.musicplayer.action.TOGGLE_PLAY"
         const val ACTION_PLAY = "com.a.musicplayer.action.PLAY"
@@ -153,6 +154,12 @@ class PlaybackService : MediaSessionService() {
         val sessionActivity = launchIntent?.let {
             PendingIntent.getActivity(this, 0, it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         }
+        setMediaNotificationProvider(
+            DefaultMediaNotificationProvider.Builder(this)
+                .setChannelName(R.string.notification_channel_name)
+                .setNotificationId(1001)
+                .build(),
+        )
         mediaSession = MediaSession.Builder(this, player)
             .apply { if (sessionActivity != null) setSessionActivity(sessionActivity) }
             .build()
@@ -210,6 +217,23 @@ class PlaybackService : MediaSessionService() {
                 .putInt("settings_schema", 3)
                 .apply()
         }
+        if (version < 4) {
+            preferences.edit()
+                .putBoolean("dsp_eq_enabled", false)
+                .putString("dsp_eq_gains", "0,0,0,0,0,0,0,0,0,0")
+                .putFloat("dsp_eq_preamp", 0f)
+                .putBoolean("dsp_resample96k", false)
+                .putBoolean("dsp_upmix71", false)
+                .putInt("settings_schema", 4)
+                .apply()
+        }
+        if (version < 5) {
+            preferences.edit()
+                .putBoolean("dsp_bass_mono", false)
+                .putFloat("dsp_stereo_width", 1f)
+                .putInt("settings_schema", 5)
+                .apply()
+        }
     }
 
     private fun loadSettings() {
@@ -222,6 +246,16 @@ class PlaybackService : MediaSessionService() {
             orbitSpeed = preferences.getFloat("dsp_orbit_speed", 1f),
             orbitDepth = preferences.getFloat("dsp_orbit_depth", 0.6f),
             orbitDirection = preferences.getInt("dsp_orbit_direction", 1),
+            eqEnabled = preferences.getBoolean("dsp_eq_enabled", false),
+            eqGains = (preferences.getString("dsp_eq_gains", null) ?: "")
+                .split(',')
+                .mapNotNull { it.trim().toFloatOrNull() }
+                .let { gains -> List(10) { i -> gains.getOrElse(i) { 0f } } },
+            eqPreamp = preferences.getFloat("dsp_eq_preamp", 0f),
+            resample96k = preferences.getBoolean("dsp_resample96k", false),
+            upmix71 = preferences.getBoolean("dsp_upmix71", false),
+            bassMono = preferences.getBoolean("dsp_bass_mono", false),
+            stereoWidth = preferences.getFloat("dsp_stereo_width", 1f),
         )
         dspProcessor.setConfiguration(dspConfiguration)
         speed = preferences.getFloat("playback_speed", 1f).coerceIn(0.75f, 1.25f)
@@ -240,7 +274,16 @@ class PlaybackService : MediaSessionService() {
         orbitSpeed: Float,
         orbitDepth: Float,
         orbitDirection: Int,
+        eqEnabled: Boolean,
+        eqGains: List<Float>,
+        eqPreamp: Float,
+        resample96k: Boolean,
+        upmix71: Boolean,
+        bassMono: Boolean,
+        stereoWidth: Float,
     ) {
+        val formatChanged = resample96k != dspConfiguration.resample96k ||
+            upmix71 != dspConfiguration.upmix71
         val next = DspConfiguration(
             processed = processed,
             mode = if (mode == "speaker") "speaker" else "airpods",
@@ -250,6 +293,13 @@ class PlaybackService : MediaSessionService() {
             orbitSpeed = orbitSpeed,
             orbitDepth = orbitDepth,
             orbitDirection = orbitDirection,
+            eqEnabled = eqEnabled,
+            eqGains = eqGains,
+            eqPreamp = eqPreamp,
+            resample96k = resample96k,
+            upmix71 = upmix71,
+            bassMono = bassMono,
+            stereoWidth = stereoWidth,
         )
         dspConfiguration = next
         dspProcessor.setConfiguration(next)
@@ -262,7 +312,24 @@ class PlaybackService : MediaSessionService() {
             .putFloat("dsp_orbit_speed", next.orbitSpeed)
             .putFloat("dsp_orbit_depth", next.orbitDepth)
             .putInt("dsp_orbit_direction", next.orbitDirection)
+            .putBoolean("dsp_eq_enabled", next.eqEnabled)
+            .putString("dsp_eq_gains", next.eqGains.joinToString(","))
+            .putFloat("dsp_eq_preamp", next.eqPreamp)
+            .putBoolean("dsp_resample96k", next.resample96k)
+            .putBoolean("dsp_upmix71", next.upmix71)
+            .putBoolean("dsp_bass_mono", next.bassMono)
+            .putFloat("dsp_stereo_width", next.stereoWidth)
             .apply()
+        // The output format is fixed when the audio pipeline is configured,
+        // so restart the current item to apply resampler/upmix changes.
+        if (formatChanged && ::player.isInitialized && player.mediaItemCount > 0) {
+            val position = player.currentPosition
+            val wasPlaying = player.isPlaying
+            player.stop()
+            player.prepare()
+            player.seekTo(position)
+            if (wasPlaying) player.play()
+        }
     }
 
     fun updatePlaybackSpeed(value: Float, pitchLocked: Boolean) {
@@ -348,6 +415,13 @@ class PlaybackService : MediaSessionService() {
         "orbitSpeed" to dspConfiguration.orbitSpeed.toDouble(),
         "orbitDepth" to dspConfiguration.orbitDepth.toDouble(),
         "orbitDirection" to dspConfiguration.orbitDirection,
+        "eqEnabled" to dspConfiguration.eqEnabled,
+        "eqGains" to dspConfiguration.eqGains,
+        "eqPreamp" to dspConfiguration.eqPreamp.toDouble(),
+        "resample96k" to dspConfiguration.resample96k,
+        "upmix71" to dspConfiguration.upmix71,
+        "bassMono" to dspConfiguration.bassMono,
+        "stereoWidth" to dspConfiguration.stereoWidth.toDouble(),
         "speed" to speed.toDouble(),
         "lockPitch" to lockPitch,
     )
@@ -559,9 +633,11 @@ class PlaybackService : MediaSessionService() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         saveQueue()
-        // Keep a playing session alive; a paused one is restored next launch.
-        if (!player.isPlaying) stopSelf()
-        super.onTaskRemoved(rootIntent)
+        // Deliberately do NOT call super.onTaskRemoved: MediaSessionService
+        // stops itself when the player is paused, which made the app die in
+        // the background and required a restart before tracks could play
+        // again. Keeping the session alive makes reopening instant and keeps
+        // the notification controls working.
     }
 
     override fun onDestroy() {

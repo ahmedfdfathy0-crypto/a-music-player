@@ -161,6 +161,14 @@ class MainActivity : FlutterActivity() {
                             orbitSpeed = (args["orbitSpeed"] as? Number)?.toFloat() ?: (current["orbitSpeed"] as Double).toFloat(),
                             orbitDepth = (args["orbitDepth"] as? Number)?.toFloat() ?: (current["orbitDepth"] as Double).toFloat(),
                             orbitDirection = (args["orbitDirection"] as? Number)?.toInt() ?: current["orbitDirection"] as Int,
+                            eqEnabled = args["eqEnabled"] as? Boolean ?: current["eqEnabled"] as Boolean,
+                            eqGains = (args["eqGains"] as? List<*>)?.map { (it as? Number)?.toFloat() ?: 0f }
+                                ?: current["eqGains"] as List<Float>,
+                            eqPreamp = (args["eqPreamp"] as? Number)?.toFloat() ?: current["eqPreamp"] as Float,
+                            resample96k = args["resample96k"] as? Boolean ?: current["resample96k"] as Boolean,
+                            upmix71 = args["upmix71"] as? Boolean ?: current["upmix71"] as Boolean,
+                            bassMono = args["bassMono"] as? Boolean ?: current["bassMono"] as Boolean,
+                            stereoWidth = (args["stereoWidth"] as? Number)?.toFloat() ?: (current["stereoWidth"] as Double).toFloat(),
                         )
                         result.success(service.dspState())
                     }
@@ -252,6 +260,13 @@ class MainActivity : FlutterActivity() {
         "orbitSpeed" to 1.0,
         "orbitDepth" to 0.6,
         "orbitDirection" to 1,
+        "eqEnabled" to false,
+        "eqGains" to List(10) { 0f },
+        "eqPreamp" to 0.0,
+        "resample96k" to false,
+        "upmix71" to false,
+        "bassMono" to false,
+        "stereoWidth" to 1.0,
         "speed" to 1.0,
         "lockPitch" to true,
     )
