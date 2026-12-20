@@ -36,6 +36,8 @@ class PlaybackService : MediaSessionService() {
         const val ACTION_PLAY = "com.a.musicplayer.action.PLAY"
         const val ACTION_PAUSE = "com.a.musicplayer.action.PAUSE"
         const val ACTION_NEXT = "com.a.musicplayer.action.NEXT"
+        const val ACTION_REWIND = "com.a.musicplayer.action.REWIND"
+        const val ACTION_FORWARD = "com.a.musicplayer.action.FORWARD"
         const val ACTION_PREVIOUS = "com.a.musicplayer.action.PREVIOUS"
         const val ACTION_OPEN_AUDIO = "com.a.musicplayer.action.OPEN_AUDIO"
 
@@ -133,6 +135,8 @@ class PlaybackService : MediaSessionService() {
         player = ExoPlayer.Builder(this, renderers)
             .setAudioAttributes(androidx.media3.common.AudioAttributes.DEFAULT, true)
             .setHandleAudioBecomingNoisy(true)
+            .setSeekBackIncrementMs(10_000)
+            .setSeekForwardIncrementMs(10_000)
             .build()
         player.setWakeMode(C.WAKE_MODE_LOCAL)
         player.shuffleModeEnabled = savedShuffleEnabled
@@ -203,6 +207,8 @@ class PlaybackService : MediaSessionService() {
             ACTION_PLAY -> if (!player.isPlaying) togglePlay()
             ACTION_PAUSE -> if (player.isPlaying) togglePlay()
             ACTION_NEXT -> player.seekToNextMediaItem()
+            ACTION_REWIND -> player.seekBack()
+            ACTION_FORWARD -> player.seekForward()
             ACTION_PREVIOUS -> player.seekToPreviousMediaItem()
             ACTION_OPEN_AUDIO, Intent.ACTION_VIEW -> intent.data?.let { playSingle(it) }
         }

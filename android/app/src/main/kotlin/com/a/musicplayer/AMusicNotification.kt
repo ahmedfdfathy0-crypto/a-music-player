@@ -73,6 +73,7 @@ class AMusicNotificationProvider(
             .setOnlyAlertOnce(true)
             .setOngoing(playing)
             .addAction(action(R.drawable.ic_shortcut_play, "السابق", 1, PlaybackService.ACTION_PREVIOUS))
+            .addAction(action(R.drawable.ic_shortcut_rewind, "‏-10 ثوانٍ", 4, PlaybackService.ACTION_REWIND))
             .addAction(
                 action(
                     if (playing) R.drawable.ic_shortcut_pause else R.drawable.ic_shortcut_play,
@@ -81,12 +82,13 @@ class AMusicNotificationProvider(
                     if (playing) PlaybackService.ACTION_PAUSE else PlaybackService.ACTION_PLAY,
                 ),
             )
+            .addAction(action(R.drawable.ic_shortcut_forward, "‏+10 ثوانٍ", 5, PlaybackService.ACTION_FORWARD))
             .addAction(action(R.drawable.ic_shortcut_play, "التالي", 3, PlaybackService.ACTION_NEXT))
         if (token != null) {
             builder.setStyle(
                 Notification.MediaStyle()
                     .setMediaSession(token)
-                    .setShowActionsInCompactView(0, 1, 2),
+                    .setShowActionsInCompactView(0, 2, 4),
             )
         }
         return MediaNotification(NOTIFICATION_ID, builder.build())
