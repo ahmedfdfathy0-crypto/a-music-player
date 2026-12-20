@@ -139,6 +139,13 @@ class PlaybackService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .setSeekBackIncrementMs(10_000)
             .setSeekForwardIncrementMs(10_000)
+            // Larger buffers keep playback smooth while the DSP works hard
+            // or the app is in the background.
+            .setLoadControl(
+                androidx.media3.exoplayer.DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(20_000, 90_000, 3_000, 6_000)
+                    .build(),
+            )
             .build()
         player.setWakeMode(C.WAKE_MODE_LOCAL)
         player.shuffleModeEnabled = savedShuffleEnabled

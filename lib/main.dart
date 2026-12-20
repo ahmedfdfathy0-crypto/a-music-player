@@ -13,7 +13,7 @@ const _panelHigh = Color(0xFF181818);
 const _playerChannel = MethodChannel('com.a.musicplayer/player');
 const _dspChannel = MethodChannel('com.a.musicplayer/dsp');
 const _settingsChannel = MethodChannel('com.a.musicplayer/settings');
-const _appVersion = '0.18.0';
+const _appVersion = '0.19.0';
 const _repoUrl = 'https://github.com/ahmedfdfathy0-crypto/a-music-player';
 const _instagramUrl = 'https://www.instagram.com/ahm._x8?fqnt=Z2gwZHdpMXloaThj';
 
@@ -1199,6 +1199,10 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                 _control('previous');
               }
             },
+            child: AnimatedScale(
+            scale: playing ? 1 : .95,
+            duration: const Duration(milliseconds: 350),
+            curve: Curves.easeOutBack,
             child: Container(
             height: 260,
             width: 260,
@@ -1222,6 +1226,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               art: _albumArt,
               fallback: const Center(child: _Logo(size: 110)),
             ),
+          ),
           ),
           ),
           const SizedBox(height: 22),
