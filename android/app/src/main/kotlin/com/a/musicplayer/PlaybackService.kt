@@ -562,6 +562,8 @@ class PlaybackService : MediaSessionService() {
             "durationMs" to (if (player.duration < 0) 0L else player.duration),
             "isReady" to (player.playbackState == Player.STATE_READY),
             "hasQueue" to (player.mediaItemCount > 0),
+            "nextTitle" to (if (player.hasNextMediaItem()) player.getMediaItemAt(player.currentMediaItemIndex + 1).mediaMetadata.title?.toString() ?: "" else ""),
+            "nextArtist" to (if (player.hasNextMediaItem()) player.getMediaItemAt(player.currentMediaItemIndex + 1).mediaMetadata.artist?.toString() ?: "" else ""),
             "error" to lastError,
             "sleepActive" to (sleepEndsAtTrackEnd || sleepDeadlineMs > 0L),
             "sleepMinutes" to sleepMinutes,

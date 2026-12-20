@@ -310,7 +310,7 @@ class MainActivity : FlutterActivity() {
     /** Returns the cached library when possible so the app opens instantly. */
     private fun loadTracks(force: Boolean): List<Map<String, Any?>> {
         memoryTracks?.let { if (!force) return it }
-        val file = File(filesDir, "library_cache.json")
+        val file = File(filesDir, "library_cache2.json")
         if (!force) {
             try {
                 if (file.exists()) {
@@ -342,6 +342,7 @@ class MainActivity : FlutterActivity() {
                 "album" to o.optString("album"),
                 "albumId" to o.optLong("albumId"),
                 "durationMs" to o.optLong("durationMs"),
+                "dateAdded" to o.optLong("dateAdded"),
                 "mimeType" to o.optString("mimeType"),
                 "bitrateBps" to o.optLong("bitrateBps"),
             )
@@ -360,6 +361,7 @@ class MainActivity : FlutterActivity() {
                     .put("album", row["album"])
                     .put("albumId", row["albumId"])
                     .put("durationMs", row["durationMs"])
+                    .put("dateAdded", row["dateAdded"])
                     .put("mimeType", row["mimeType"])
                     .put("bitrateBps", row["bitrateBps"]),
             )
@@ -376,6 +378,7 @@ class MainActivity : FlutterActivity() {
             MediaStore.Audio.Media.ALBUM,
             MediaStore.Audio.Media.ALBUM_ID,
             MediaStore.Audio.Media.DURATION,
+            MediaStore.Audio.Media.DATE_ADDED,
             MediaStore.Audio.Media.MIME_TYPE,
         )
         // MediaStore's BITRATE column is available from Android 11 (API 30).
@@ -401,6 +404,7 @@ class MainActivity : FlutterActivity() {
             val albumCol = it.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
             val albumIdCol = it.getColumnIndex(MediaStore.Audio.Media.ALBUM_ID)
             val durationCol = it.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
+            val dateAddedCol = it.getColumnIndex(MediaStore.Audio.Media.DATE_ADDED)
             val mimeTypeCol = it.getColumnIndex(MediaStore.Audio.Media.MIME_TYPE)
             val bitrateCol = if (hasBitrateColumn) it.getColumnIndex(MediaStore.Audio.Media.BITRATE) else -1
             while (it.moveToNext()) {
@@ -414,6 +418,7 @@ class MainActivity : FlutterActivity() {
                     "album" to it.getString(albumCol).orEmpty(),
                     "albumId" to if (albumIdCol >= 0) it.getLong(albumIdCol) else -1L,
                     "durationMs" to it.getLong(durationCol),
+                    "dateAdded" to if (dateAddedCol >= 0) it.getLong(dateAddedCol) else 0L,
                     "mimeType" to if (mimeTypeCol >= 0) it.getString(mimeTypeCol).orEmpty() else "",
                     "bitrateBps" to if (bitrateCol >= 0 && !it.isNull(bitrateCol)) it.getLong(bitrateCol) else 0L,
                 ))

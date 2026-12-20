@@ -12,7 +12,7 @@ const _panelHigh = Color(0xFF181818);
 const _playerChannel = MethodChannel('com.a.musicplayer/player');
 const _dspChannel = MethodChannel('com.a.musicplayer/dsp');
 const _settingsChannel = MethodChannel('com.a.musicplayer/settings');
-const _appVersion = '0.9.0';
+const _appVersion = '0.10.0';
 const _repoUrl = 'https://github.com/ahmedfdfathy0-crypto/a-music-player';
 
 void main() => runApp(const AMusicApp());
@@ -232,10 +232,11 @@ class Track {
     this.albumId = -1,
     this.mimeType = '',
     this.bitrateBps = 0,
+    this.dateAdded = 0,
   });
 
   final String id, title, artist, uri, album;
-  final int durationMs, bitrateBps, albumId;
+  final int durationMs, bitrateBps, albumId, dateAdded;
   final String mimeType;
 
   factory Track.fromMap(Map<dynamic, dynamic> m) => Track(
@@ -248,6 +249,7 @@ class Track {
     albumId: (m['albumId'] as num?)?.toInt() ?? -1,
     mimeType: '${m['mimeType'] ?? ''}',
     bitrateBps: (m['bitrateBps'] as num?)?.toInt() ?? 0,
+    dateAdded: (m['dateAdded'] as num?)?.toInt() ?? 0,
   );
 
   Map<String, dynamic> toMap() => {
@@ -289,7 +291,7 @@ class PlayerHome extends StatefulWidget {
   State<PlayerHome> createState() => _PlayerHomeState();
 }
 
-class _PlayerHomeState extends State<PlayerHome> {
+class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
   final _search = TextEditingController();
   static final Map<String, Future<Uint8List?>> _artCache = {};
 
@@ -337,6 +339,12 @@ class _PlayerHomeState extends State<PlayerHome> {
     _loadLibrary();
     _refreshState();
     _refreshDsp();
+    WidgetsBinding.instance.addObserver(this);
+    _startTicker();
+  }
+
+  void _startTicker() {
+    _ticker?.cancel();
     _ticker = Timer.periodic(
       const Duration(milliseconds: 700),
       (_) => _refreshState(),
@@ -344,7 +352,22 @@ class _PlayerHomeState extends State<PlayerHome> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _refreshState();
+      _startTicker();
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      // No polling while the UI is in the background: the native session
+      // keeps playing, and the UI catches up on resume.
+      _ticker?.cancel();
+      _ticker = null;
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _ticker?.cancel();
     _search.dispose();
     super.dispose();
@@ -586,13 +609,16 @@ class _PlayerHomeState extends State<PlayerHome> {
       case 3:
         list.sort((a, b) => b.durationMs.compareTo(a.durationMs));
         break;
+      case 4:
+        list.sort((a, b) => b.dateAdded.compareTo(a.dateAdded));
+        break;
       default:
         list.sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
     }
     return list;
   }
 
-  static const _sortNames = ['Title', 'Artist', 'Album', 'Longest'];
+  static const _sortNames = ['Title', 'Artist', 'Album', 'Longest', 'Newest'];
 
   // -- build ---------------------------------------------------------------
 
@@ -638,15 +664,14 @@ class _PlayerHomeState extends State<PlayerHome> {
           child: Column(
             children: [
               Expanded(
-                child: IndexedStack(
-                  index: _tab,
-                  children: [
-                    _libraryView(),
-                    _nowPlayingView(current, playing),
-                    _soundView(),
-                    _settingsView(),
-                  ],
-                ),
+                // Only the visible tab is built: less RAM and no offstage
+                // rebuilds on every player tick.
+                child: switch (_tab) {
+                  0 => _libraryView(),
+                  1 => _nowPlayingView(current, playing),
+                  2 => _soundView(),
+                  _ => _settingsView(),
+                },
               ),
               if (current != null) _miniPlayer(current, playing),
             ],
@@ -991,7 +1016,16 @@ class _PlayerHomeState extends State<PlayerHome> {
             ],
           ),
           const SizedBox(height: 14),
-          Container(
+          GestureDetector(
+            onHorizontalDragEnd: (details) {
+              final velocity = details.primaryVelocity ?? 0;
+              if (velocity < -250) {
+                _control('next');
+              } else if (velocity > 250) {
+                _control('previous');
+              }
+            },
+            child: Container(
             height: 260,
             width: 260,
             decoration: BoxDecoration(
@@ -1014,6 +1048,7 @@ class _PlayerHomeState extends State<PlayerHome> {
               art: _albumArt,
               fallback: const Center(child: _Logo(size: 110)),
             ),
+          ),
           ),
           const SizedBox(height: 22),
           Row(
@@ -1113,7 +1148,9 @@ class _PlayerHomeState extends State<PlayerHome> {
               ],
             ),
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 2),
+          _nextUpLine(),
+          const SizedBox(height: 4),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceEvenly,
             children: [
@@ -1134,7 +1171,17 @@ class _PlayerHomeState extends State<PlayerHome> {
                 iconSize: 34,
               ),
               Container(
-                decoration: BoxDecoration(color: accent, shape: BoxShape.circle),
+                decoration: BoxDecoration(
+                  color: accent,
+                  shape: BoxShape.circle,
+                  boxShadow: [
+                    BoxShadow(
+                      color: accent.withValues(alpha: .35),
+                      blurRadius: 18,
+                      spreadRadius: 1,
+                    ),
+                  ],
+                ),
                 child: IconButton(
                   tooltip: playing ? 'Pause' : 'Play',
                   onPressed: () => _control('togglePlay'),
@@ -1275,6 +1322,26 @@ class _PlayerHomeState extends State<PlayerHome> {
       ),
     );
     await _refreshState();
+  }
+
+  Widget _nextUpLine() {
+    final title = '${_state['nextTitle'] ?? ''}';
+    final artist = '${_state['nextArtist'] ?? ''}';
+    if (title.isEmpty) return const SizedBox.shrink();
+    return Row(
+      children: [
+        const Icon(Icons.skip_next_rounded, size: 14, color: Colors.white38),
+        const SizedBox(width: 5),
+        Expanded(
+          child: Text(
+            '${_t('Next')}: $title${artist.isEmpty ? '' : ' · $artist'}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(color: Colors.white38, fontSize: 11),
+          ),
+        ),
+      ],
+    );
   }
 
   Widget _mixPanel() {
@@ -2563,6 +2630,8 @@ const _arabic = <String, String>{
   'Remove favorite': 'إزالة من المفضلة',
   'Track details': 'تفاصيل المقطع',
   'Format': 'الصيغة',
+  'Newest': 'الأحدث',
+  'Next': 'التالي',
   'Duration': 'المدة',
   'Close': 'إغلاق',
 };
