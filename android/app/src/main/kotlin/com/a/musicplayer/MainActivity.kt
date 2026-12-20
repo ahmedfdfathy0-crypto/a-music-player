@@ -27,6 +27,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        PlaybackService.installCrashHandlerStatic(filesDir)
         startService(Intent(this, PlaybackService::class.java))
     }
 
@@ -136,6 +137,29 @@ class MainActivity : FlutterActivity() {
                         result.success(null)
                     }
                 }
+                "setAbRepeat" -> {
+                    val args = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
+                    PlaybackService.instance?.setAbRepeat(
+                        (args["a"] as? Number)?.toLong() ?: -1L,
+                        (args["b"] as? Number)?.toLong() ?: -1L,
+                    )
+                    result.success(null)
+                }
+                "shuffleQueue" -> {
+                    val ok = PlaybackService.instance?.shuffleQueue() ?: false
+                    result.success(ok)
+                }
+                "clearQueue" -> {
+                    PlaybackService.instance?.clearQueue()
+                    result.success(null)
+                }
+                "getCrashLog" -> result.success(
+                    try { File(filesDir, "crash.log").takeIf { it.exists() }?.readText() } catch (e: Exception) { null },
+                )
+                "clearCrashLog" -> {
+                    File(filesDir, "crash.log").delete()
+                    result.success(null)
+                }
                 "getHistory" -> result.success(PlaybackService.instance?.historyState() ?: emptyMap<String, Any>())
                 "clearHistory" -> {
                     PlaybackService.instance?.clearHistory()
@@ -212,6 +236,28 @@ class MainActivity : FlutterActivity() {
                     editor.apply()
                     result.success(settingsSnapshot(prefs))
                 }
+                "requestBatteryExemption" -> {
+                    try {
+                        startActivity(
+                            Intent(
+                                android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                Uri.parse("package:$packageName"),
+                            ),
+                        )
+                        result.success(null)
+                    } catch (e: Exception) {
+                        result.error("NO_SETTINGS", e.message, null)
+                    }
+                }
+                "openBatterySettings" -> {
+                    try {
+                        startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                        result.success(null)
+                    } catch (e: Exception) {
+                        result.error("NO_SETTINGS", e.message, null)
+                    }
+                }
+                "isTelevision" -> result.success(isTelevision())
                 "shareText" -> {
                     val text = call.arguments as? String
                     if (text.isNullOrBlank()) result.error("BAD_ARGUMENT", "Missing text.", null)
@@ -243,6 +289,13 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+    }
+
+    private fun isTelevision(): Boolean {
+        val uiMode = resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK
+        return uiMode == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION ||
+            packageManager.hasSystemFeature(PackageManager.FEATURE_TELEVISION) ||
+            packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
     }
 
     private fun settingsSnapshot(prefs: android.content.SharedPreferences): Map<String, Any> = mapOf(

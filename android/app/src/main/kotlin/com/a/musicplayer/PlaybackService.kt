@@ -18,7 +18,6 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
-import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import org.json.JSONArray
@@ -36,7 +35,15 @@ class PlaybackService : MediaSessionService() {
         const val ACTION_TOGGLE_PLAY = "com.a.musicplayer.action.TOGGLE_PLAY"
         const val ACTION_PLAY = "com.a.musicplayer.action.PLAY"
         const val ACTION_PAUSE = "com.a.musicplayer.action.PAUSE"
+        const val ACTION_NEXT = "com.a.musicplayer.action.NEXT"
+        const val ACTION_PREVIOUS = "com.a.musicplayer.action.PREVIOUS"
         const val ACTION_OPEN_AUDIO = "com.a.musicplayer.action.OPEN_AUDIO"
+
+        fun installCrashHandlerStatic(directory: java.io.File) {
+            val previous = Thread.getDefaultUncaughtExceptionHandler()
+            if (previous is CrashLogHandler) return
+            Thread.setDefaultUncaughtExceptionHandler(CrashLogHandler(directory, previous))
+        }
     }
 
     lateinit var player: ExoPlayer
@@ -49,6 +56,18 @@ class PlaybackService : MediaSessionService() {
     @Volatile private var lockPitch = true
     @Volatile private var lastError: String? = null
     private var lastFailedMediaId: String? = null
+
+    // A-B repeat: loops the current track between two positions.
+    @Volatile private var abA = -1L
+    @Volatile private var abB = -1L
+    private val abTick = object : Runnable {
+        override fun run() {
+            if (::player.isInitialized && abA >= 0 && abB > abA && player.isPlaying && player.currentPosition >= abB) {
+                player.seekTo(abA)
+            }
+            mainHandler.postDelayed(this, 120L)
+        }
+    }
     private var savedShuffleEnabled = false
     private var savedRepeatMode = Player.REPEAT_MODE_OFF
 
@@ -96,6 +115,7 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        installCrashHandler()
         migrateSettingsIfNeeded()
         loadSettings()
         val renderers = object : DefaultRenderersFactory(this) {
@@ -165,12 +185,7 @@ class PlaybackService : MediaSessionService() {
         val sessionActivity = launchIntent?.let {
             PendingIntent.getActivity(this, 0, it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         }
-        setMediaNotificationProvider(
-            DefaultMediaNotificationProvider.Builder(this)
-                .setChannelName(R.string.notification_channel_name)
-                .setNotificationId(1001)
-                .build(),
-        )
+        setMediaNotificationProvider(AMusicNotificationProvider(this, player))
         mediaSession = MediaSession.Builder(this, player)
             .apply { if (sessionActivity != null) setSessionActivity(sessionActivity) }
             .build()
@@ -185,6 +200,8 @@ class PlaybackService : MediaSessionService() {
             ACTION_TOGGLE_PLAY -> togglePlay()
             ACTION_PLAY -> if (!player.isPlaying) togglePlay()
             ACTION_PAUSE -> if (player.isPlaying) togglePlay()
+            ACTION_NEXT -> player.seekToNextMediaItem()
+            ACTION_PREVIOUS -> player.seekToPreviousMediaItem()
             ACTION_OPEN_AUDIO, Intent.ACTION_VIEW -> intent.data?.let { playSingle(it) }
         }
         return START_STICKY
@@ -350,6 +367,33 @@ class PlaybackService : MediaSessionService() {
             player.playbackParameters = PlaybackParameters(speed, if (lockPitch) 1f else speed)
         }
         preferences.edit().putFloat("playback_speed", speed).putBoolean("lock_pitch", lockPitch).apply()
+    }
+
+    fun setAbRepeat(a: Long, b: Long) {
+        abA = a
+        abB = b
+        mainHandler.removeCallbacks(abTick)
+        if (a >= 0 && b > a) mainHandler.post(abTick)
+    }
+
+    fun shuffleQueue(): Boolean {
+        if (!::player.isInitialized || player.mediaItemCount == 0) return false
+        player.shuffleModeEnabled = true
+        player.seekToDefaultPosition(0)
+        player.play()
+        return true
+    }
+
+    fun clearQueue() {
+        if (!::player.isInitialized) return
+        player.clearMediaItems()
+        preferences.edit().remove("queue_json").remove("queue_index").remove("queue_position").apply()
+    }
+
+    fun installCrashHandler() = installCrashHandlerStatic(filesDir)
+
+    fun refreshNotification() {
+        mediaSession?.let { onUpdateNotification(it) }
     }
 
     fun toggleShuffle(): Boolean {
@@ -574,6 +618,8 @@ class PlaybackService : MediaSessionService() {
             "isReady" to (player.playbackState == Player.STATE_READY),
             "hasQueue" to (player.mediaItemCount > 0),
             "nextTitle" to (if (player.hasNextMediaItem()) player.getMediaItemAt(player.currentMediaItemIndex + 1).mediaMetadata.title?.toString() ?: "" else ""),
+            "abA" to abA,
+            "abB" to abB,
             "nextArtist" to (if (player.hasNextMediaItem()) player.getMediaItemAt(player.currentMediaItemIndex + 1).mediaMetadata.artist?.toString() ?: "" else ""),
             "error" to lastError,
             "sleepActive" to (sleepEndsAtTrackEnd || sleepDeadlineMs > 0L),
@@ -654,6 +700,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacks(abTick)
         mainHandler.removeCallbacks(sleepTick)
         mainHandler.removeCallbacks(saveTick)
         saveQueue()
@@ -661,5 +708,24 @@ class PlaybackService : MediaSessionService() {
         mediaSession?.run { player.release(); release() }
         mediaSession = null
         super.onDestroy()
+    }
+}
+
+
+/** Appends uncaught exceptions to crash.log so failures can be diagnosed. */
+class CrashLogHandler(
+    private val directory: java.io.File,
+    private val previous: Thread.UncaughtExceptionHandler?,
+) : Thread.UncaughtExceptionHandler {
+    override fun uncaughtException(thread: Thread, error: Throwable) {
+        try {
+            val stamp = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US)
+                .format(java.util.Date())
+            java.io.File(directory, "crash.log").appendText(
+                "\n=== $stamp ${thread.name}\n" + android.util.Log.getStackTraceString(error) + "\n",
+            )
+        } catch (_: Exception) {
+        }
+        previous?.uncaughtException(thread, error)
     }
 }

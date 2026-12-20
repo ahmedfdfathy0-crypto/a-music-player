@@ -68,7 +68,7 @@ class AMusicDspProcessor : BaseAudioProcessor() {
             mode = if (value.mode == "speaker") "speaker" else "airpods",
             orbitSpeed = value.orbitSpeed.coerceIn(0.25f, 3f),
             orbitDepth = value.orbitDepth.coerceIn(0f, 1f),
-            orbitDirection = if (value.orbitDirection < 0) -1 else 1,
+            orbitDirection = value.orbitDirection.coerceIn(-1, 1),
             eqGains = List(10) { i -> value.eqGains.getOrElse(i) { 0f }.coerceIn(-12f, 12f) },
             eqPreamp = value.eqPreamp.coerceIn(-12f, 12f),
             stereoWidth = value.stereoWidth.coerceIn(0f, 2f),
@@ -104,6 +104,7 @@ class AMusicDspProcessor : BaseAudioProcessor() {
     private var mudAmount = 0f
     private var orbitPhase = 0.0
     private var orbitStep = 0.0
+    private var orbitPingDirection = 1.0
     private var panWidth = 0f
     private var itdScale = 0f
     private var roomMix = 0f
@@ -264,6 +265,7 @@ class AMusicDspProcessor : BaseAudioProcessor() {
         }
         updateForConfiguration(config)
         val src = inputBuffer.order(ByteOrder.LITTLE_ENDIAN)
+        try {
         while (src.remaining() >= frameBytes) {
             val leftIn: Float
             val rightIn: Float
@@ -288,6 +290,15 @@ class AMusicDspProcessor : BaseAudioProcessor() {
                 resOutCount = 0
             } else {
                 writeFrame(output, l, r)
+            }
+        }
+        } catch (error: RuntimeException) {
+            // An audio-thread exception would kill the whole process: emit
+            // silence for the rest of this buffer and keep the session alive.
+            android.util.Log.e("AMusicDsp", "DSP frame failed; muting the rest of the buffer", error)
+            while (output.remaining() >= 2) {
+                if (encoding == C.ENCODING_PCM_FLOAT && output.remaining() >= 4) output.putFloat(0f)
+                else output.putShort(0)
             }
         }
         output.flip()
@@ -360,10 +371,22 @@ class AMusicDspProcessor : BaseAudioProcessor() {
 
         if (channelCount == 2 && config.spatial) {
             val pan = sin(orbitPhase).toFloat() * panWidth
-            orbitStep = 2.0 * PI * 0.085 * config.orbitSpeed / sampleRate * config.orbitDirection
-            orbitPhase += orbitStep
-            if (orbitPhase >= 2.0 * PI) orbitPhase -= 2.0 * PI
-            else if (orbitPhase < 0.0) orbitPhase += 2.0 * PI
+            val baseStep = 2.0 * PI * 0.085 * config.orbitSpeed / sampleRate
+            if (config.orbitDirection == 0) {
+                // "Both": swing left-right and bounce at the extremes.
+                orbitPhase += baseStep * orbitPingDirection
+                if (orbitPhase > PI / 2) {
+                    orbitPhase = PI - orbitPhase
+                    orbitPingDirection = -1.0
+                } else if (orbitPhase < -PI / 2) {
+                    orbitPhase = -PI - orbitPhase
+                    orbitPingDirection = 1.0
+                }
+            } else {
+                orbitPhase += baseStep * config.orbitDirection
+                if (orbitPhase >= 2.0 * PI) orbitPhase -= 2.0 * PI
+                else if (orbitPhase < 0.0) orbitPhase += 2.0 * PI
+            }
             val itd = abs(pan) * sampleRate * itdScale
             left = fractionalDelay(itdLeft, left, if (pan > 0f) itd else 0f)
             right = fractionalDelay(itdRight, right, if (pan < 0f) itd else 0f)

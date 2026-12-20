@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 // Flutter 3.50 deprecates the bundled Material library in favor of the external
 // material_ui package; this project deliberately stays on Flutter's bundled API.
@@ -12,7 +13,7 @@ const _panelHigh = Color(0xFF181818);
 const _playerChannel = MethodChannel('com.a.musicplayer/player');
 const _dspChannel = MethodChannel('com.a.musicplayer/dsp');
 const _settingsChannel = MethodChannel('com.a.musicplayer/settings');
-const _appVersion = '0.10.1';
+const _appVersion = '0.11.0';
 const _repoUrl = 'https://github.com/ahmedfdfathy0-crypto/a-music-player';
 const _instagramUrl = 'https://www.instagram.com/ahm._x8?fqnt=Z2gwZHdpMXloaThj';
 
@@ -486,6 +487,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
   }
 
   Future<void> _play(Track track, {int attempt = 0}) async {
+    HapticFeedback.selectionClick();
     final queue = _visible;
     final index = queue.indexOf(track);
     try {
@@ -508,11 +510,21 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
   Future<void> _playAll({bool shuffle = false}) async {
     final list = _visible;
     if (list.isEmpty) return;
-    if (shuffle && _state['shuffleEnabled'] != true) {
-      await _control('toggleShuffle');
+    if (shuffle) {
+      if (_state['shuffleEnabled'] != true) await _control('toggleShuffle');
+      if (!mounted) return;
+      HapticFeedback.selectionClick();
+      await _play(list[Random().nextInt(list.length)]);
+      return;
     }
-    if (!mounted) return;
     await _play(list.first);
+  }
+
+  Future<void> _setAb(int a, int b) async {
+    try {
+      await _playerChannel.invokeMethod('setAbRepeat', {'a': a, 'b': b});
+      await _refreshState();
+    } catch (_) {}
   }
 
   Future<void> _control(String method, [dynamic args]) async {
@@ -664,6 +676,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
         body: SafeArea(
           child: Column(
             children: [
+              if (current != null && _tab != 1) _island(current, playing),
               Expanded(
                 // Only the visible tab is built: less RAM and no offstage
                 // rebuilds on every player tick.
@@ -1005,6 +1018,12 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                 ),
               ),
               const Spacer(),
+              IconButton(
+                tooltip: 'Random',
+                visualDensity: VisualDensity.compact,
+                onPressed: () => _playAll(shuffle: true),
+                icon: Icon(Icons.casino_outlined, size: 19, color: accent),
+              ),
               TextButton.icon(
                 onPressed: _openQueue,
                 icon: const Icon(Icons.queue_music_rounded, size: 17),
@@ -1217,6 +1236,70 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
           _mixPanel(),
           const SizedBox(height: 10),
           _sleepTimerPanel(),
+          const SizedBox(height: 10),
+          _abPanel(position),
+        ],
+      ),
+    );
+  }
+
+  Widget _abPanel(int position) {
+    final accent = _settings.accent;
+    final a = (_state['abA'] as num?)?.toInt() ?? -1;
+    final b = (_state['abB'] as num?)?.toInt() ?? -1;
+    final active = a >= 0 && b > a;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+      decoration: BoxDecoration(
+        color: _panel,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Colors.white10),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.repeat_rounded, size: 16, color: Colors.white54),
+              const SizedBox(width: 7),
+              Text(
+                _t('A-B LOOP'),
+                style: const TextStyle(color: Colors.white54, fontSize: 10, letterSpacing: 1.5, fontWeight: FontWeight.w700),
+              ),
+              const Spacer(),
+              Text(
+                active ? '${_time(a)} → ${_time(b)}' : _t('Off'),
+                style: TextStyle(color: active ? accent : Colors.white54, fontSize: 11, fontWeight: FontWeight.w700),
+              ),
+            ],
+          ),
+          const SizedBox(height: 5),
+          Wrap(
+            spacing: 6,
+            children: [
+              ChoiceChip(
+                label: Text('${_t('Set A')} · ${_time(position)}'),
+                selected: a >= 0,
+                selectedColor: accent.withValues(alpha: .22),
+                visualDensity: VisualDensity.compact,
+                onSelected: (_) => _setAb(position, b),
+              ),
+              ChoiceChip(
+                label: Text('${_t('Set B')} · ${_time(position)}'),
+                selected: active,
+                selectedColor: accent.withValues(alpha: .22),
+                visualDensity: VisualDensity.compact,
+                onSelected: (_) => _setAb(a, position),
+              ),
+              ChoiceChip(
+                label: Text(_t('Clear')),
+                selected: false,
+                visualDensity: VisualDensity.compact,
+                onSelected: (_) => _setAb(-1, -1),
+              ),
+            ],
+          ),
         ],
       ),
     );
@@ -1674,6 +1757,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                 SegmentedButton<int>(
                   segments: [
                     ButtonSegment(value: 1, icon: const Icon(Icons.rotate_right, size: 16), label: Text(_t('Right'))),
+                    ButtonSegment(value: 0, icon: const Icon(Icons.swap_horiz_rounded, size: 16), label: Text(_t('Both'))),
                     ButtonSegment(value: -1, icon: const Icon(Icons.rotate_left, size: 16), label: Text(_t('Left'))),
                   ],
                   selected: {orbitDirection},
@@ -2280,6 +2364,50 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
 
   // -- mini player & helpers ----------------------------------------------
 
+  Widget _island(Track t, bool playing) {
+    final accent = _settings.accent;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+      child: GestureDetector(
+        onTap: () => setState(() => _tab = 1),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 240),
+          padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
+          decoration: BoxDecoration(
+            color: Colors.black,
+            borderRadius: BorderRadius.circular(26),
+            border: Border.all(color: accent.withValues(alpha: .55), width: 1.2),
+            boxShadow: [
+              BoxShadow(color: accent.withValues(alpha: .18), blurRadius: 14, spreadRadius: 1),
+            ],
+          ),
+          child: Row(
+            children: [
+              _Artwork(albumId: t.albumId, size: 30, active: true, art: _albumArt),
+              const SizedBox(width: 9),
+              Expanded(
+                child: Text(
+                  t.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                ),
+              ),
+              _MiniBars(playing: playing, color: accent),
+              IconButton(
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                visualDensity: VisualDensity.compact,
+                onPressed: () => _control('togglePlay'),
+                icon: Icon(playing ? Icons.pause_rounded : Icons.play_arrow_rounded, size: 20, color: accent),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _miniPlayer(Track t, bool playing) {
     final accent = _settings.accent;
     final position = (_state['positionMs'] as num?)?.toInt() ?? 0;
@@ -2591,6 +2719,7 @@ const _arabic = <String, String>{
   'DEPTH · WIDTH': 'العمق · الاتساع',
   'DIRECTION': 'الاتجاه',
   'Right': 'يمين',
+  'Both': 'الاثنان',
   'Left': 'يسار',
   'CLARITY': 'النقاء',
   'OUTPUT PROFILE': 'ملف الإخراج',
@@ -2669,6 +2798,10 @@ const _arabic = <String, String>{
   'Duration': 'المدة',
   'Close': 'إغلاق',
   'Developer': 'المطوّر',
+  'A-B LOOP': 'تكرار A-B',
+  'Set A': 'تحديد A',
+  'Set B': 'تحديد B',
+  'Clear': 'مسح',
 };
 
 // ---------------------------------------------------------------------------
@@ -2815,4 +2948,64 @@ class _QueueSheetState extends State<_QueueSheet> {
       ],
     );
   }
+}
+
+
+class _MiniBars extends StatefulWidget {
+  const _MiniBars({required this.playing, required this.color});
+  final bool playing;
+  final Color color;
+
+  @override
+  State<_MiniBars> createState() => _MiniBarsState();
+}
+
+class _MiniBarsState extends State<_MiniBars> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 900),
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.playing) _c.repeat();
+  }
+
+  @override
+  void didUpdateWidget(covariant _MiniBars old) {
+    super.didUpdateWidget(old);
+    if (widget.playing && !_c.isAnimating) _c.repeat();
+    if (!widget.playing && _c.isAnimating) _c.stop();
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: _c,
+    builder: (context, _) {
+      final t = _c.value * 2 * pi;
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          for (var i = 0; i < 3; i++)
+            Container(
+              width: 3,
+              height: 6 + 8 * (0.5 + 0.5 * sin(t + i * 1.2)),
+              margin: const EdgeInsets.symmetric(horizontal: 1),
+              decoration: BoxDecoration(
+                color: widget.color.withValues(alpha: widget.playing ? .9 : .3),
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+        ],
+      );
+    },
+  );
 }
