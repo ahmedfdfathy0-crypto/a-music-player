@@ -203,9 +203,14 @@ class PlaybackService : MediaSessionService() {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 saveQueue()
                 recordHistory(mediaItem)
+                AWidgetProvider.refreshAll(this@PlaybackService)
                 if (sleepEndsAtTrackEnd && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
                     expireSleepTimer()
                 }
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                AWidgetProvider.refreshAll(this@PlaybackService)
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
