@@ -13,7 +13,7 @@ const _panelHigh = Color(0xFF181818);
 const _playerChannel = MethodChannel('com.a.musicplayer/player');
 const _dspChannel = MethodChannel('com.a.musicplayer/dsp');
 const _settingsChannel = MethodChannel('com.a.musicplayer/settings');
-const _appVersion = '0.11.0';
+const _appVersion = '0.11.1';
 const _repoUrl = 'https://github.com/ahmedfdfathy0-crypto/a-music-player';
 const _instagramUrl = 'https://www.instagram.com/ahm._x8?fqnt=Z2gwZHdpMXloaThj';
 
@@ -680,12 +680,30 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               Expanded(
                 // Only the visible tab is built: less RAM and no offstage
                 // rebuilds on every player tick.
-                child: switch (_tab) {
-                  0 => _libraryView(),
-                  1 => _nowPlayingView(current, playing),
-                  2 => _soundView(),
-                  _ => _settingsView(),
-                },
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 260),
+                  switchInCurve: Curves.easeOutCubic,
+                  switchOutCurve: Curves.easeInCubic,
+                  transitionBuilder: (child, animation) => FadeTransition(
+                    opacity: animation,
+                    child: SlideTransition(
+                      position: Tween<Offset>(
+                        begin: const Offset(0, .035),
+                        end: Offset.zero,
+                      ).animate(animation),
+                      child: child,
+                    ),
+                  ),
+                  child: KeyedSubtree(
+                    key: ValueKey(_tab),
+                    child: switch (_tab) {
+                      0 => _libraryView(),
+                      1 => _nowPlayingView(current, playing),
+                      2 => _soundView(),
+                      _ => _settingsView(),
+                    },
+                  ),
+                ),
               ),
               if (current != null) _miniPlayer(current, playing),
             ],
@@ -1190,25 +1208,10 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                 icon: const Icon(Icons.skip_previous_rounded),
                 iconSize: 34,
               ),
-              Container(
-                decoration: BoxDecoration(
-                  color: accent,
-                  shape: BoxShape.circle,
-                  boxShadow: [
-                    BoxShadow(
-                      color: accent.withValues(alpha: .35),
-                      blurRadius: 18,
-                      spreadRadius: 1,
-                    ),
-                  ],
-                ),
-                child: IconButton(
-                  tooltip: playing ? 'Pause' : 'Play',
-                  onPressed: () => _control('togglePlay'),
-                  icon: Icon(playing ? Icons.pause_rounded : Icons.play_arrow_rounded),
-                  iconSize: 34,
-                  color: Colors.white,
-                ),
+              _GlowPlayButton(
+                accent: accent,
+                playing: playing,
+                onPressed: () => _control('togglePlay'),
               ),
               IconButton(
                 tooltip: 'Next',
@@ -2270,6 +2273,24 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               title: _t('Fast open'),
               subtitle: _t('Library is cached for instant startup. Tap an audio file anywhere to open it here.'),
             ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              leading: const Icon(Icons.battery_saver_outlined, size: 18, color: Colors.white54),
+              title: Text(_t('Battery optimization'), style: const TextStyle(fontSize: 13)),
+              subtitle: Text(
+                _t('Exempt to keep playing in the background'),
+                style: const TextStyle(fontSize: 11, color: Colors.white54),
+              ),
+              trailing: TextButton(
+                onPressed: () async {
+                  try {
+                    await _settingsChannel.invokeMethod('requestBatteryExemption');
+                  } catch (_) {}
+                },
+                child: Text(_t('Exempt')),
+              ),
+            ),
             _SettingRow(
               icon: Icons.bedtime_outlined,
               title: _t('Sleep timer'),
@@ -2284,6 +2305,22 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
             Text(
               'A · offline music player with native Media3 playback and real-time DSP.',
               style: TextStyle(height: 1.4, color: Colors.white60, fontSize: 12),
+            ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              leading: const Icon(Icons.system_update_alt_rounded, size: 18, color: Colors.white54),
+              title: Text(_t('Check updates'), style: const TextStyle(fontSize: 13)),
+              subtitle: Text(
+                'v$_appVersion · ${_t('Latest release on GitHub')}',
+                style: const TextStyle(fontSize: 11, color: Colors.white54),
+              ),
+              trailing: const Icon(Icons.open_in_new_rounded, size: 15, color: Colors.white54),
+              onTap: () async {
+                try {
+                  await _settingsChannel.invokeMethod('openUrl', '$_repoUrl/releases/latest');
+                } catch (_) {}
+              },
             ),
             const SizedBox(height: 10),
             Row(
@@ -2760,6 +2797,11 @@ const _arabic = <String, String>{
   'ABOUT': 'حول',
   'GitHub': 'GitHub',
   'Share': 'مشاركة',
+  'Check updates': 'فحص التحديثات',
+  'Latest release on GitHub': 'أحدث إصدار على GitHub',
+  'Battery optimization': 'تحسين البطارية',
+  'Exempt to keep playing in the background': 'استثناء لإكمال التشغيل في الخلفية',
+  'Exempt': 'استثناء',
   'saved': 'محفوظ',
   'English': 'English',
   'العربية': 'العربية',
@@ -3007,5 +3049,78 @@ class _MiniBarsState extends State<_MiniBars> with SingleTickerProviderStateMixi
         ],
       );
     },
+  );
+}
+
+
+class _GlowPlayButton extends StatefulWidget {
+  const _GlowPlayButton({
+    required this.accent,
+    required this.playing,
+    required this.onPressed,
+  });
+  final Color accent;
+  final bool playing;
+  final VoidCallback onPressed;
+
+  @override
+  State<_GlowPlayButton> createState() => _GlowPlayButtonState();
+}
+
+class _GlowPlayButtonState extends State<_GlowPlayButton> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1200),
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.playing) _c.repeat(reverse: true);
+  }
+
+  @override
+  void didUpdateWidget(covariant _GlowPlayButton old) {
+    super.didUpdateWidget(old);
+    if (widget.playing && !_c.isAnimating) _c.repeat(reverse: true);
+    if (!widget.playing && _c.isAnimating) {
+      _c.stop();
+      _c.value = 0;
+    }
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: _c,
+    builder: (context, child) {
+      final glow = widget.playing ? 14 + 20 * _c.value : 14.0;
+      return Container(
+        decoration: BoxDecoration(
+          color: widget.accent,
+          shape: BoxShape.circle,
+          boxShadow: [
+            BoxShadow(
+              color: widget.accent.withValues(alpha: widget.playing ? .25 + .25 * _c.value : .35),
+              blurRadius: glow,
+              spreadRadius: 1 + 3 * (widget.playing ? _c.value : 0),
+            ),
+          ],
+        ),
+        child: child,
+      );
+    },
+    child: IconButton(
+      tooltip: widget.playing ? 'Pause' : 'Play',
+      onPressed: widget.onPressed,
+      icon: Icon(widget.playing ? Icons.pause_rounded : Icons.play_arrow_rounded),
+      iconSize: 34,
+      color: Colors.white,
+    ),
   );
 }
