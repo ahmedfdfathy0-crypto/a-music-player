@@ -135,7 +135,13 @@ flutter build apk --release
 
 ## التوقيع والترقيات
 
-ثبّت `applicationId` على `com.a.musicplayer` واستخدم إصدارًا أعلى/`versionCode` أعلى لكل تحديث. APK المراحل وُقّعت بالشهادة نفسها عبر مفتاح إصدار ثابت. لا تُرفع `android/release-key.jks` أو `android/key.properties` إلى GitHub؛ احتفظ بالنسخة الاحتياطية المشفرة خارج المستودع. فقدان المفتاح أو تغيير التوقيع يمنع تثبيت تحديث فوق النسخ السابقة.
+ثبّت `applicationId` على `com.a.musicplayer` واستخدم إصدارًا أعلى/`versionCode` أعلى لكل تحديث.
+
+- مفتاح الإصدار الحالي: `android/release-key.jks` (alias `a-musicplayer`، RSA 4096) مع `android/key.properties`؛ كلاهما مستبعد من Git عبر `.gitignore`. احتفظ بنسخة احتياطية آمنة خارج الجهاز.
+- GitHub Actions: `.github/workflows/build-apk.yml` يبني APK لكل معمارية وuniversal عند كل دفع إلى `main`، وينشر Release بأصول APK عند دفع وسم `v*`. التوقيع يتم من Secrets: `KEYSTORE_BASE64` و`KEYSTORE_PASSWORD` و`KEY_PASSWORD` و`KEY_ALIAS` (مضبوطة في المستودع الحالي).
+- سكربت بناء محلي: `scripts/build_apk.sh`.
+
+**تنبيه**: المفتاح الجديد مختلف عن مفتاح الإصدارات السابقة، لذا لن تُثبَّت APK الجديدة فوق نسخة قديمة موقّعة بالمفتاح القديم إلا بعد إزالتها (uninstall) أولًا. فقدان المفتاح أو تغيير التوقيع يمنع التحديث فوق النسخ السابقة.
 
 إعدادات DSP الحالية محفوظة في `SharedPreferences` مع رقم مخطط؛ لا توجد بيانات قوائم تشغيل أو قاعدة بيانات للمستخدم حتى الآن. لم يُختبر تثبيت APK فوق إصدار سابق على جهاز Android فعلي.
 

@@ -214,7 +214,11 @@ class AMusicDspProcessor : BaseAudioProcessor() {
             val windowArg = 1.0 - ((k - center) / center).let { it * it }
             val window = if (windowArg <= 0.0) 0.0
                 else besselI0(beta * sqrt(windowArg)) / i0Beta
-            resCoefficients[k] = (2.0 * fc * sincValue * window).toFloat()
+            // Interpolation filter with overall DC gain L so each polyphase
+            // branch sums to ~1 and the resampled signal keeps its level.
+            // Stored phase-major: branch `phase` holds h[j * L + phase] at j.
+            val value = (2.0 * fc * resL * sincValue * window).toFloat()
+            resCoefficients[(k % resL) * resTaps + k / resL] = value
         }
     }
 
@@ -303,10 +307,13 @@ class AMusicDspProcessor : BaseAudioProcessor() {
         roomMix = (if (config.mode == "speaker") 0.03f else 0.055f) * depth
         eqPreampLinear = if (config.eqEnabled) 10.0.pow(config.eqPreamp / 20.0).toFloat() else 1f
         for (i in 0 until 10) {
-            val gain = if (config.eqEnabled) config.eqGains.getOrElse(i) { 0f }.toDouble() else 0.0
-            val frequency = min(EQ_FREQUENCIES[i], sampleRate * 0.45)
-            eqLeft[i].configure(sampleRate, frequency, 1.4, gain)
-            eqRight[i].configure(sampleRate, frequency, 1.4, gain)
+            val frequency = EQ_FREQUENCIES[i]
+            // Bands above the Nyquist limit are skipped instead of being clamped,
+            // which would stack several filters on the same frequency.
+            val audible = frequency <= sampleRate * 0.45
+            val gain = if (config.eqEnabled && audible) config.eqGains.getOrElse(i) { 0f }.toDouble() else 0.0
+            eqLeft[i].configure(sampleRate, if (audible) frequency else 1000.0, 1.4, gain)
+            eqRight[i].configure(sampleRate, if (audible) frequency else 1000.0, 1.4, gain)
         }
         activeConfiguration = config
     }
@@ -413,7 +420,9 @@ class AMusicDspProcessor : BaseAudioProcessor() {
             val phase = (position % resL).toInt()
             var accL = 0f
             var accR = 0f
-            var read = (resWrite - 1 - base) and resMask
+            // Sample n lives at ring index n mod size; with resWrite == resInCount mod size
+            // the oldest needed index is (resWrite - (resInCount - base)) mod size.
+            var read = (resWrite - (resInCount - base).toInt()) and resMask
             val coefficientOffset = phase * resTaps
             for (j in 0 until resTaps) {
                 val c = resCoefficients[coefficientOffset + j]
