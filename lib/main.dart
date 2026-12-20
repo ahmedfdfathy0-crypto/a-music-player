@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 // Flutter 3.50 deprecates the bundled Material library in favor of the external
 // material_ui package; this project deliberately stays on Flutter's bundled API.
@@ -26,6 +27,7 @@ class AppSettings {
     this.blend = 0.35,
     this.pureBlack = false,
     this.sortMode = 0,
+    this.language = 'en',
     this.favorites = const <String>{},
   });
 
@@ -33,6 +35,7 @@ class AppSettings {
   final double blend;
   final bool pureBlack;
   final int sortMode;
+  final String language;
   final Set<String> favorites;
 
   static const accents = <Color>[
@@ -56,12 +59,14 @@ class AppSettings {
     double? blend,
     bool? pureBlack,
     int? sortMode,
+    String? language,
     Set<String>? favorites,
   }) => AppSettings(
     accentIndex: accentIndex ?? this.accentIndex,
     blend: blend ?? this.blend,
     pureBlack: pureBlack ?? this.pureBlack,
     sortMode: sortMode ?? this.sortMode,
+    language: language ?? this.language,
     favorites: favorites ?? this.favorites,
   );
 
@@ -70,6 +75,7 @@ class AppSettings {
     blend: ((map['blend'] as num?)?.toDouble() ?? 0.35).clamp(0.0, 1.0),
     pureBlack: map['pureBlack'] == true,
     sortMode: (map['sortMode'] as num?)?.toInt() ?? 0,
+    language: '${map['language'] ?? 'en'}' == 'ar' ? 'ar' : 'en',
     favorites: ((map['favorites'] as List?) ?? const [])
         .map((e) => '$e')
         .toSet(),
@@ -80,6 +86,7 @@ class AppSettings {
     'blend': blend,
     'pureBlack': pureBlack,
     'sortMode': sortMode,
+    'language': language,
     'favorites': favorites.toList(),
   };
 }
@@ -170,6 +177,12 @@ class _AMusicAppState extends State<AMusicApp> {
     title: 'A',
     debugShowCheckedModeBanner: false,
     theme: _appTheme(_settings.value),
+    builder: (context, child) => Directionality(
+      textDirection: _settings.value.language == 'ar'
+          ? TextDirection.rtl
+          : TextDirection.ltr,
+      child: child ?? const SizedBox.shrink(),
+    ),
     home: PlayerHome(settings: _settings),
   );
 }
@@ -286,6 +299,10 @@ class _PlayerHomeState extends State<PlayerHome> {
   bool _loading = true;
   String? _error;
   String? _lastPlayerError;
+  String _lastTrackId = '';
+  int _filter = 0;
+  List<Map<String, dynamic>> _recent = [];
+  Map<String, int> _playCounts = {};
   Timer? _ticker;
   double? _seekDrag;
   Map<String, dynamic> _dsp = {
@@ -302,6 +319,9 @@ class _PlayerHomeState extends State<PlayerHome> {
   };
 
   AppSettings get _settings => widget.settings.value;
+
+  String _t(String en) =>
+      _settings.language == 'ar' ? (_arabic[en] ?? en) : en;
   Set<String> get _favorites => _settings.favorites;
 
   @override
@@ -339,6 +359,7 @@ class _PlayerHomeState extends State<PlayerHome> {
         _tracks = rows.map((e) => Track.fromMap(e as Map)).toList();
         _loading = false;
       });
+      _refreshHistory();
     } on PlatformException catch (e) {
       if (!mounted) return;
       setState(() {
@@ -361,11 +382,32 @@ class _PlayerHomeState extends State<PlayerHome> {
       );
       if (!mounted || s == null) return;
       final error = s['error']?.toString();
+      final trackId = '${s['trackId'] ?? ''}';
       setState(() => _state = s);
+      if (trackId != _lastTrackId) {
+        _lastTrackId = trackId;
+        _refreshHistory();
+      }
       if (error != null && error.isNotEmpty && error != _lastPlayerError) {
         _lastPlayerError = error;
         _reportError('Playback: $error');
       }
+    } catch (_) {}
+  }
+
+  Future<void> _refreshHistory() async {
+    try {
+      final map = await _playerChannel.invokeMapMethod<String, dynamic>('getHistory');
+      if (!mounted || map == null) return;
+      final recent = jsonDecode('${map['recent'] ?? '[]'}') as List<dynamic>;
+      final counts = jsonDecode('${map['counts'] ?? '{}'}') as Map<String, dynamic>;
+      setState(() {
+        _recent = recent
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+        _playCounts = counts.map((k, v) => MapEntry(k, (v as num).toInt()));
+      });
     } catch (_) {}
   }
 
@@ -426,10 +468,20 @@ class _PlayerHomeState extends State<PlayerHome> {
         await Future<void>.delayed(Duration(milliseconds: 350 * (attempt + 1)));
         return _play(track, attempt: attempt + 1);
       }
-      _reportError(e.message ?? 'Could not start playback.');
+      _reportError(e.message ?? _t('Could not start playback.'));
     } on MissingPluginException {
       _reportError('Native audio module is not ready.');
     }
+  }
+
+  Future<void> _playAll({bool shuffle = false}) async {
+    final list = _visible;
+    if (list.isEmpty) return;
+    if (shuffle && _state['shuffleEnabled'] != true) {
+      await _control('toggleShuffle');
+    }
+    if (!mounted) return;
+    await _play(list.first);
   }
 
   Future<void> _control(String method, [dynamic args]) async {
@@ -437,7 +489,7 @@ class _PlayerHomeState extends State<PlayerHome> {
       await _playerChannel.invokeMethod(method, args);
       await _refreshState();
     } on PlatformException catch (e) {
-      _reportError(e.message ?? 'Playback command failed.');
+      _reportError(e.message ?? _t('Playback command failed.'));
     } catch (_) {}
   }
 
@@ -495,15 +547,28 @@ class _PlayerHomeState extends State<PlayerHome> {
     return null;
   }
 
+  Set<String> get _recentIds => _recent.map((e) => '${e['id']}').toSet();
+
   List<Track> get _visible {
     final q = _search.text.trim().toLowerCase();
     final list = _tracks.where((t) {
-      if (_favoritesOnly && !_favorites.contains(t.id)) return false;
+      if (_filter == 1 && !_favorites.contains(t.id)) return false;
+      if (_filter == 2 && !_recentIds.contains(t.id)) return false;
+      if (_filter == 3 && (_playCounts[t.id] ?? 0) == 0) return false;
       if (q.isEmpty) return true;
       return t.title.toLowerCase().contains(q) ||
           t.artist.toLowerCase().contains(q) ||
           t.album.toLowerCase().contains(q);
     }).toList();
+    if (_filter == 2) {
+      final order = {for (var i = 0; i < _recent.length; i++) '${_recent[i]['id']}': i};
+      list.sort((a, b) => (order[a.id] ?? 1 << 30).compareTo(order[b.id] ?? 1 << 30));
+      return list;
+    }
+    if (_filter == 3) {
+      list.sort((a, b) => (_playCounts[b.id] ?? 0).compareTo(_playCounts[a.id] ?? 0));
+      return list;
+    }
     switch (_settings.sortMode) {
       case 1:
         list.sort((a, b) => a.artist.toLowerCase().compareTo(b.artist.toLowerCase()));
@@ -519,8 +584,6 @@ class _PlayerHomeState extends State<PlayerHome> {
     }
     return list;
   }
-
-  bool _favoritesOnly = false;
 
   static const _sortNames = ['Title', 'Artist', 'Album', 'Longest'];
 
@@ -542,7 +605,7 @@ class _PlayerHomeState extends State<PlayerHome> {
             children: [
               const _Logo(size: 30),
               const SizedBox(width: 11),
-              const Text(
+              Text(
                 'A',
                 style: TextStyle(
                   fontWeight: FontWeight.w800,
@@ -591,26 +654,26 @@ class _PlayerHomeState extends State<PlayerHome> {
             setState(() => _tab = i);
             if (i == 2) _refreshDsp();
           },
-          destinations: const [
+          destinations: [
             NavigationDestination(
-              icon: Icon(Icons.library_music_outlined),
-              selectedIcon: Icon(Icons.library_music),
-              label: 'Library',
+              icon: const Icon(Icons.library_music_outlined),
+              selectedIcon: const Icon(Icons.library_music),
+              label: _t('Library'),
             ),
             NavigationDestination(
-              icon: Icon(Icons.album_outlined),
-              selectedIcon: Icon(Icons.album),
-              label: 'Playing',
+              icon: const Icon(Icons.album_outlined),
+              selectedIcon: const Icon(Icons.album),
+              label: _t('Playing'),
             ),
             NavigationDestination(
-              icon: Icon(Icons.graphic_eq_outlined),
-              selectedIcon: Icon(Icons.graphic_eq),
-              label: 'Sound',
+              icon: const Icon(Icons.graphic_eq_outlined),
+              selectedIcon: const Icon(Icons.graphic_eq),
+              label: _t('Sound'),
             ),
             NavigationDestination(
-              icon: Icon(Icons.tune_outlined),
-              selectedIcon: Icon(Icons.tune),
-              label: 'Settings',
+              icon: const Icon(Icons.tune_outlined),
+              selectedIcon: const Icon(Icons.tune),
+              label: _t('Settings'),
             ),
           ],
         ),
@@ -630,8 +693,8 @@ class _PlayerHomeState extends State<PlayerHome> {
           padding: const EdgeInsets.fromLTRB(20, 8, 12, 2),
           child: Row(
             children: [
-              const Text(
-                'YOUR MUSIC',
+              Text(
+                _t('YOUR MUSIC'),
                 style: TextStyle(
                   color: Colors.white54,
                   fontSize: 11,
@@ -640,6 +703,18 @@ class _PlayerHomeState extends State<PlayerHome> {
                 ),
               ),
               const Spacer(),
+              IconButton(
+                tooltip: 'Shuffle all',
+                visualDensity: VisualDensity.compact,
+                onPressed: () => _playAll(shuffle: true),
+                icon: Icon(Icons.shuffle_rounded, size: 19, color: accent),
+              ),
+              IconButton(
+                tooltip: 'Play all',
+                visualDensity: VisualDensity.compact,
+                onPressed: _playAll,
+                icon: Icon(Icons.play_circle_outline_rounded, size: 21, color: accent),
+              ),
               PopupMenuButton<int>(
                 tooltip: 'Sort',
                 icon: const Icon(Icons.sort_rounded, size: 19, color: Colors.white54),
@@ -656,7 +731,7 @@ class _PlayerHomeState extends State<PlayerHome> {
                           else
                             const SizedBox(width: 16),
                           const SizedBox(width: 8),
-                          Text(_sortNames[i]),
+                          Text(_t(_sortNames[i])),
                         ],
                       ),
                     ),
@@ -681,7 +756,7 @@ class _PlayerHomeState extends State<PlayerHome> {
                         setState(() {});
                       },
                     ),
-              hintText: 'Search tracks, artists, albums',
+              hintText: _t('Search tracks, artists, albums'),
               filled: true,
               fillColor: _panel,
               border: OutlineInputBorder(
@@ -696,29 +771,65 @@ class _PlayerHomeState extends State<PlayerHome> {
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
           child: Row(
             children: [
-              FilterChip(
-                label: Text('${_tracks.length} tracks'),
-                selected: false,
-                showCheckmark: false,
-                onSelected: (_) {},
-                visualDensity: VisualDensity.compact,
-              ),
-              const SizedBox(width: 6),
-              FilterChip(
-                avatar: Icon(
-                  _favoritesOnly ? Icons.favorite : Icons.favorite_border,
-                  size: 15,
-                  color: _favoritesOnly ? accent : Colors.white60,
+              Expanded(
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      FilterChip(
+                        label: Text('${_tracks.length} · ${_t('All')}'),
+                        selected: _filter == 0,
+                        selectedColor: accent.withValues(alpha: .2),
+                        showCheckmark: false,
+                        onSelected: (_) => setState(() => _filter = 0),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      const SizedBox(width: 6),
+                      FilterChip(
+                        avatar: Icon(
+                          _filter == 1 ? Icons.favorite : Icons.favorite_border,
+                          size: 15,
+                          color: _filter == 1 ? accent : Colors.white60,
+                        ),
+                        label: Text('${_favorites.length}'),
+                        selected: _filter == 1,
+                        selectedColor: accent.withValues(alpha: .2),
+                        showCheckmark: false,
+                        onSelected: (_) => setState(() => _filter = 1),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      const SizedBox(width: 6),
+                      FilterChip(
+                        avatar: Icon(
+                          Icons.history_rounded,
+                          size: 15,
+                          color: _filter == 2 ? accent : Colors.white60,
+                        ),
+                        label: Text('${_t('Recent')} · ${_recent.length}'),
+                        selected: _filter == 2,
+                        selectedColor: accent.withValues(alpha: .2),
+                        showCheckmark: false,
+                        onSelected: (_) => setState(() => _filter = 2),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      const SizedBox(width: 6),
+                      FilterChip(
+                        avatar: Icon(
+                          Icons.local_fire_department_rounded,
+                          size: 15,
+                          color: _filter == 3 ? accent : Colors.white60,
+                        ),
+                        label: Text('Top'),
+                        selected: _filter == 3,
+                        selectedColor: accent.withValues(alpha: .2),
+                        showCheckmark: false,
+                        onSelected: (_) => setState(() => _filter = 3),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    ],
+                  ),
                 ),
-                label: Text('Favorites · ${_favorites.length}'),
-                selected: _favoritesOnly,
-                selectedColor: accent.withValues(alpha: .2),
-                showCheckmark: false,
-                onSelected: (v) => setState(() => _favoritesOnly = v),
-                visualDensity: VisualDensity.compact,
               ),
-              const Spacer(),
-              const Icon(Icons.folder_open_outlined, size: 15, color: Colors.white38),
             ],
           ),
         ),
@@ -732,8 +843,12 @@ class _PlayerHomeState extends State<PlayerHome> {
               ? _empty(
                   _tracks.isEmpty
                       ? 'No music found on this device. Add audio files and refresh.'
-                      : _favoritesOnly
+                      : _filter == 1
                       ? 'No favorites yet. Tap the heart on a track.'
+                      : _filter == 2
+                      ? 'Nothing played yet.'
+                      : _filter == 3
+                      ? 'No play counts yet.'
                       : 'No matching tracks.',
                   Icons.music_off_outlined,
                 )
@@ -844,19 +959,30 @@ class _PlayerHomeState extends State<PlayerHome> {
       padding: const EdgeInsets.fromLTRB(24, 18, 24, 24),
       child: Column(
         children: [
-          const Align(
-            alignment: Alignment.centerLeft,
-            child: Text(
-              'NOW PLAYING',
-              style: TextStyle(
-                color: Colors.white54,
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 2,
+          Row(
+            children: [
+              Text(
+                _t('NOW PLAYING'),
+                style: TextStyle(
+                  color: Colors.white54,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 2,
+                ),
               ),
-            ),
+              const Spacer(),
+              TextButton.icon(
+                onPressed: _openQueue,
+                icon: const Icon(Icons.queue_music_rounded, size: 17),
+                label: Text(_t('Queue')),
+                style: TextButton.styleFrom(
+                  foregroundColor: accent,
+                  visualDensity: VisualDensity.compact,
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: 18),
+          const SizedBox(height: 14),
           Container(
             height: 260,
             width: 260,
@@ -1040,6 +1166,20 @@ class _PlayerHomeState extends State<PlayerHome> {
     );
   }
 
+  Future<void> _openQueue() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: _panel,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => FractionallySizedBox(
+        heightFactor: .85,
+        child: _QueueSheet(accent: _settings.accent, tr: _t),
+      ),
+    );
+    await _refreshState();
+  }
+
   Widget _mixPanel() {
     final accent = _settings.accent;
     final bass = ((_dsp['bass'] as num?)?.toDouble() ?? 0).clamp(0.0, 1.0);
@@ -1059,9 +1199,9 @@ class _PlayerHomeState extends State<PlayerHome> {
             children: [
               const Icon(Icons.tune_rounded, size: 16, color: Colors.white54),
               const SizedBox(width: 7),
-              const Expanded(
+              Expanded(
                 child: Text(
-                  'LOW END · 8D',
+                  _t('LOW END · 8D'),
                   style: TextStyle(
                     color: Colors.white54,
                     fontSize: 10,
@@ -1076,7 +1216,7 @@ class _PlayerHomeState extends State<PlayerHome> {
                   visualDensity: VisualDensity.compact,
                   padding: EdgeInsets.zero,
                 ),
-                child: Text('Open controls', style: TextStyle(color: accent, fontSize: 11)),
+                child: Text(_t('Open controls'), style: TextStyle(color: accent, fontSize: 11)),
               ),
             ],
           ),
@@ -1086,7 +1226,7 @@ class _PlayerHomeState extends State<PlayerHome> {
             children: [
               for (var i = 0; i < 5; i++)
                 ChoiceChip(
-                  label: Text(const ['Off', 'Soft', 'Punch', 'Heavy', 'Club'][i]),
+                  label: Text([_t('Off'), _t('Soft'), _t('Punch'), _t('Heavy'), _t('Club')][i]),
                   selected: (bass * 4).round() == i,
                   selectedColor: accent.withValues(alpha: .22),
                   visualDensity: VisualDensity.compact,
@@ -1098,7 +1238,7 @@ class _PlayerHomeState extends State<PlayerHome> {
                   size: 15,
                   color: spatial ? accent : Colors.white54,
                 ),
-                label: const Text('8D'),
+                label: Text('8D'),
                 selected: spatial,
                 selectedColor: accent.withValues(alpha: .22),
                 visualDensity: VisualDensity.compact,
@@ -1108,7 +1248,7 @@ class _PlayerHomeState extends State<PlayerHome> {
           ),
           const SizedBox(height: 2),
           Text(
-            'Bass and 8D run together; each keeps its own level.',
+            _t('Bass and 8D run together; each keeps its own level.'),
             style: TextStyle(color: Colors.white38, fontSize: 10),
           ),
         ],
@@ -1124,11 +1264,15 @@ class _PlayerHomeState extends State<PlayerHome> {
     final accent = _settings.accent;
     final String status;
     if (!active) {
-      status = 'Off';
+      status = _t('Off');
     } else if (endOfTrack) {
-      status = remaining >= 0 ? 'Ends with track · ${_time(remaining)} left' : 'Ends with track';
+      status = remaining >= 0
+          ? '${_t('Ends with track')} · ${_time(remaining)} ${_t('left')}'
+          : _t('Ends with track');
     } else {
-      status = remaining >= 0 ? '${_time(remaining)} left' : 'On';
+      status = remaining >= 0
+          ? '${_time(remaining)} ${_t('left')}'
+          : _t('On');
     }
     const options = [5, 10, 15, 30, 60];
     return Container(
@@ -1173,7 +1317,7 @@ class _PlayerHomeState extends State<PlayerHome> {
             runSpacing: 4,
             children: [
               ChoiceChip(
-                label: const Text('Off'),
+                label: Text(_t('Off')),
                 selected: !active,
                 selectedColor: accent.withValues(alpha: .22),
                 visualDensity: VisualDensity.compact,
@@ -1181,14 +1325,14 @@ class _PlayerHomeState extends State<PlayerHome> {
               ),
               for (final m in options)
                 ChoiceChip(
-                  label: Text('$m min'),
+                  label: Text('$m ${_t('min')}'),
                   selected: active && !endOfTrack && minutes == m,
                   selectedColor: accent.withValues(alpha: .22),
                   visualDensity: VisualDensity.compact,
                   onSelected: (_) => _setSleepTimer(m),
                 ),
               ChoiceChip(
-                label: const Text('End of track'),
+                label: Text(_t('End of track')),
                 selected: active && endOfTrack,
                 selectedColor: accent.withValues(alpha: .22),
                 visualDensity: VisualDensity.compact,
@@ -1197,8 +1341,8 @@ class _PlayerHomeState extends State<PlayerHome> {
             ],
           ),
           const SizedBox(height: 4),
-          const Text(
-            'Fades out over the last 10 seconds, then pauses.',
+          Text(
+            _t('Fades out over the last 10 seconds, then pauses.'),
             style: TextStyle(color: Colors.white38, fontSize: 10),
           ),
         ],
@@ -1220,14 +1364,14 @@ class _PlayerHomeState extends State<PlayerHome> {
     final orbitDirection = (_dsp['orbitDirection'] as num?)?.toInt() ?? 1;
     final speed = ((_dsp['speed'] as num?)?.toDouble() ?? 1).clamp(0.75, 1.25);
     final lockPitch = _dsp['lockPitch'] != false;
-    const bassNames = ['Off', 'Soft', 'Punch', 'Heavy', 'Club'];
+    final bassNames = [_t('Off'), _t('Soft'), _t('Punch'), _t('Heavy'), _t('Club')];
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
       children: [
         Row(
           children: [
-            const Text(
-              'SOUND STUDIO',
+            Text(
+              _t('SOUND STUDIO'),
               style: TextStyle(
                 fontSize: 11,
                 color: Colors.white54,
@@ -1242,16 +1386,29 @@ class _PlayerHomeState extends State<PlayerHome> {
             ),
           ],
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            for (final name in _soundPresets.keys)
+              ActionChip(
+                label: Text(_t(name)),
+                avatar: const Icon(Icons.bolt_rounded, size: 15),
+                onPressed: () => _applyPreset(name),
+              ),
+          ],
+        ),
+        const SizedBox(height: 10),
         _card(
           children: [
             Row(
               children: [
                 Icon(Icons.graphic_eq_rounded, color: accent, size: 25),
                 const SizedBox(width: 11),
-                const Expanded(
+                Expanded(
                   child: Text(
-                    'Live DSP · A/B',
+                    _t('Live DSP · A/B'),
                     style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
                   ),
                 ),
@@ -1268,7 +1425,7 @@ class _PlayerHomeState extends State<PlayerHome> {
                 ),
               ],
             ),
-            const Text(
+            Text(
               'A bypasses effects; B crossfades to native PCM processing.',
               style: TextStyle(height: 1.4, color: Colors.white60, fontSize: 12),
             ),
@@ -1279,13 +1436,13 @@ class _PlayerHomeState extends State<PlayerHome> {
           children: [
             _cardHeader(
               Icons.surround_sound_outlined,
-              'BASS',
+              _t('BASS'),
               '${(bass * 100).round()}%',
               switchValue: bass > 0,
               onSwitch: (v) => _setDsp({'bass': v ? .5 : 0, 'processed': v || processed}),
             ),
-            const Text(
-              'Adds a 105 Hz low band with mud compensation and a matching presence lift, so the low end grows without swallowing vocals.',
+            Text(
+              _t('Adds a 105 Hz low band with mud compensation and a matching presence lift, so the low end grows without swallowing vocals.'),
               style: TextStyle(height: 1.4, color: Colors.white60, fontSize: 12),
             ),
             const SizedBox(height: 8),
@@ -1312,27 +1469,27 @@ class _PlayerHomeState extends State<PlayerHome> {
           children: [
             _cardHeader(
               Icons.threed_rotation,
-              '8D ORBIT',
+              _t('8D ORBIT'),
               spatial ? 'ON' : 'OFF',
               switchValue: spatial,
               onSwitch: (v) => _setDsp({'spatial': v, 'processed': v || processed}),
             ),
-            const Text(
-              'Rotates the stereo image around the head with micro-delay, level panning and a short room reflection. Works together with bass.',
+            Text(
+              _t('Rotates the stereo image around the head with micro-delay, level panning and a short room reflection. Works together with bass.'),
               style: TextStyle(height: 1.4, color: Colors.white60, fontSize: 12),
             ),
             const SizedBox(height: 10),
-            _labeledSlider('SPEED', '${orbitSpeed.toStringAsFixed(2)}×', orbitSpeed, 0.25, 3, (v) => _setDsp({'orbitSpeed': v}), enabled: spatial),
-            _labeledSlider('DEPTH · WIDTH', '${(orbitDepth * 100).round()}%', orbitDepth, 0, 1, (v) => _setDsp({'orbitDepth': v}), enabled: spatial),
+            _labeledSlider(_t('SPEED'), '${orbitSpeed.toStringAsFixed(2)}×', orbitSpeed, 0.25, 3, (v) => _setDsp({'orbitSpeed': v}), enabled: spatial),
+            _labeledSlider(_t('DEPTH · WIDTH'), '${(orbitDepth * 100).round()}%', orbitDepth, 0, 1, (v) => _setDsp({'orbitDepth': v}), enabled: spatial),
             const SizedBox(height: 4),
             Row(
               children: [
-                const Text('DIRECTION', style: TextStyle(color: Colors.white54, fontSize: 10, letterSpacing: 1.4, fontWeight: FontWeight.w700)),
+                Text(_t('DIRECTION'), style: TextStyle(color: Colors.white54, fontSize: 10, letterSpacing: 1.4, fontWeight: FontWeight.w700)),
                 const Spacer(),
                 SegmentedButton<int>(
-                  segments: const [
-                    ButtonSegment(value: 1, icon: Icon(Icons.rotate_right, size: 16), label: Text('Right')),
-                    ButtonSegment(value: -1, icon: Icon(Icons.rotate_left, size: 16), label: Text('Left')),
+                  segments: [
+                    ButtonSegment(value: 1, icon: const Icon(Icons.rotate_right, size: 16), label: Text(_t('Right'))),
+                    ButtonSegment(value: -1, icon: const Icon(Icons.rotate_left, size: 16), label: Text(_t('Left'))),
                   ],
                   selected: {orbitDirection},
                   style: SegmentedButton.styleFrom(
@@ -1348,9 +1505,9 @@ class _PlayerHomeState extends State<PlayerHome> {
         const SizedBox(height: 12),
         _card(
           children: [
-            _cardHeader(Icons.auto_awesome_outlined, 'CLARITY', '${(clarity * 100).round()}%'),
-            const Text(
-              'Vocal presence around 3.2 kHz plus a gentle mud cut under 260 Hz.',
+            _cardHeader(Icons.auto_awesome_outlined, _t('CLARITY'), '${(clarity * 100).round()}%'),
+            Text(
+              _t('Vocal presence around 3.2 kHz plus a gentle mud cut under 260 Hz.'),
               style: TextStyle(height: 1.4, color: Colors.white60, fontSize: 12),
             ),
             Slider(
@@ -1358,19 +1515,19 @@ class _PlayerHomeState extends State<PlayerHome> {
               onChanged: (v) => _setDsp({'clarity': v}),
             ),
             const SizedBox(height: 4),
-            const Text('OUTPUT PROFILE', style: TextStyle(color: Colors.white54, fontSize: 10, letterSpacing: 1.5, fontWeight: FontWeight.w700)),
+            Text(_t('OUTPUT PROFILE'), style: TextStyle(color: Colors.white54, fontSize: 10, letterSpacing: 1.5, fontWeight: FontWeight.w700)),
             const SizedBox(height: 8),
             Wrap(
               spacing: 8,
               children: [
                 ChoiceChip(
-                  label: const Text('AirPods · 8D'),
+                  label: Text(_t('AirPods · 8D')),
                   selected: mode == 'airpods',
                   selectedColor: accent.withValues(alpha: .22),
                   onSelected: (_) => _setDsp({'mode': 'airpods'}),
                 ),
                 ChoiceChip(
-                  label: const Text('Speakers · Tight'),
+                  label: Text(_t('Speakers · Tight')),
                   selected: mode == 'speaker',
                   selectedColor: accent.withValues(alpha: .22),
                   onSelected: (_) => _setDsp({'mode': 'speaker'}),
@@ -1378,8 +1535,8 @@ class _PlayerHomeState extends State<PlayerHome> {
               ],
             ),
             const SizedBox(height: 4),
-            const Text(
-              'The profile changes tone and room depth only; Android still picks the real output device.',
+            Text(
+              _t('The profile changes tone and room depth only; Android still picks the real output device.'),
               style: TextStyle(color: Colors.white38, fontSize: 10, height: 1.4),
             ),
           ],
@@ -1389,9 +1546,9 @@ class _PlayerHomeState extends State<PlayerHome> {
           children: [
             Row(
               children: [
-                const Expanded(
+                Expanded(
                   child: Text(
-                    'PLAYBACK SPEED',
+                    _t('PLAYBACK SPEED'),
                     style: TextStyle(fontSize: 11, color: Colors.white54, letterSpacing: 1.4, fontWeight: FontWeight.w700),
                   ),
                 ),
@@ -1409,9 +1566,9 @@ class _PlayerHomeState extends State<PlayerHome> {
             ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
-              title: const Text('Lock pitch', style: TextStyle(fontSize: 13)),
-              subtitle: const Text(
-                'Preserve pitch while changing speed',
+              title: Text(_t('Lock pitch'), style: TextStyle(fontSize: 13)),
+              subtitle: Text(
+                _t('Preserve pitch while changing speed'),
                 style: TextStyle(fontSize: 11, color: Colors.white54),
               ),
               value: lockPitch,
@@ -1431,7 +1588,7 @@ class _PlayerHomeState extends State<PlayerHome> {
             'mode': 'airpods',
           }),
           icon: const Icon(Icons.restart_alt_rounded, size: 18),
-          label: const Text('Reset sound settings'),
+          label: Text(_t('Reset sound settings')),
           style: OutlinedButton.styleFrom(
             foregroundColor: Colors.white70,
             side: const BorderSide(color: Colors.white24),
@@ -1440,6 +1597,32 @@ class _PlayerHomeState extends State<PlayerHome> {
         ),
       ],
     );
+  }
+
+  static const _soundPresets = <String, Map<String, dynamic>>{
+    'Vocal': {'bass': .15, 'clarity': .85, 'spatial': false, 'orbitDepth': .4},
+    'Bass + 8D': {
+      'bass': .8,
+      'clarity': .45,
+      'spatial': true,
+      'orbitSpeed': 1.0,
+      'orbitDepth': .8,
+      'orbitDirection': 1,
+    },
+    'Live room': {
+      'bass': .35,
+      'clarity': .5,
+      'spatial': true,
+      'orbitSpeed': .5,
+      'orbitDepth': 1.0,
+    },
+    'Podcast': {'bass': .1, 'clarity': .9, 'spatial': false},
+  };
+
+  void _applyPreset(String name) {
+    final preset = _soundPresets[name];
+    if (preset == null) return;
+    _setDsp({...preset, 'processed': true});
   }
 
   Widget _cardHeader(
@@ -1502,11 +1685,12 @@ class _PlayerHomeState extends State<PlayerHome> {
   // -- settings ------------------------------------------------------------
 
   Widget _settingsView() {
+    final accent = _settings.accent;
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
       children: [
-        const Text(
-          'SETTINGS',
+        Text(
+          _t('SETTINGS'),
           style: TextStyle(
             fontSize: 11,
             color: Colors.white54,
@@ -1517,9 +1701,9 @@ class _PlayerHomeState extends State<PlayerHome> {
         const SizedBox(height: 14),
         _card(
           children: [
-            _cardHeader(Icons.palette_outlined, 'THEME', AppSettings.accentNames[_settings.accentIndex.clamp(0, AppSettings.accentNames.length - 1)]),
-            const Text(
-              'Black base with an accent blend. Pick a color and how strongly it tints the background.',
+            _cardHeader(Icons.palette_outlined, _t('THEME'), AppSettings.accentNames[_settings.accentIndex.clamp(0, AppSettings.accentNames.length - 1)]),
+            Text(
+              _t('Black base with an accent blend. Pick a color and how strongly it tints the background.'),
               style: TextStyle(height: 1.4, color: Colors.white60, fontSize: 12),
             ),
             const SizedBox(height: 12),
@@ -1551,7 +1735,7 @@ class _PlayerHomeState extends State<PlayerHome> {
             ),
             const SizedBox(height: 8),
             _labeledSlider(
-              'BACKGROUND BLEND',
+              _t('BACKGROUND BLEND'),
               '${(_settings.blend * 100).round()}%',
               _settings.blend,
               0,
@@ -1560,9 +1744,9 @@ class _PlayerHomeState extends State<PlayerHome> {
             ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
-              title: const Text('Pure OLED black', style: TextStyle(fontSize: 13)),
-              subtitle: const Text(
-                'No gradient tint; saves power on OLED screens',
+              title: Text(_t('Pure OLED black'), style: TextStyle(fontSize: 13)),
+              subtitle: Text(
+                _t('No gradient tint; saves power on OLED screens'),
                 style: TextStyle(fontSize: 11, color: Colors.white54),
               ),
               value: _settings.pureBlack,
@@ -1573,11 +1757,34 @@ class _PlayerHomeState extends State<PlayerHome> {
         const SizedBox(height: 12),
         _card(
           children: [
-            _cardHeader(Icons.library_music_outlined, 'LIBRARY', '${_tracks.length} tracks'),
+            _cardHeader(
+              Icons.translate_rounded,
+              'LANGUAGE',
+              _settings.language == 'ar' ? 'العربية' : 'English',
+            ),
+            SegmentedButton<String>(
+              segments: const [
+                ButtonSegment(value: 'en', label: Text('English')),
+                ButtonSegment(value: 'ar', label: Text('العربية')),
+              ],
+              selected: {_settings.language},
+              style: SegmentedButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                selectedBackgroundColor: accent.withValues(alpha: .22),
+              ),
+              onSelectionChanged: (v) =>
+                  _updateSettings(_settings.copyWith(language: v.first)),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        _card(
+          children: [
+            _cardHeader(Icons.library_music_outlined, _t('LIBRARY'), '${_tracks.length} tracks'),
             ListTile(
               contentPadding: EdgeInsets.zero,
               dense: true,
-              title: const Text('Default sort', style: TextStyle(fontSize: 13)),
+              title: Text(_t('Default sort'), style: TextStyle(fontSize: 13)),
               subtitle: Text(_sortNames[_settings.sortMode], style: const TextStyle(fontSize: 11, color: Colors.white54)),
               trailing: const Icon(Icons.sort_rounded, size: 18, color: Colors.white54),
               onTap: () => _updateSettings(
@@ -1587,11 +1794,11 @@ class _PlayerHomeState extends State<PlayerHome> {
             ListTile(
               contentPadding: EdgeInsets.zero,
               dense: true,
-              title: const Text('Favorites', style: TextStyle(fontSize: 13)),
-              subtitle: Text('${_favorites.length} saved', style: const TextStyle(fontSize: 11, color: Colors.white54)),
+              title: Text(_t('Favorites'), style: TextStyle(fontSize: 13)),
+              subtitle: Text('${_favorites.length} ${_t('saved')}', style: const TextStyle(fontSize: 11, color: Colors.white54)),
               trailing: const Icon(Icons.favorite_border, size: 18, color: Colors.white54),
               onTap: () => setState(() {
-                _favoritesOnly = true;
+                _filter = 1;
                 _tab = 0;
               }),
             ),
@@ -1602,7 +1809,7 @@ class _PlayerHomeState extends State<PlayerHome> {
                   child: OutlinedButton.icon(
                     onPressed: () => _loadLibrary(force: true),
                     icon: const Icon(Icons.refresh_rounded, size: 17),
-                    label: const Text('Rescan'),
+                    label: Text(_t('Rescan')),
                     style: OutlinedButton.styleFrom(foregroundColor: Colors.white70, side: const BorderSide(color: Colors.white24)),
                   ),
                 ),
@@ -1613,7 +1820,7 @@ class _PlayerHomeState extends State<PlayerHome> {
                         ? null
                         : () => _updateSettings(_settings.copyWith(favorites: <String>{})),
                     icon: const Icon(Icons.favorite_border, size: 17),
-                    label: const Text('Clear favorites'),
+                    label: Text(_t('Clear favorites')),
                     style: OutlinedButton.styleFrom(foregroundColor: Colors.white70, side: const BorderSide(color: Colors.white24)),
                   ),
                 ),
@@ -1624,29 +1831,29 @@ class _PlayerHomeState extends State<PlayerHome> {
         const SizedBox(height: 12),
         _card(
           children: [
-            _cardHeader(Icons.play_circle_outline, 'PLAYBACK', 'MEDIA3'),
-            const _SettingRow(
+            _cardHeader(Icons.play_circle_outline, _t('PLAYBACK'), 'MEDIA3'),
+            _SettingRow(
               icon: Icons.notifications_active_outlined,
-              title: 'Background playback',
-              subtitle: 'Media3 session keeps playing when the app is in the background; the queue is restored after a restart.',
+              title: _t('Background playback'),
+              subtitle: _t('Media3 session keeps playing when the app is in the background; the queue is restored after a restart.'),
             ),
-            const _SettingRow(
+            _SettingRow(
               icon: Icons.open_in_new_rounded,
-              title: 'Fast open',
-              subtitle: 'Library is cached for instant startup. Tap an audio file anywhere to open it here.',
+              title: _t('Fast open'),
+              subtitle: _t('Library is cached for instant startup. Tap an audio file anywhere to open it here.'),
             ),
-            const _SettingRow(
+            _SettingRow(
               icon: Icons.bedtime_outlined,
-              title: 'Sleep timer',
-              subtitle: 'Set it from the Playing tab: 5-60 min or end of track, with a 10 s fade.',
+              title: _t('Sleep timer'),
+              subtitle: _t('Set it from the Playing tab: 5-60 min or end of track, with a 10 s fade.'),
             ),
           ],
         ),
         const SizedBox(height: 12),
         _card(
           children: [
-            _cardHeader(Icons.info_outline, 'ABOUT', 'v$_appVersion'),
-            const Text(
+            _cardHeader(Icons.info_outline, _t('ABOUT'), 'v$_appVersion'),
+            Text(
               'A · offline music player with native Media3 playback and real-time DSP.',
               style: TextStyle(height: 1.4, color: Colors.white60, fontSize: 12),
             ),
@@ -1661,21 +1868,23 @@ class _PlayerHomeState extends State<PlayerHome> {
                       } catch (_) {}
                     },
                     icon: const Icon(Icons.code_rounded, size: 17),
-                    label: const Text('GitHub'),
+                    label: Text(_t('GitHub')),
                     style: OutlinedButton.styleFrom(foregroundColor: Colors.white70, side: const BorderSide(color: Colors.white24)),
                   ),
                 ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: OutlinedButton.icon(
-                    onPressed: () => ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                      const SnackBar(
-                        content: Text('Saved settings live in app storage (a_settings).'),
-                        behavior: SnackBarBehavior.floating,
-                      ),
-                    ),
-                    icon: const Icon(Icons.save_outlined, size: 17),
-                    label: const Text('Storage'),
+                    onPressed: () async {
+                      try {
+                        await _settingsChannel.invokeMethod(
+                          'shareText',
+                          jsonEncode(_settings.toMap()),
+                        );
+                      } catch (_) {}
+                    },
+                    icon: const Icon(Icons.share_rounded, size: 17),
+                    label: Text(_t('Share')),
                     style: OutlinedButton.styleFrom(foregroundColor: Colors.white70, side: const BorderSide(color: Colors.white24)),
                   ),
                 ),
@@ -1955,4 +2164,248 @@ class _LogoPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+// ---------------------------------------------------------------------------
+// Arabic UI strings (the app is English-first; Arabic flips the layout to RTL)
+// ---------------------------------------------------------------------------
+
+const _arabic = <String, String>{
+  'Library': 'المكتبة',
+  'Playing': 'التشغيل',
+  'Sound': 'الصوت',
+  'Settings': 'الإعدادات',
+  'YOUR MUSIC': 'موسيقاك',
+  'Search tracks, artists, albums': 'ابحث عن مقطع أو فنان أو ألبوم',
+  'All': 'الكل',
+  'Recent': 'الأخير',
+  'Title': 'العنوان',
+  'Artist': 'الفنان',
+  'Album': 'الألبوم',
+  'Longest': 'الأطول',
+  'No music found on this device. Add audio files and refresh.': 'لا توجد موسيقى على الجهاز. أضف ملفات صوتية ثم حدّث.',
+  'No favorites yet. Tap the heart on a track.': 'لا مفضلات بعد. اضغط القلب على أي مقطع.',
+  'Nothing played yet.': 'لم يتم تشغيل شيء بعد.',
+  'No play counts yet.': 'لا توجد إحصاءات تشغيل بعد.',
+  'No matching tracks.': 'لا نتائج مطابقة.',
+  'Could not scan audio files.': 'تعذّر مسح الملفات الصوتية.',
+  'Native audio module is not ready.': 'وحدة الصوت الأصلية غير جاهزة.',
+  'NOW PLAYING': 'قيد التشغيل',
+  'Queue': 'الطابور',
+  'LOW END · 8D': 'الجهير · 8D',
+  'Open controls': 'تحكم كامل',
+  'Off': 'إيقاف',
+  'Soft': 'ناعم',
+  'Punch': 'قوي',
+  'Heavy': 'ثقيل',
+  'Club': 'نادٍ',
+  'Bass and 8D run together; each keeps its own level.': 'الباس و8D يعملان معًا ولكلٍّ مستوى مستقل.',
+  'SLEEP TIMER': 'مؤقت النوم',
+  'End of track': 'نهاية المقطع',
+  'min': 'دقيقة',
+  'left': 'متبقٍ',
+  'On': 'مفعّل',
+  'Ends with track': 'ينتهي مع المقطع',
+  'Fades out over the last 10 seconds, then pauses.': 'يتلاشى الصوت في آخر 10 ثوانٍ ثم يتوقف.',
+  'SOUND STUDIO': 'استوديو الصوت',
+  'BASS': 'الباس',
+  '8D ORBIT': 'مدار 8D',
+  'SPEED': 'السرعة',
+  'DEPTH · WIDTH': 'العمق · الاتساع',
+  'DIRECTION': 'الاتجاه',
+  'Right': 'يمين',
+  'Left': 'يسار',
+  'CLARITY': 'النقاء',
+  'OUTPUT PROFILE': 'ملف الإخراج',
+  'AirPods · 8D': 'إيربودز · 8D',
+  'Speakers · Tight': 'سماعات · محكم',
+  'PLAYBACK SPEED': 'سرعة التشغيل',
+  'Lock pitch': 'تثبيت النغمة',
+  'Preserve pitch while changing speed': 'حافظ على النغمة عند تغيير السرعة',
+  'Reset sound settings': 'إعادة ضبط الصوت',
+  'Live DSP · A/B': 'معالجة مباشرة · A/B',
+  'Vocal': 'غناء',
+  'Bass + 8D': 'باس + 8D',
+  'Live room': 'غرفة حية',
+  'Podcast': 'بودكاست',
+  'Adds a 105 Hz low band with mud compensation and a matching presence lift, so the low end grows without swallowing vocals.': 'يضيف نطاقًا منخفضًا عند 105 هرتز مع تعويض الطين ورفع حضور مقابل، فينمو الجهير دون أن يغطي الغناء.',
+  'Rotates the stereo image around the head with micro-delay, level panning and a short room reflection. Works together with bass.': 'يدور بالصورة المجسمة حول الرأس بتأخير دقيق وتوزيع مستوى وانعكاس غرفة قصير، ويعمل مع الباس.',
+  'Vocal presence around 3.2 kHz plus a gentle mud cut under 260 Hz.': 'حضور للغناء حول 3.2 كيلوهرتز مع خفض لطيف للطين تحت 260 هرتز.',
+  'The profile changes tone and room depth only; Android still picks the real output device.': 'الملف يغيّر النغمة وعمق الغرفة فقط؛ Android يختار جهاز الإخراج الفعلي.',
+  'SETTINGS': 'الإعدادات',
+  'THEME': 'المظهر',
+  'LANGUAGE': 'اللغة',
+  'BACKGROUND BLEND': 'مزج الخلفية',
+  'Pure OLED black': 'أسود OLED خالص',
+  'No gradient tint; saves power on OLED screens': 'بدون تدرج لوني؛ يوفّر الطاقة على شاشات OLED',
+  'Black base with an accent blend. Pick a color and how strongly it tints the background.': 'أساس أسود مع مزج لوني. اختر اللون وشدّة تلوين الخلفية.',
+  'LIBRARY': 'المكتبة',
+  'Default sort': 'الترتيب الافتراضي',
+  'Favorites': 'المفضلة',
+  'Rescan': 'إعادة المسح',
+  'Clear favorites': 'مسح المفضلة',
+  'PLAYBACK': 'التشغيل',
+  'Background playback': 'التشغيل في الخلفية',
+  'Media3 session keeps playing when the app is in the background; the queue is restored after a restart.': 'جلسة Media3 تستمر في الخلفية، ويُستعاد الطابور والموضع بعد إعادة التشغيل.',
+  'Fast open': 'الفتح السريع',
+  'Library is cached for instant startup. Tap an audio file anywhere to open it here.': 'المكتبة محفوظة مؤقتًا لفتح فوري. اضغط أي ملف صوتي من أي مكان ليُفتح هنا.',
+  'Sleep timer': 'مؤقت النوم',
+  'Set it from the Playing tab: 5-60 min or end of track, with a 10 s fade.': 'اضبطه من تبويب التشغيل: 5-60 دقيقة أو نهاية المقطع مع تلاشٍ 10 ثوانٍ.',
+  'ABOUT': 'حول',
+  'GitHub': 'GitHub',
+  'Share': 'مشاركة',
+  'saved': 'محفوظ',
+  'English': 'English',
+  'العربية': 'العربية',
+  'QUEUE': 'طابور التشغيل',
+  'Empty queue.': 'الطابور فارغ.',
+  'Could not start playback.': 'تعذّر بدء التشغيل.',
+  'Playback command failed.': 'فشل أمر التشغيل.',
+  'Saved settings live in app storage (a_settings).': 'الإعدادات محفوظة في تخزين التطبيق (a_settings).',
+};
+
+// ---------------------------------------------------------------------------
+// Queue sheet
+// ---------------------------------------------------------------------------
+
+class _QueueEntry {
+  _QueueEntry(this.key, this.data);
+  final int key;
+  final Map<String, dynamic> data;
+}
+
+class _QueueSheet extends StatefulWidget {
+  const _QueueSheet({required this.accent, required this.tr});
+  final Color accent;
+  final String Function(String) tr;
+
+  @override
+  State<_QueueSheet> createState() => _QueueSheetState();
+}
+
+class _QueueSheetState extends State<_QueueSheet> {
+  List<_QueueEntry> _items = [];
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final rows = await _playerChannel.invokeMethod<List<dynamic>>('getQueue') ?? [];
+      if (!mounted) return;
+      setState(() {
+        _items = [
+          for (var i = 0; i < rows.length; i++)
+            _QueueEntry(i, Map<String, dynamic>.from(rows[i] as Map)),
+        ];
+        _loading = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _move(int from, int to) async {
+    try {
+      await _playerChannel.invokeMethod('moveInQueue', {'from': from, 'to': to});
+    } catch (_) {}
+    await _load();
+  }
+
+  Future<void> _remove(int index) async {
+    try {
+      await _playerChannel.invokeMethod('removeFromQueue', index);
+    } catch (_) {}
+    await _load();
+  }
+
+  Future<void> _jump(int index) async {
+    try {
+      await _playerChannel.invokeMethod('jumpTo', index);
+    } catch (_) {}
+    if (mounted) Navigator.of(context).maybePop();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = widget.tr;
+    final accent = widget.accent;
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 8, 4),
+          child: Row(
+            children: [
+              Text(
+                t('QUEUE'),
+                style: const TextStyle(fontWeight: FontWeight.w800, letterSpacing: 1.2),
+              ),
+              const SizedBox(width: 8),
+              Text('${_items.length}', style: const TextStyle(color: Colors.white38, fontSize: 12)),
+              const Spacer(),
+              IconButton(
+                onPressed: _load,
+                icon: const Icon(Icons.refresh_rounded, size: 19),
+                visualDensity: VisualDensity.compact,
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: _loading
+              ? Center(child: CircularProgressIndicator(color: accent))
+              : _items.isEmpty
+              ? Center(
+                  child: Text(
+                    t('Empty queue.'),
+                    style: const TextStyle(color: Colors.white54),
+                  ),
+                )
+              : ReorderableListView.builder(
+                  buildDefaultDragHandles: false,
+                  padding: const EdgeInsets.fromLTRB(8, 0, 8, 16),
+                  itemCount: _items.length,
+                  onReorderItem: _move,
+                  itemBuilder: (context, i) {
+                    final entry = _items[i];
+                    final current = entry.data['isCurrent'] == true;
+                    return ListTile(
+                      key: ValueKey('${entry.key}-${entry.data['id']}'),
+                      onTap: () => _jump(i),
+                      leading: ReorderableDragStartListener(
+                        index: i,
+                        child: const Icon(Icons.drag_handle_rounded, color: Colors.white38),
+                      ),
+                      title: Text(
+                        entry.data['title']?.toString() ?? '',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: current ? accent : Colors.white,
+                          fontWeight: current ? FontWeight.w700 : FontWeight.w500,
+                          fontSize: 14,
+                        ),
+                      ),
+                      subtitle: Text(
+                        entry.data['artist']?.toString() ?? '',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: Colors.white54, fontSize: 12),
+                      ),
+                      trailing: IconButton(
+                        onPressed: () => _remove(i),
+                        icon: const Icon(Icons.close_rounded, size: 18, color: Colors.white38),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
 }

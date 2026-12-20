@@ -125,6 +125,7 @@ class PlaybackService : MediaSessionService() {
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 saveQueue()
+                recordHistory(mediaItem)
                 if (sleepEndsAtTrackEnd && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
                     expireSleepTimer()
                 }
@@ -351,19 +352,21 @@ class PlaybackService : MediaSessionService() {
         "lockPitch" to lockPitch,
     )
 
+    private fun mediaItemFromRow(row: Map<String, Any?>): MediaItem {
+        val metadata = MediaMetadata.Builder()
+            .setTitle(row["title"] as? String ?: "Unknown track")
+            .setArtist(row["artist"] as? String ?: "Unknown artist")
+            .setAlbumTitle(row["album"] as? String ?: "")
+            .build()
+        return MediaItem.Builder()
+            .setMediaId(row["id"] as? String ?: row["uri"] as? String ?: "")
+            .setUri(row["uri"] as? String ?: "")
+            .setMediaMetadata(metadata)
+            .build()
+    }
+
     fun playQueue(rows: List<Map<String, Any?>>, startIndex: Int) {
-        val items = rows.map { row ->
-            val metadata = MediaMetadata.Builder()
-                .setTitle(row["title"] as? String ?: "Unknown track")
-                .setArtist(row["artist"] as? String ?: "Unknown artist")
-                .setAlbumTitle(row["album"] as? String ?: "")
-                .build()
-            MediaItem.Builder()
-                .setMediaId(row["id"] as? String ?: row["uri"] as? String ?: "")
-                .setUri(row["uri"] as? String ?: "")
-                .setMediaMetadata(metadata)
-                .build()
-        }
+        val items = rows.map { mediaItemFromRow(it) }
         if (items.isEmpty()) return
         // A fresh queue starts at full volume; an active timer keeps running.
         if (player.volume < 1f) player.volume = 1f
@@ -386,6 +389,90 @@ class PlaybackService : MediaSessionService() {
         player.prepare()
         player.play()
         saveQueue()
+    }
+
+    fun queueSnapshot(): List<Map<String, Any?>> {
+        if (!::player.isInitialized) return emptyList()
+        val current = player.currentMediaItemIndex
+        return (0 until player.mediaItemCount).map { i ->
+            val item = player.getMediaItemAt(i)
+            mapOf(
+                "index" to i,
+                "id" to item.mediaId,
+                "title" to (item.mediaMetadata.title?.toString() ?: ""),
+                "artist" to (item.mediaMetadata.artist?.toString() ?: ""),
+                "isCurrent" to (i == current),
+            )
+        }
+    }
+
+    fun moveQueueItem(from: Int, to: Int) {
+        if (!::player.isInitialized) return
+        if (from !in 0 until player.mediaItemCount || to !in 0 until player.mediaItemCount) return
+        player.moveMediaItem(from, to)
+        saveQueue()
+    }
+
+    fun removeQueueItem(index: Int) {
+        if (!::player.isInitialized) return
+        if (index !in 0 until player.mediaItemCount) return
+        player.removeMediaItem(index)
+        saveQueue()
+    }
+
+    fun jumpToQueueItem(index: Int) {
+        if (!::player.isInitialized) return
+        if (index !in 0 until player.mediaItemCount) return
+        player.seekToDefaultPosition(index)
+        player.play()
+    }
+
+    fun enqueueNext(row: Map<String, Any?>) {
+        if (!::player.isInitialized) return
+        val index = (player.currentMediaItemIndex + 1).coerceIn(0, player.mediaItemCount)
+        player.addMediaItem(index, mediaItemFromRow(row))
+        saveQueue()
+    }
+
+    private var lastHistoryId: String? = null
+
+    private fun recordHistory(item: MediaItem?) {
+        item ?: return
+        val id = item.mediaId
+        if (id.isEmpty() || id == lastHistoryId) return
+        lastHistoryId = id
+        try {
+            val recent = JSONArray(preferences.getString("recent_json", "[]"))
+            val next = JSONArray()
+            next.put(
+                JSONObject()
+                    .put("id", id)
+                    .put("title", item.mediaMetadata.title?.toString() ?: "")
+                    .put("artist", item.mediaMetadata.artist?.toString() ?: "")
+                    .put("at", System.currentTimeMillis()),
+            )
+            for (i in 0 until recent.length()) {
+                val row = recent.getJSONObject(i)
+                if (row.optString("id") != id && next.length() < 50) next.put(row)
+            }
+            val counts = JSONObject(preferences.getString("play_counts", "{}"))
+            counts.put(id, counts.optInt(id) + 1)
+            preferences.edit()
+                .putString("recent_json", next.toString())
+                .putString("play_counts", counts.toString())
+                .apply()
+        } catch (_: Exception) {
+        }
+    }
+
+    fun historyState(): Map<String, Any> = mapOf(
+        "recent" to (preferences.getString("recent_json", "[]") ?: "[]"),
+        "counts" to (preferences.getString("play_counts", "{}") ?: "{}"),
+    )
+
+    fun clearHistory() {
+        lastHistoryId = null
+        preferences.edit().remove("recent_json").remove("play_counts").apply()
     }
 
     fun playerState(): Map<String, Any?> {

@@ -108,6 +108,36 @@ class MainActivity : FlutterActivity() {
                     val albumId = (call.argument<Number>("albumId") ?: -1).toLong()
                     result.success(readAlbumArt(albumId))
                 }
+                "getQueue" -> result.success(PlaybackService.instance?.queueSnapshot() ?: emptyList<Map<String, Any?>>())
+                "jumpTo" -> {
+                    PlaybackService.instance?.jumpToQueueItem((call.arguments as? Number)?.toInt() ?: -1)
+                    result.success(null)
+                }
+                "removeFromQueue" -> {
+                    PlaybackService.instance?.removeQueueItem((call.arguments as? Number)?.toInt() ?: -1)
+                    result.success(null)
+                }
+                "moveInQueue" -> {
+                    val args = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
+                    PlaybackService.instance?.moveQueueItem(
+                        (args["from"] as? Number)?.toInt() ?: -1,
+                        (args["to"] as? Number)?.toInt() ?: -1,
+                    )
+                    result.success(null)
+                }
+                "playNext" -> {
+                    val row = call.argument<Map<String, Any?>>("track")
+                    if (row == null) result.error("BAD_ARGUMENT", "Missing track.", null)
+                    else {
+                        PlaybackService.instance?.enqueueNext(row)
+                        result.success(null)
+                    }
+                }
+                "getHistory" -> result.success(PlaybackService.instance?.historyState() ?: emptyMap<String, Any>())
+                "clearHistory" -> {
+                    PlaybackService.instance?.clearHistory()
+                    result.success(null)
+                }
                 else -> result.notImplemented()
             }
         }
@@ -162,11 +192,30 @@ class MainActivity : FlutterActivity() {
                     (args["blend"] as? Number)?.let { editor.putFloat("theme_blend", it.toFloat()) }
                     (args["pureBlack"] as? Boolean)?.let { editor.putBoolean("theme_pure_black", it) }
                     (args["sortMode"] as? Number)?.let { editor.putInt("sort_mode", it.toInt()) }
+                    (args["language"] as? String)?.let {
+                        editor.putString("ui_language", if (it == "ar") "ar" else "en")
+                    }
                     (args["favorites"] as? List<*>)?.let { list ->
                         editor.putStringSet("favorites", list.mapNotNull { it?.toString() }.toSet())
                     }
                     editor.apply()
                     result.success(settingsSnapshot(prefs))
+                }
+                "shareText" -> {
+                    val text = call.arguments as? String
+                    if (text.isNullOrBlank()) result.error("BAD_ARGUMENT", "Missing text.", null)
+                    else {
+                        try {
+                            val send = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, text)
+                            }
+                            startActivity(Intent.createChooser(send, "Share settings"))
+                            result.success(null)
+                        } catch (e: Exception) {
+                            result.error("NO_APP", e.message, null)
+                        }
+                    }
                 }
                 "openUrl" -> {
                     val url = call.arguments as? String
@@ -190,6 +239,7 @@ class MainActivity : FlutterActivity() {
         "blend" to prefs.getFloat("theme_blend", 0.35f).toDouble(),
         "pureBlack" to prefs.getBoolean("theme_pure_black", false),
         "sortMode" to prefs.getInt("sort_mode", 0),
+        "language" to (prefs.getString("ui_language", "en") ?: "en"),
         "favorites" to (prefs.getStringSet("favorites", emptySet()) ?: emptySet()).toList(),
     )
 
