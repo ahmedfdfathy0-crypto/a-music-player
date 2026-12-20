@@ -37,6 +37,8 @@ data class DspConfiguration(
     val upmix71: Boolean = false,
     val bassMono: Boolean = false,
     val stereoWidth: Float = 1f,
+    val karaoke: Boolean = false,
+    val karaokeAmount: Float = 0.8f,
 )
 
 /**
@@ -72,6 +74,7 @@ class AMusicDspProcessor : BaseAudioProcessor() {
             eqGains = List(10) { i -> value.eqGains.getOrElse(i) { 0f }.coerceIn(-12f, 12f) },
             eqPreamp = value.eqPreamp.coerceIn(-12f, 12f),
             stereoWidth = value.stereoWidth.coerceIn(0f, 2f),
+            karaokeAmount = value.karaokeAmount.coerceIn(0f, 1f),
         )
     }
 
@@ -408,6 +411,17 @@ class AMusicDspProcessor : BaseAudioProcessor() {
             val side = (left - right) * 0.5f * config.stereoWidth
             left = mid + side
             right = mid - side
+        }
+
+        // Karaoke: cancels the centered vocal image, then restores the low end.
+        if (channelCount == 2 && config.karaoke && config.karaokeAmount > 0f) {
+            val strength = config.karaokeAmount.coerceIn(0f, 1f)
+            val mid = (left + right) * 0.5f
+            left -= mid * strength
+            right -= mid * strength
+            val low = (bassLowLeft + bassLowRight) * 0.5f
+            left += low * strength * 0.8f
+            right += low * strength * 0.8f
         }
 
         if (config.eqEnabled) {

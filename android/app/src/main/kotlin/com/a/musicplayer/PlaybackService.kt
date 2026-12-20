@@ -30,7 +30,7 @@ class PlaybackService : MediaSessionService() {
         @Volatile var instance: PlaybackService? = null
             private set
         private const val PREFS = "a_settings"
-        private const val SETTINGS_SCHEMA = 5
+        private const val SETTINGS_SCHEMA = 6
         private const val FADE_MS = 10_000L
         const val ACTION_TOGGLE_PLAY = "com.a.musicplayer.action.TOGGLE_PLAY"
         const val ACTION_PLAY = "com.a.musicplayer.action.PLAY"
@@ -324,6 +324,13 @@ class PlaybackService : MediaSessionService() {
                 .putInt("settings_schema", 4)
                 .apply()
         }
+        if (version < 6) {
+            preferences.edit()
+                .putBoolean("dsp_karaoke", false)
+                .putFloat("dsp_karaoke_amount", 0.8f)
+                .putInt("settings_schema", 6)
+                .apply()
+        }
         if (version < 5) {
             preferences.edit()
                 .putBoolean("dsp_bass_mono", false)
@@ -353,6 +360,8 @@ class PlaybackService : MediaSessionService() {
             upmix71 = preferences.getBoolean("dsp_upmix71", false),
             bassMono = preferences.getBoolean("dsp_bass_mono", false),
             stereoWidth = preferences.getFloat("dsp_stereo_width", 1f),
+            karaoke = preferences.getBoolean("dsp_karaoke", false),
+            karaokeAmount = preferences.getFloat("dsp_karaoke_amount", 0.8f),
         )
         dspProcessor.setConfiguration(dspConfiguration)
         speed = preferences.getFloat("playback_speed", 1f).coerceIn(0.75f, 1.25f)
@@ -378,6 +387,8 @@ class PlaybackService : MediaSessionService() {
         upmix71: Boolean,
         bassMono: Boolean,
         stereoWidth: Float,
+        karaoke: Boolean,
+        karaokeAmount: Float,
     ) {
         val formatChanged = resample96k != dspConfiguration.resample96k ||
             upmix71 != dspConfiguration.upmix71
@@ -397,6 +408,8 @@ class PlaybackService : MediaSessionService() {
             upmix71 = upmix71,
             bassMono = bassMono,
             stereoWidth = stereoWidth,
+            karaoke = karaoke,
+            karaokeAmount = karaokeAmount,
         )
         dspConfiguration = next
         dspProcessor.setConfiguration(next)
@@ -416,6 +429,8 @@ class PlaybackService : MediaSessionService() {
             .putBoolean("dsp_upmix71", next.upmix71)
             .putBoolean("dsp_bass_mono", next.bassMono)
             .putFloat("dsp_stereo_width", next.stereoWidth)
+            .putBoolean("dsp_karaoke", next.karaoke)
+            .putFloat("dsp_karaoke_amount", next.karaokeAmount)
             .apply()
         // The output format is fixed when the audio pipeline is configured,
         // so restart the current item to apply resampler/upmix changes.
@@ -482,7 +497,7 @@ class PlaybackService : MediaSessionService() {
         updateDsp(
             c.processed, c.mode, (c.bass + delta).coerceIn(0f, 1f), c.clarity, c.spatial,
             c.orbitSpeed, c.orbitDepth, c.orbitDirection, c.eqEnabled, c.eqGains, c.eqPreamp,
-            c.resample96k, c.upmix71, c.bassMono, c.stereoWidth,
+            c.resample96k, c.upmix71, c.bassMono, c.stereoWidth, c.karaoke, c.karaokeAmount,
         )
     }
 
@@ -491,7 +506,7 @@ class PlaybackService : MediaSessionService() {
         updateDsp(
             c.processed, c.mode, c.bass, c.clarity, !c.spatial,
             c.orbitSpeed, c.orbitDepth, c.orbitDirection, c.eqEnabled, c.eqGains, c.eqPreamp,
-            c.resample96k, c.upmix71, c.bassMono, c.stereoWidth,
+            c.resample96k, c.upmix71, c.bassMono, c.stereoWidth, c.karaoke, c.karaokeAmount,
         )
     }
 
@@ -500,7 +515,7 @@ class PlaybackService : MediaSessionService() {
         updateDsp(
             c.processed, c.mode, c.bass, c.clarity, c.spatial,
             c.orbitSpeed, c.orbitDepth, c.orbitDirection, !c.eqEnabled, c.eqGains, c.eqPreamp,
-            c.resample96k, c.upmix71, c.bassMono, c.stereoWidth,
+            c.resample96k, c.upmix71, c.bassMono, c.stereoWidth, c.karaoke, c.karaokeAmount,
         )
     }
 
@@ -604,6 +619,8 @@ class PlaybackService : MediaSessionService() {
         "upmix71" to dspConfiguration.upmix71,
         "bassMono" to dspConfiguration.bassMono,
         "stereoWidth" to dspConfiguration.stereoWidth.toDouble(),
+        "karaoke" to dspConfiguration.karaoke,
+        "karaokeAmount" to dspConfiguration.karaokeAmount.toDouble(),
         "speed" to speed.toDouble(),
         "lockPitch" to lockPitch,
     )

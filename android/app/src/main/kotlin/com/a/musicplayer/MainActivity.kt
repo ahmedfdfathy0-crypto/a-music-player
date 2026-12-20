@@ -200,6 +200,8 @@ class MainActivity : FlutterActivity() {
                             upmix71 = args["upmix71"] as? Boolean ?: current["upmix71"] as Boolean,
                             bassMono = args["bassMono"] as? Boolean ?: current["bassMono"] as Boolean,
                             stereoWidth = (args["stereoWidth"] as? Number)?.toFloat() ?: (current["stereoWidth"] as Double).toFloat(),
+                            karaoke = args["karaoke"] as? Boolean ?: current["karaoke"] as Boolean,
+                            karaokeAmount = (args["karaokeAmount"] as? Number)?.toFloat() ?: (current["karaokeAmount"] as Double).toFloat(),
                         )
                         result.success(service.dspState())
                     }
@@ -353,6 +355,8 @@ class MainActivity : FlutterActivity() {
         "upmix71" to false,
         "bassMono" to false,
         "stereoWidth" to 1.0,
+        "karaoke" to false,
+        "karaokeAmount" to 0.8,
         "speed" to 1.0,
         "lockPitch" to true,
     )

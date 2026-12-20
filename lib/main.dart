@@ -13,7 +13,7 @@ const _panelHigh = Color(0xFF181818);
 const _playerChannel = MethodChannel('com.a.musicplayer/player');
 const _dspChannel = MethodChannel('com.a.musicplayer/dsp');
 const _settingsChannel = MethodChannel('com.a.musicplayer/settings');
-const _appVersion = '0.22.0';
+const _appVersion = '0.23.0';
 const _repoUrl = 'https://github.com/ahmedfdfathy0-crypto/a-music-player';
 const _instagramUrl = 'https://www.instagram.com/ahm._x8?fqnt=Z2gwZHdpMXloaThj';
 
@@ -342,6 +342,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
   List<Map<String, dynamic>> _recent = [];
   Map<String, int> _playCounts = {};
   Timer? _ticker;
+  Timer? _updateTimer;
   double? _seekDrag;
   Map<String, dynamic> _dsp = {
     'processed': false,
@@ -359,6 +360,8 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     'upmix71': false,
     'bassMono': false,
     'stereoWidth': 1.0,
+    'karaoke': false,
+    'karaokeAmount': 0.8,
     'speed': 1.0,
     'lockPitch': true,
   };
@@ -378,7 +381,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _startTicker();
     _loadTvMode();
-    _silentUpdateCheck();
+    _updateTimer = Timer(const Duration(seconds: 4), _silentUpdateCheck);
   }
 
   Future<void> _loadTvMode() async {
@@ -414,6 +417,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _ticker?.cancel();
+    _updateTimer?.cancel();
     _search.dispose();
     super.dispose();
   }
@@ -545,7 +549,6 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
   }
 
   Future<void> _silentUpdateCheck() async {
-    await Future<void>.delayed(const Duration(seconds: 4));
     if (!mounted) return;
     final info = await _checkForUpdates();
     if (!mounted || info == null || info['error'] != null) return;
@@ -1887,6 +1890,8 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     final upmix71 = _dsp['upmix71'] == true;
     final bassMono = _dsp['bassMono'] == true;
     final stereoWidth = ((_dsp['stereoWidth'] as num?)?.toDouble() ?? 1).clamp(0.0, 2.0);
+    final karaoke = _dsp['karaoke'] == true;
+    final karaokeAmount = ((_dsp['karaokeAmount'] as num?)?.toDouble() ?? 0.8).clamp(0.0, 1.0);
     final bassNames = [_t('Off'), _t('Soft'), _t('Punch'), _t('Heavy'), _t('Club')];
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
@@ -1995,6 +2000,25 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               value: bassMono,
               onChanged: (v) => _setDsp({'bassMono': v, 'processed': true}),
             ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(_t('Karaoke · reduce vocals')),
+              subtitle: Text(
+                _t('Cancels the centered voice while keeping the bass'),
+                style: const TextStyle(fontSize: 11, color: Colors.white54),
+              ),
+              value: karaoke,
+              onChanged: (v) => _setDsp({'karaoke': v, 'processed': v || processed}),
+            ),
+            if (karaoke)
+              _labeledSlider(
+                'VOICE REMOVAL',
+                '${(karaokeAmount * 100).round()}%',
+                karaokeAmount,
+                0,
+                1,
+                (v) => _setDsp({'karaokeAmount': v}),
+              ),
           ],
         ),
         const SizedBox(height: 12),
@@ -3198,6 +3222,9 @@ const _arabic = <String, String>{
   'Classical': 'كلاسيكي',
   'Electronic': 'إلكتروني',
   'Mono bass': 'جهير أحادي',
+  'Karaoke · reduce vocals': 'كاراوكي · تقليل الغناء',
+  'Cancels the centered voice while keeping the bass': 'يلغي الصوت المركزي مع الحفاظ على الجهير',
+  'VOICE REMOVAL': 'إزالة الغناء',
   'Center the low end for tighter, cleaner bass': 'توسيط الترددات المنخفضة لجهير أنظف وأكثر إحكامًا',
   'STEREO WIDTH': 'اتساع الستيريو',
   'Play next': 'تشغيل تاليًا',
