@@ -13,7 +13,7 @@ const _panelHigh = Color(0xFF181818);
 const _playerChannel = MethodChannel('com.a.musicplayer/player');
 const _dspChannel = MethodChannel('com.a.musicplayer/dsp');
 const _settingsChannel = MethodChannel('com.a.musicplayer/settings');
-const _appVersion = '0.23.0';
+const _appVersion = '0.24.0';
 const _repoUrl = 'https://github.com/ahmedfdfathy0-crypto/a-music-player';
 const _instagramUrl = 'https://www.instagram.com/ahm._x8?fqnt=Z2gwZHdpMXloaThj';
 
@@ -393,10 +393,12 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
 
   void _startTicker() {
     _ticker?.cancel();
-    _ticker = Timer.periodic(
-      const Duration(milliseconds: 700),
-      (_) => _refreshState(),
-    );
+    var skip = 0;
+    _ticker = Timer.periodic(const Duration(milliseconds: 700), (_) {
+      // Poll fast while playing; back off while paused to save battery.
+      if (_state['isPlaying'] != true && skip++ % 3 != 0) return;
+      _refreshState();
+    });
   }
 
   @override
@@ -3422,17 +3424,25 @@ class _MiniBarsState extends State<_MiniBars> with SingleTickerProviderStateMixi
     duration: const Duration(milliseconds: 900),
   );
 
+  bool _animate = false;
+
   @override
-  void initState() {
-    super.initState();
-    if (widget.playing) _c.repeat();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncAnimation();
   }
 
   @override
   void didUpdateWidget(covariant _MiniBars old) {
     super.didUpdateWidget(old);
-    if (widget.playing && !_c.isAnimating) _c.repeat();
-    if (!widget.playing && _c.isAnimating) _c.stop();
+    _syncAnimation();
+  }
+
+  void _syncAnimation() {
+    final animate = widget.playing && !MediaQuery.disableAnimationsOf(context);
+    if (animate && !_c.isAnimating) _c.repeat();
+    if (!animate && _c.isAnimating) _c.stop();
+    _animate = animate;
   }
 
   @override
@@ -3456,7 +3466,7 @@ class _MiniBarsState extends State<_MiniBars> with SingleTickerProviderStateMixi
               height: 6 + 8 * (0.5 + 0.5 * sin(t + i * 1.2)),
               margin: const EdgeInsets.symmetric(horizontal: 1),
               decoration: BoxDecoration(
-                color: widget.color.withValues(alpha: widget.playing ? .9 : .3),
+                color: widget.color.withValues(alpha: _animate ? .9 : .3),
                 borderRadius: BorderRadius.circular(2),
               ),
             ),
@@ -3488,16 +3498,21 @@ class _GlowPlayButtonState extends State<_GlowPlayButton> with SingleTickerProvi
   );
 
   @override
-  void initState() {
-    super.initState();
-    if (widget.playing) _c.repeat(reverse: true);
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncAnimation();
   }
 
   @override
   void didUpdateWidget(covariant _GlowPlayButton old) {
     super.didUpdateWidget(old);
-    if (widget.playing && !_c.isAnimating) _c.repeat(reverse: true);
-    if (!widget.playing && _c.isAnimating) {
+    _syncAnimation();
+  }
+
+  void _syncAnimation() {
+    final animate = widget.playing && !MediaQuery.disableAnimationsOf(context);
+    if (animate && !_c.isAnimating) _c.repeat(reverse: true);
+    if (!animate && _c.isAnimating) {
       _c.stop();
       _c.value = 0;
     }
