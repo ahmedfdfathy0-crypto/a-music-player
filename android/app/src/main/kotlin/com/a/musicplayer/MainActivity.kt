@@ -250,6 +250,7 @@ class MainActivity : FlutterActivity() {
                     (args["includeVideos"] as? Boolean)?.let { editor.putBoolean("include_videos", it) }
                     (args["fontScale"] as? Number)?.let { editor.putFloat("font_scale", it.toFloat()) }
                     (args["streams"] as? String)?.let { editor.putString("streams_json", it) }
+                    (args["headsetAutoPlay"] as? Boolean)?.let { editor.putBoolean("headset_auto_play", it) }
                     (args["language"] as? String)?.let {
                         editor.putString("ui_language", if (it == "ar") "ar" else "en")
                     }
@@ -417,6 +418,7 @@ class MainActivity : FlutterActivity() {
         "includeVideos" to prefs.getBoolean("include_videos", false),
         "fontScale" to prefs.getFloat("font_scale", 1f).toDouble(),
         "streams" to (prefs.getString("streams_json", "[]") ?: "[]"),
+        "headsetAutoPlay" to prefs.getBoolean("headset_auto_play", true),
         "favorites" to (prefs.getStringSet("favorites", emptySet()) ?: emptySet()).toList(),
     )
 

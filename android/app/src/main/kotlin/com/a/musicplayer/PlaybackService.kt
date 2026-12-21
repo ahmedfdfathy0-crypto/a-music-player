@@ -82,9 +82,11 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun resumeIfNeeded() {
-        if (!resumeAfterDisconnect) return
+        if (!::player.isInitialized) return
+        val autoPlay = preferences.getBoolean("headset_auto_play", true)
+        val shouldPlay = autoPlay && (player.mediaItemCount > 0 || resumeAfterDisconnect)
         resumeAfterDisconnect = false
-        if (::player.isInitialized && !player.isPlaying) player.play()
+        if (shouldPlay && !player.isPlaying) player.play()
     }
 
     private fun registerDeviceReceiver() {

@@ -13,7 +13,7 @@ const _panelHigh = Color(0xFF181818);
 const _playerChannel = MethodChannel('com.a.musicplayer/player');
 const _dspChannel = MethodChannel('com.a.musicplayer/dsp');
 const _settingsChannel = MethodChannel('com.a.musicplayer/settings');
-const _appVersion = '0.29.0';
+const _appVersion = '0.30.0';
 const _repoUrl = 'https://github.com/ahmedfdfathy0-crypto/a-music-player';
 const _instagramUrl = 'https://www.instagram.com/ahm._x8?fqnt=Z2gwZHdpMXloaThj';
 
@@ -33,6 +33,7 @@ class AppSettings {
     this.includeVideos = false,
     this.fontScale = 1.0,
     this.streams = '[]',
+    this.headsetAutoPlay = true,
     this.favorites = const <String>{},
   });
 
@@ -44,6 +45,7 @@ class AppSettings {
   final bool includeVideos;
   final double fontScale;
   final String streams;
+  final bool headsetAutoPlay;
   final Set<String> favorites;
 
   static const accents = <Color>[
@@ -85,6 +87,7 @@ class AppSettings {
     bool? includeVideos,
     double? fontScale,
     String? streams,
+    bool? headsetAutoPlay,
     Set<String>? favorites,
   }) => AppSettings(
     accentIndex: accentIndex ?? this.accentIndex,
@@ -95,6 +98,7 @@ class AppSettings {
     includeVideos: includeVideos ?? this.includeVideos,
     fontScale: fontScale ?? this.fontScale,
     streams: streams ?? this.streams,
+    headsetAutoPlay: headsetAutoPlay ?? this.headsetAutoPlay,
     favorites: favorites ?? this.favorites,
   );
 
@@ -107,6 +111,7 @@ class AppSettings {
     includeVideos: map['includeVideos'] == true,
     fontScale: ((map['fontScale'] as num?)?.toDouble() ?? 1.0).clamp(0.85, 1.4),
     streams: '${map['streams'] ?? '[]'}',
+    headsetAutoPlay: map['headsetAutoPlay'] != false,
     favorites: ((map['favorites'] as List?) ?? const [])
         .map((e) => '$e')
         .toSet(),
@@ -121,6 +126,7 @@ class AppSettings {
     'includeVideos': includeVideos,
     'fontScale': fontScale,
     'streams': streams,
+    'headsetAutoPlay': headsetAutoPlay,
     'favorites': favorites.toList(),
   };
 }
@@ -2779,6 +2785,16 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               title: _t('Fast open'),
               subtitle: _t('Library is cached for instant startup. Tap an audio file anywhere to open it here.'),
             ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(_t('Auto play on headset connect'), style: const TextStyle(fontSize: 13)),
+              subtitle: Text(
+                _t('Starts music when Bluetooth or wired headphones connect'),
+                style: const TextStyle(fontSize: 11, color: Colors.white54),
+              ),
+              value: _settings.headsetAutoPlay,
+              onChanged: (v) => _updateSettings(_settings.copyWith(headsetAutoPlay: v)),
+            ),
             ListTile(
               contentPadding: EdgeInsets.zero,
               dense: true,
@@ -3369,6 +3385,8 @@ const _arabic = <String, String>{
   'Station name': 'اسم المحطة',
   'Cancel': 'إلغاء',
   'Save': 'حفظ',
+  'Auto play on headset connect': 'تشغيل تلقائي عند توصيل السماعة',
+  'Starts music when Bluetooth or wired headphones connect': 'يبدأ الموسيقى عند توصيل سماعة البلوتوث أو السلكية',
   'Backup': 'نسخ احتياطي',
   'Restore': 'استعادة',
   'Settings restored.': 'تمت استعادة الإعدادات.',
