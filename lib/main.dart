@@ -13,7 +13,7 @@ const _panelHigh = Color(0xFF181818);
 const _playerChannel = MethodChannel('com.a.musicplayer/player');
 const _dspChannel = MethodChannel('com.a.musicplayer/dsp');
 const _settingsChannel = MethodChannel('com.a.musicplayer/settings');
-const _appVersion = '0.25.0';
+const _appVersion = '0.26.0';
 const _repoUrl = 'https://github.com/ahmedfdfathy0-crypto/a-music-player';
 const _instagramUrl = 'https://www.instagram.com/ahm._x8?fqnt=Z2gwZHdpMXloaThj';
 
@@ -339,6 +339,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
   Map<dynamic, dynamic> _state = {};
   int _tab = 0;
   bool _isTv = false;
+  bool _vinyl = false;
   bool? _tvOverride;
   bool _loading = true;
   String? _error;
@@ -1261,6 +1262,13 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
       duration > 0 ? duration.toDouble() : 1.0,
     );
     final favorite = _favorites.contains(current.id);
+    final artwork = _Artwork(
+      albumId: current.albumId,
+      size: 260,
+      active: true,
+      art: _albumArt,
+      fallback: const Center(child: _Logo(size: 110)),
+    );
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(24, 18, 24, 24),
       child: Column(
@@ -1277,6 +1285,16 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                 ),
               ),
               const Spacer(),
+              IconButton(
+                tooltip: 'Vinyl mode',
+                visualDensity: VisualDensity.compact,
+                onPressed: () => setState(() => _vinyl = !_vinyl),
+                icon: Icon(
+                  Icons.album_rounded,
+                  size: 19,
+                  color: _vinyl ? accent : Colors.white54,
+                ),
+              ),
               IconButton(
                 tooltip: 'Random',
                 visualDensity: VisualDensity.compact,
@@ -1313,7 +1331,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
             width: 260,
             decoration: BoxDecoration(
               color: _panel,
-              borderRadius: BorderRadius.circular(28),
+              borderRadius: BorderRadius.circular(_vinyl ? 130 : 28),
               border: Border.all(color: Colors.white10),
               boxShadow: [
                 BoxShadow(
@@ -1324,13 +1342,9 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               ],
             ),
             clipBehavior: Clip.antiAlias,
-            child: _Artwork(
-              albumId: current.albumId,
-              size: 260,
-              active: true,
-              art: _albumArt,
-              fallback: const Center(child: _Logo(size: 110)),
-            ),
+            child: _vinyl
+                ? ClipOval(child: _SpinningArt(spinning: playing, child: artwork))
+                : artwork,
           ),
           ),
           ),
@@ -3678,4 +3692,48 @@ class _NextIntent extends Intent {
 
 class _PreviousIntent extends Intent {
   const _PreviousIntent();
+}
+
+
+class _SpinningArt extends StatefulWidget {
+  const _SpinningArt({required this.child, required this.spinning});
+  final Widget child;
+  final bool spinning;
+
+  @override
+  State<_SpinningArt> createState() => _SpinningArtState();
+}
+
+class _SpinningArtState extends State<_SpinningArt> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(seconds: 24),
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _sync();
+  }
+
+  @override
+  void didUpdateWidget(covariant _SpinningArt old) {
+    super.didUpdateWidget(old);
+    _sync();
+  }
+
+  void _sync() {
+    final spin = widget.spinning && !MediaQuery.disableAnimationsOf(context);
+    if (spin && !_c.isAnimating) _c.repeat();
+    if (!spin && _c.isAnimating) _c.stop();
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => RotationTransition(turns: _c, child: widget.child);
 }
