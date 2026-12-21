@@ -215,8 +215,9 @@ class AMusicDspProcessor : BaseAudioProcessor() {
         val bands = FloatArray(16)
         val binHz = sampleRate.toFloat() / fftSize
         for (i in 0 until 16) {
-            val low = 40.0 * Math.pow(2.0, i * 9.0 / 16.0 / 1.6)
-            val high = 40.0 * Math.pow(2.0, (i + 1) * 9.0 / 16.0 / 1.6)
+            // Log-spaced 40 Hz .. 16 kHz so every band is actually audible.
+            val low = 40.0 * Math.pow(16000.0 / 40.0, i / 16.0)
+            val high = 40.0 * Math.pow(16000.0 / 40.0, (i + 1) / 16.0)
             var peak = 0f
             var bin = (low / binHz).toInt().coerceAtLeast(1)
             val last = (high / binHz).toInt().coerceAtMost(fftSize / 2 - 1)

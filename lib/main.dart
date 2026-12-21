@@ -13,7 +13,7 @@ const _panelHigh = Color(0xFF181818);
 const _playerChannel = MethodChannel('com.a.musicplayer/player');
 const _dspChannel = MethodChannel('com.a.musicplayer/dsp');
 const _settingsChannel = MethodChannel('com.a.musicplayer/settings');
-const _appVersion = '0.35.0';
+const _appVersion = '0.36.0';
 const _repoUrl = 'https://github.com/ahmedfdfathy0-crypto/a-music-player';
 const _instagramUrl = 'https://www.instagram.com/ahm._x8?fqnt=Z2gwZHdpMXloaThj';
 
@@ -2987,7 +2987,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(_t('Developer'), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
-                      const Text('Ahmed', style: TextStyle(fontSize: 11, color: Colors.white54)),
+                      const Text('AhmedFathy', style: TextStyle(fontSize: 11, color: Colors.white54)),
                     ],
                   ),
                 ),
