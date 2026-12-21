@@ -63,6 +63,32 @@ class PlaybackService : MediaSessionService() {
     @Volatile private var lastError: String? = null
     private var lastFailedMediaId: String? = null
     private var resumeAfterDisconnect = false
+    private var vibrator: android.os.Vibrator? = null
+    private var hapticBass = false
+    private val hapticTick = object : Runnable {
+        override fun run() {
+            if (hapticBass && ::player.isInitialized && player.isPlaying) {
+                val level = dspProcessor.bassEnergy
+                if (level > 0.08f) {
+                    try {
+                        if (android.os.Build.VERSION.SDK_INT >= 26) {
+                            vibrator?.vibrate(
+                                android.os.VibrationEffect.createOneShot(
+                                    40,
+                                    (level * 255).toInt().coerceIn(1, 255),
+                                ),
+                            )
+                        } else {
+                            @Suppress("DEPRECATION")
+                            vibrator?.vibrate(40)
+                        }
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+            mainHandler.postDelayed(this, 60L)
+        }
+    }
 
     // Resumes playback when the headset is plugged back in or Bluetooth reconnects.
     private val deviceReceiver = object : android.content.BroadcastReceiver() {
@@ -254,6 +280,9 @@ class PlaybackService : MediaSessionService() {
             .build()
         restoreQueue()
         registerDeviceReceiver()
+        vibrator = getSystemService(android.content.Context.VIBRATOR_SERVICE) as? android.os.Vibrator
+        hapticBass = preferences.getBoolean("haptic_bass", false)
+        mainHandler.post(hapticTick)
         remoteServer = RemoteServer(8737, this).also { it.start() }
         mainHandler.postDelayed(saveTick, 5000L)
     }
@@ -541,6 +570,12 @@ class PlaybackService : MediaSessionService() {
         if (!favorites.remove(id)) favorites.add(id)
         preferences.edit().putStringSet("favorites", favorites).apply()
         refreshNotification()
+    }
+
+    fun setHapticBass(enabled: Boolean) {
+        hapticBass = enabled
+        preferences.edit().putBoolean("haptic_bass", enabled).apply()
+        if (!enabled) try { vibrator?.cancel() } catch (_: Exception) {}
     }
 
     fun refreshNotification() {
@@ -882,6 +917,8 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         try { unregisterReceiver(deviceReceiver) } catch (_: Exception) {}
+        mainHandler.removeCallbacks(hapticTick)
+        try { vibrator?.cancel() } catch (_: Exception) {}
         remoteServer?.stop()
         mainHandler.removeCallbacks(abTick)
         mainHandler.removeCallbacks(sleepTick)

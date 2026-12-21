@@ -161,6 +161,8 @@ class AMusicDspProcessor : BaseAudioProcessor() {
     private val fftImag = FloatArray(fftSize)
     private var fftFill = 0
     @Volatile private var spectrum = FloatArray(16)
+    @Volatile var bassEnergy = 0f
+        private set
 
     fun spectrumSnapshot(): FloatArray = spectrum.copyOf()
 
@@ -422,6 +424,7 @@ class AMusicDspProcessor : BaseAudioProcessor() {
         // the low end centered (tighter, no phase smear on headphones).
         bassLowLeft += bassAlpha * (leftIn - bassLowLeft)
         if (channelCount == 2) bassLowRight += bassAlpha * (rightIn - bassLowRight)
+        bassEnergy = (abs(bassLowLeft) + abs(bassLowRight)).coerceIn(0f, 1f)
         if (config.bassMono && channelCount == 2) {
             val lowMono = (bassLowLeft + bassLowRight) * 0.5f
             left += lowMono * bassAmount

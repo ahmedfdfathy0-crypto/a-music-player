@@ -253,6 +253,10 @@ class MainActivity : FlutterActivity() {
                     (args["streams"] as? String)?.let { editor.putString("streams_json", it) }
                     (args["headsetAutoPlay"] as? Boolean)?.let { editor.putBoolean("headset_auto_play", it) }
                     (args["startOnBoot"] as? Boolean)?.let { editor.putBoolean("start_on_boot", it) }
+                    (args["hapticBass"] as? Boolean)?.let {
+                        editor.putBoolean("haptic_bass", it)
+                        PlaybackService.instance?.setHapticBass(it)
+                    }
                     (args["language"] as? String)?.let {
                         editor.putString("ui_language", if (it == "ar") "ar" else "en")
                     }
@@ -439,6 +443,7 @@ class MainActivity : FlutterActivity() {
         "streams" to (prefs.getString("streams_json", "[]") ?: "[]"),
         "headsetAutoPlay" to prefs.getBoolean("headset_auto_play", true),
         "startOnBoot" to prefs.getBoolean("start_on_boot", false),
+        "hapticBass" to prefs.getBoolean("haptic_bass", false),
         "favorites" to (prefs.getStringSet("favorites", emptySet()) ?: emptySet()).toList(),
     )
 

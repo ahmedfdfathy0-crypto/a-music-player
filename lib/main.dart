@@ -13,7 +13,7 @@ const _panelHigh = Color(0xFF181818);
 const _playerChannel = MethodChannel('com.a.musicplayer/player');
 const _dspChannel = MethodChannel('com.a.musicplayer/dsp');
 const _settingsChannel = MethodChannel('com.a.musicplayer/settings');
-const _appVersion = '0.37.0';
+const _appVersion = '0.38.0';
 const _repoUrl = 'https://github.com/ahmedfdfathy0-crypto/a-music-player';
 const _instagramUrl = 'https://www.instagram.com/ahm._x8?fqnt=Z2gwZHdpMXloaThj';
 
@@ -35,6 +35,7 @@ class AppSettings {
     this.streams = '[]',
     this.headsetAutoPlay = true,
     this.startOnBoot = false,
+    this.hapticBass = false,
     this.favorites = const <String>{},
   });
 
@@ -48,6 +49,7 @@ class AppSettings {
   final String streams;
   final bool headsetAutoPlay;
   final bool startOnBoot;
+  final bool hapticBass;
   final Set<String> favorites;
 
   static const accents = <Color>[
@@ -91,6 +93,7 @@ class AppSettings {
     String? streams,
     bool? headsetAutoPlay,
     bool? startOnBoot,
+    bool? hapticBass,
     Set<String>? favorites,
   }) => AppSettings(
     accentIndex: accentIndex ?? this.accentIndex,
@@ -103,6 +106,7 @@ class AppSettings {
     streams: streams ?? this.streams,
     headsetAutoPlay: headsetAutoPlay ?? this.headsetAutoPlay,
     startOnBoot: startOnBoot ?? this.startOnBoot,
+    hapticBass: hapticBass ?? this.hapticBass,
     favorites: favorites ?? this.favorites,
   );
 
@@ -117,6 +121,7 @@ class AppSettings {
     streams: '${map['streams'] ?? '[]'}',
     headsetAutoPlay: map['headsetAutoPlay'] != false,
     startOnBoot: map['startOnBoot'] == true,
+    hapticBass: map['hapticBass'] == true,
     favorites: ((map['favorites'] as List?) ?? const [])
         .map((e) => '$e')
         .toSet(),
@@ -133,6 +138,7 @@ class AppSettings {
     'streams': streams,
     'headsetAutoPlay': headsetAutoPlay,
     'startOnBoot': startOnBoot,
+    'hapticBass': hapticBass,
     'favorites': favorites.toList(),
   };
 }
@@ -2851,6 +2857,16 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               value: _settings.startOnBoot,
               onChanged: (v) => _updateSettings(_settings.copyWith(startOnBoot: v)),
             ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(_t('Haptic bass'), style: const TextStyle(fontSize: 13)),
+              subtitle: Text(
+                _t('Vibration follows the bass line'),
+                style: const TextStyle(fontSize: 11, color: Colors.white54),
+              ),
+              value: _settings.hapticBass,
+              onChanged: (v) => _updateSettings(_settings.copyWith(hapticBass: v)),
+            ),
             ListTile(
               contentPadding: EdgeInsets.zero,
               dense: true,
@@ -3441,6 +3457,8 @@ const _arabic = <String, String>{
   'Station name': 'اسم المحطة',
   'Cancel': 'إلغاء',
   'Save': 'حفظ',
+  'Haptic bass': 'الباس الاهتزازي',
+  'Vibration follows the bass line': 'الاهتزاز يتبع خط الجهير',
   'No lyrics found.': 'لم يتم العثور على كلمات.',
   'No lyrics next to this track.': 'لا توجد كلمات بجانب هذا المقطع.',
   'Download lyrics from the internet': 'تنزيل الكلمات من الإنترنت',
