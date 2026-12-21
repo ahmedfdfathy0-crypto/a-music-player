@@ -1,7 +1,7 @@
 name: a_music_player
 description: Offline-first music player with a native Android audio engine.
 publish_to: 'none'
-version: 0.33.0+36
+version: 0.33.1+37
 
 environment:
   sdk: '>=3.14.3 <4.0.0'
