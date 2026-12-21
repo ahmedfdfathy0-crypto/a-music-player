@@ -116,6 +116,7 @@ class MainActivity : FlutterActivity() {
                         runOnUiThread { result.success(bytes) }
                     }.start()
                 }
+                "getSpectrum" -> result.success(PlaybackService.instance?.spectrumSnapshot() ?: emptyList<Float>())
                 "getQueue" -> result.success(PlaybackService.instance?.queueSnapshot() ?: emptyList<Map<String, Any?>>())
                 "jumpTo" -> {
                     PlaybackService.instance?.jumpToQueueItem((call.arguments as? Number)?.toInt() ?: -1)

@@ -155,6 +155,81 @@ class AMusicDspProcessor : BaseAudioProcessor() {
     private var lfeAlpha = 0f
     private val upmixOut = FloatArray(UPMIX_CHANNELS)
 
+    // Live spectrum: 512-point FFT of the mid signal, folded into 16 bands.
+    private val fftSize = 512
+    private val fftReal = FloatArray(fftSize)
+    private val fftImag = FloatArray(fftSize)
+    private var fftFill = 0
+    @Volatile private var spectrum = FloatArray(16)
+
+    fun spectrumSnapshot(): FloatArray = spectrum.copyOf()
+
+    private fun feedSpectrum(l: Float, r: Float) {
+        fftReal[fftFill] = (l + r) * 0.5f
+        fftFill++
+        if (fftFill < fftSize) return
+        fftFill = 0
+        for (i in 0 until fftSize) {
+            fftReal[i] *= (0.5 - 0.5 * cos(2.0 * PI * i / (fftSize - 1))).toFloat()
+            fftImag[i] = 0f
+        }
+        var j = 0
+        for (i in 1 until fftSize) {
+            var bit = fftSize shr 1
+            while (j and bit != 0) {
+                j = j xor bit
+                bit = bit shr 1
+            }
+            j = j xor bit
+            if (i < j) {
+                val tr = fftReal[i]; fftReal[i] = fftReal[j]; fftReal[j] = tr
+                val ti = fftImag[i]; fftImag[i] = fftImag[j]; fftImag[j] = ti
+            }
+        }
+        var len = 2
+        while (len <= fftSize) {
+            val angle = -2.0 * PI / len
+            val wRe = cos(angle).toFloat()
+            val wIm = sin(angle).toFloat()
+            var start = 0
+            while (start < fftSize) {
+                var curRe = 1f
+                var curIm = 0f
+                for (k in 0 until len / 2) {
+                    val even = start + k
+                    val odd = even + len / 2
+                    val tRe = fftReal[odd] * curRe - fftImag[odd] * curIm
+                    val tIm = fftReal[odd] * curIm + fftImag[odd] * curRe
+                    fftReal[odd] = fftReal[even] - tRe
+                    fftImag[odd] = fftImag[even] - tIm
+                    fftReal[even] += tRe
+                    fftImag[even] += tIm
+                    val nextRe = curRe * wRe - curIm * wIm
+                    curIm = curRe * wIm + curIm * wRe
+                    curRe = nextRe
+                }
+                start += len
+            }
+            len = len shl 1
+        }
+        val bands = FloatArray(16)
+        val binHz = sampleRate.toFloat() / fftSize
+        for (i in 0 until 16) {
+            val low = 40.0 * Math.pow(2.0, i * 9.0 / 16.0 / 1.6)
+            val high = 40.0 * Math.pow(2.0, (i + 1) * 9.0 / 16.0 / 1.6)
+            var peak = 0f
+            var bin = (low / binHz).toInt().coerceAtLeast(1)
+            val last = (high / binHz).toInt().coerceAtMost(fftSize / 2 - 1)
+            while (bin <= last) {
+                val magnitude = kotlin.math.sqrt(fftReal[bin] * fftReal[bin] + fftImag[bin] * fftImag[bin])
+                if (magnitude > peak) peak = magnitude
+                bin++
+            }
+            bands[i] = (peak / (fftSize / 4f)).coerceIn(0f, 1f)
+        }
+        spectrum = bands
+    }
+
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT &&
             inputAudioFormat.encoding != C.ENCODING_PCM_FLOAT
@@ -434,6 +509,8 @@ class AMusicDspProcessor : BaseAudioProcessor() {
             left = l
             right = r
         }
+
+        feedSpectrum(frameResult[0], frameResult[1])
 
         // Stereo-linked peak reduction keeps the image centered; tanh supplies a soft clip knee.
         val peak = max(abs(left), abs(right))

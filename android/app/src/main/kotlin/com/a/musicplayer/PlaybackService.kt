@@ -499,6 +499,8 @@ class PlaybackService : MediaSessionService() {
 
     fun remoteUrl(): String? = remoteServer?.url
 
+    fun spectrumSnapshot(): List<Float> = dspProcessor.spectrumSnapshot().toList()
+
     fun nudgeBass(delta: Float) {
         val c = dspConfiguration
         updateDsp(

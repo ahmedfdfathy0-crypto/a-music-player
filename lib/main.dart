@@ -13,7 +13,7 @@ const _panelHigh = Color(0xFF181818);
 const _playerChannel = MethodChannel('com.a.musicplayer/player');
 const _dspChannel = MethodChannel('com.a.musicplayer/dsp');
 const _settingsChannel = MethodChannel('com.a.musicplayer/settings');
-const _appVersion = '0.33.1';
+const _appVersion = '0.34.0';
 const _repoUrl = 'https://github.com/ahmedfdfathy0-crypto/a-music-player';
 const _instagramUrl = 'https://www.instagram.com/ahm._x8?fqnt=Z2gwZHdpMXloaThj';
 
@@ -1519,7 +1519,9 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               ),
             ],
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 10),
+          SizedBox(height: 52, child: _SpectrumBars(accent: accent)),
+          const SizedBox(height: 10),
           _mixPanel(),
           const SizedBox(height: 10),
           _sleepTimerPanel(),
@@ -4105,4 +4107,65 @@ class _LyricsSheetState extends State<_LyricsSheet> {
       ],
     );
   }
+}
+
+
+class _SpectrumBars extends StatefulWidget {
+  const _SpectrumBars({required this.accent});
+  final Color accent;
+
+  @override
+  State<_SpectrumBars> createState() => _SpectrumBarsState();
+}
+
+class _SpectrumBarsState extends State<_SpectrumBars> {
+  List<double> _bands = List<double>.filled(16, 0);
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(const Duration(milliseconds: 120), (_) => _poll());
+  }
+
+  Future<void> _poll() async {
+    try {
+      final values = await _playerChannel.invokeMethod<List<dynamic>>('getSpectrum');
+      if (!mounted || values == null) return;
+      setState(() {
+        _bands = [
+          for (var i = 0; i < 16; i++)
+            i < values.length ? ((values[i] as num).toDouble()).clamp(0.0, 1.0) : 0.0,
+        ];
+      });
+    } catch (_) {}
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Row(
+    crossAxisAlignment: CrossAxisAlignment.end,
+    children: [
+      for (var i = 0; i < _bands.length; i++)
+        Expanded(
+          child: Container(
+            margin: const EdgeInsets.symmetric(horizontal: 1),
+            height: 6 + 44 * _bands[i],
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.bottomCenter,
+                end: Alignment.topCenter,
+                colors: [widget.accent, widget.accent.withValues(alpha: .25)],
+              ),
+              borderRadius: BorderRadius.circular(3),
+            ),
+          ),
+        ),
+    ],
+  );
 }
