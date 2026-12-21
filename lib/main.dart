@@ -620,6 +620,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
   double? _seekDrag;
   IslandSettings _islandSettings = const IslandSettings();
   bool _islandStudioOpen = false;
+  bool _islandPressed = false;
   Color? _moodColor;
   Map<String, dynamic> _dsp = {
     'processed': false,
@@ -763,7 +764,8 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
       if (!mounted || s == null) return;
       final error = s['error']?.toString();
       final trackId = '${s['trackId'] ?? ''}';
-      setState(() => _state = s);
+      // Skip the rebuild when nothing changed (typical while paused).
+      if (!_sameState(_state, s)) setState(() => _state = s);
       if (s['islandStudioRequest'] == true && !_islandStudioOpen) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) _openIslandStudio();
@@ -779,6 +781,15 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
         _reportError('${_t('Playback')}: $error');
       }
     } catch (_) {}
+  }
+
+  /// Map equality: avoids rebuilding the whole UI when the player state is unchanged.
+  bool _sameState(Map<dynamic, dynamic> a, Map<dynamic, dynamic> b) {
+    if (a.length != b.length) return false;
+    for (final key in a.keys) {
+      if (!b.containsKey(key) || a[key] != b[key]) return false;
+    }
+    return true;
   }
 
   Future<void> _refreshHistory() async {
@@ -4186,9 +4197,19 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
       child: GestureDetector(
-        onTap: () => setState(() => _tab = 1),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 240),
+        onTapDown: (_) => setState(() => _islandPressed = true),
+        onTapCancel: () => setState(() => _islandPressed = false),
+        onTap: () => setState(() {
+          _islandPressed = false;
+          _tab = 1;
+        }),
+        child: AnimatedScale(
+          scale: _islandPressed ? 0.96 : 1,
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOut,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 420),
+            curve: Curves.easeOutCubic,
           padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
           decoration: BoxDecoration(
             color: Colors.black,
@@ -4219,6 +4240,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                 icon: Icon(playing ? Icons.pause_rounded : Icons.play_arrow_rounded, size: 20, color: accent),
               ),
             ],
+          ),
           ),
         ),
       ),

@@ -84,7 +84,7 @@ class AMusicNotificationProvider(
                     if (playing) PlaybackService.ACTION_PAUSE else PlaybackService.ACTION_PLAY,
                 ),
             )
-            .addAction(action(R.drawable.ic_shortcut_play, "التالي", 3, PlaybackService.ACTION_NEXT))
+            .addAction(action(R.drawable.ic_shortcut_next, "التالي", 3, PlaybackService.ACTION_NEXT))
             .addAction(
                 action(
                     if (isFavorite()) R.drawable.ic_shortcut_favorite else R.drawable.ic_shortcut_favorite_border,

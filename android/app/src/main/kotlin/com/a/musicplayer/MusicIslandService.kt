@@ -54,6 +54,12 @@ class MusicIslandService : Service() {
         private const val PREFS = "a_settings"
         private const val KEY_JSON = "island_json"
 
+        /** Keeps the island on screen across a track change or buffering. */
+        private const val GRACE_MS = 4_000L
+
+        /** Stops the overlay service when nothing has been visible for a while. */
+        private const val HIDDEN_TIMEOUT_MS = 60_000L
+
         @Volatile private var appVisible = false
 
         /** Called by the Activity so the "only in background" option can work. */
@@ -133,6 +139,9 @@ class MusicIslandService : Service() {
     private var lastMediaId: String? = null
     private var requestedArtKey: String? = null
     private var loadingArtKey: String? = null
+    private var lastActiveAt = 0L
+    private var hiddenSince = 0L
+    private var lastPlaying: Boolean? = null
 
     private lateinit var root: LinearLayout
     private lateinit var artwork: ImageView
@@ -154,7 +163,18 @@ class MusicIslandService : Service() {
             } catch (_: Exception) {
                 // Never let a drawing error crash the playback process.
             }
-            mainHandler.postDelayed(this, 250L)
+            val visible = overlayView != null
+            val animated = visible && (
+                settings.animEqualizer || settings.animWaveform ||
+                    settings.animPulse || settings.animBreathing || settings.animArtwork
+                )
+            // Adaptive tick: fast only while an animated island is visible.
+            val delay = when {
+                !visible -> 800L
+                animated -> 200L
+                else -> 500L
+            }
+            mainHandler.postDelayed(this, delay)
         }
     }
 
@@ -167,6 +187,11 @@ class MusicIslandService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         settings = IslandSettings.load(prefs)
+        // Apply live changes from the studio while the island is visible.
+        if (overlayView != null) {
+            applyMode()
+            applyStyle()
+        }
         mainHandler.removeCallbacks(tick)
         mainHandler.post(tick)
         return START_NOT_STICKY
@@ -210,17 +235,26 @@ class MusicIslandService : Service() {
             dismissed = false
         }
         val playing = player.isPlaying
+        // Buffering and track changes briefly report isPlaying=false while
+        // playWhenReady stays true: the island must not disappear for that.
+        val active = playing || player.playWhenReady
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (active) lastActiveAt = now
+        val withinGrace = now - lastActiveAt < GRACE_MS
         val hasQueue = player.mediaItemCount > 0
         val visible = !dismissed && when (settings.visibility) {
-            0 -> playing
-            1 -> playing && !appVisible
+            0 -> active || withinGrace
+            1 -> (active || withinGrace) && !appVisible
             2 -> hasQueue
             else -> false
         }
         if (!visible) {
             removeOverlay()
+            if (hiddenSince == 0L) hiddenSince = now
+            else if (now - hiddenSince > HIDDEN_TIMEOUT_MS) stopSelf()
             return
         }
+        hiddenSince = 0L
         ensureOverlay()
         updateContent(player)
     }
@@ -252,6 +286,11 @@ class MusicIslandService : Service() {
         val view = overlayView ?: return
         overlayView = null
         params = null
+        lastPlaying = null
+        view.animate().cancel()
+        view.scaleX = 1f
+        view.scaleY = 1f
+        view.alpha = 1f
         PlaybackService.instance?.setIslandSpectrumEnabled(false)
         runCatching { windowManager.removeView(view) }
     }
@@ -329,7 +368,7 @@ class MusicIslandService : Service() {
             gravity = Gravity.CENTER
             setPadding(0, dp(6), 0, 0)
         }
-        controls.addView(iconButton(R.drawable.ic_shortcut_rewind) {
+        controls.addView(iconButton(R.drawable.ic_shortcut_prev) {
             PlaybackService.instance?.player?.let { p ->
                 if (p.hasPreviousMediaItem()) p.seekToPreviousMediaItem()
             }
@@ -337,7 +376,7 @@ class MusicIslandService : Service() {
         controls.addView(iconButton(R.drawable.ic_shortcut_play) {
             PlaybackService.instance?.togglePlay()
         })
-        controls.addView(iconButton(R.drawable.ic_shortcut_forward) {
+        controls.addView(iconButton(R.drawable.ic_shortcut_next) {
             PlaybackService.instance?.player?.let { p ->
                 if (p.hasNextMediaItem()) p.seekToNextMediaItem()
             }
@@ -479,25 +518,31 @@ class MusicIslandService : Service() {
 
     private fun updateContent(player: androidx.media3.common.Player) {
         if (overlayView == null) return
-        title.text = player.mediaMetadata.title ?: "A"
-        artist.text = player.mediaMetadata.artist ?: ""
+        val newTitle = player.mediaMetadata.title ?: "A"
+        if (title.text != newTitle) title.text = newTitle
+        val newArtist = player.mediaMetadata.artist ?: ""
+        if (artist.text != newArtist) artist.text = newArtist
         val duration = player.duration
         val position = player.currentPosition.coerceAtLeast(0L)
         if (duration > 0) {
-            progress.progress = ((position * 1000) / duration).toInt().coerceIn(0, 1000)
-            timeText.text = "${clock(position)} / ${clock(duration)}"
+            val value = ((position * 1000) / duration).toInt().coerceIn(0, 1000)
+            if (progress.progress != value) progress.progress = value
+            val time = "${clock(position)} / ${clock(duration)}"
+            if (timeText.text != time) timeText.text = time
         } else {
-            progress.progress = 0
-            timeText.text = clock(position)
+            if (progress.progress != 0) progress.progress = 0
+            val time = clock(position)
+            if (timeText.text != time) timeText.text = time
         }
         val playing = player.isPlaying
-        playButton.setImageResource(if (playing) R.drawable.ic_shortcut_pause else R.drawable.ic_shortcut_play)
-        playButton.setColorFilter(Color.BLACK)
-        controls.getChildAt(1)?.let {
-            (it as? ImageButton)?.setImageResource(
-                if (playing) R.drawable.ic_shortcut_pause else R.drawable.ic_shortcut_play,
-            )
-            (it as? ImageButton)?.setColorFilter(Color.WHITE)
+        if (lastPlaying != playing) {
+            lastPlaying = playing
+            playButton.setImageResource(if (playing) R.drawable.ic_shortcut_pause else R.drawable.ic_shortcut_play)
+            playButton.setColorFilter(Color.BLACK)
+            (controls.getChildAt(1) as? ImageButton)?.let {
+                it.setImageResource(if (playing) R.drawable.ic_shortcut_pause else R.drawable.ic_shortcut_play)
+                it.setColorFilter(Color.WHITE)
+            }
         }
         loadArtwork(player.mediaMetadata.artworkUri)
         updateBars()
@@ -525,6 +570,7 @@ class MusicIslandService : Service() {
     private fun updateBars() {
         val spectrum = PlaybackService.instance?.spectrumSnapshot()
         val levels = bars.levels
+        var changed = false
         for (i in levels.indices) {
             val target = if (spectrum != null && spectrum.isNotEmpty() && settings.animEqualizer) {
                 spectrum.getOrElse(i * spectrum.size / levels.size) { 0f }
@@ -534,26 +580,24 @@ class MusicIslandService : Service() {
             } else {
                 0f
             }
-            levels[i] = levels[i] * 0.6f + target * 0.4f
+            val next = levels[i] * 0.6f + target * 0.4f
+            if (abs(next - levels[i]) > 0.004f) changed = true
+            levels[i] = next
         }
-        bars.invalidate()
+        if (changed) bars.invalidate()
     }
 
     private fun loadArtwork(uri: android.net.Uri?) {
-        if (uri == null) {
-            artwork.setImageDrawable(null)
-            return
-        }
+        if (uri == null) return // Keep the previous cover instead of flickering.
         val key = uri.toString()
         if (key == requestedArtKey && artwork.drawable != null) return
         requestedArtKey = key
-        if (key == loadingArtKey) return
-        loadingArtKey = key
         artCache.get(key)?.let {
             artwork.setImageBitmap(it)
             return
         }
-        artwork.setImageDrawable(null)
+        if (key == loadingArtKey) return
+        loadingArtKey = key
         artExecutor.execute {
             val bitmap = runCatching {
                 val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -571,7 +615,12 @@ class MusicIslandService : Service() {
             artCache.put(key, bitmap)
             mainHandler.post {
                 if (loadingArtKey == key) loadingArtKey = null
-                if (overlayView != null && requestedArtKey == key) artwork.setImageBitmap(bitmap)
+                if (overlayView != null && requestedArtKey == key) {
+                    artwork.setImageBitmap(bitmap)
+                    // Soft fade-in instead of an abrupt image swap.
+                    artwork.alpha = 0.2f
+                    artwork.animate().alpha(1f).setDuration(260L).start()
+                }
             }
         }
     }
@@ -657,7 +706,25 @@ class MusicIslandService : Service() {
         }
         settings = settings.copy(mode = next)
         persistSettings()
-        applyMode()
+        val view = overlayView ?: return
+        // Slow, soft press animation, then a springy expansion.
+        view.animate().cancel()
+        view.animate()
+            .scaleX(0.93f)
+            .scaleY(0.93f)
+            .alpha(0.8f)
+            .setDuration(170L)
+            .withEndAction {
+                applyMode()
+                view.animate()
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .alpha(1f)
+                    .setDuration(380L)
+                    .setInterpolator(android.view.animation.OvershootInterpolator(1.1f))
+                    .start()
+            }
+            .start()
     }
 
     // ------------------------------------------------------------------ helpers
