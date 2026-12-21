@@ -22,6 +22,10 @@ class MainActivity : FlutterActivity() {
     private val settingsChannelName = "com.a.musicplayer/settings"
     private val requestCode = 4107
     private var pendingTrackResult: MethodChannel.Result? = null
+    private var pendingExport: String? = null
+    private var pendingRestore: MethodChannel.Result? = null
+    private val backupRequestCode = 4201
+    private val restoreRequestCode = 4202
     private var pendingForceRescan = false
     private var memoryTracks: List<Map<String, Any?>>? = null
 
@@ -277,6 +281,40 @@ class MainActivity : FlutterActivity() {
                     }
                 }
                 "isTelevision" -> result.success(isTelevision())
+                "exportSettings" -> {
+                    pendingExport = call.arguments as? String ?: ""
+                    val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "application/json"
+                        putExtra(Intent.EXTRA_TITLE, "a-music-settings.json")
+                    }
+                    try {
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(intent, backupRequestCode)
+                        result.success(null)
+                    } catch (e: Exception) {
+                        pendingExport = null
+                        result.error("NO_PICKER", e.message, null)
+                    }
+                }
+                "importSettings" -> {
+                    if (pendingRestore != null) {
+                        result.error("RESTORE_PENDING", "Another restore is in progress.", null)
+                    } else {
+                        pendingRestore = result
+                        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = "application/json"
+                        }
+                        try {
+                            @Suppress("DEPRECATION")
+                            startActivityForResult(intent, restoreRequestCode)
+                        } catch (e: Exception) {
+                            pendingRestore = null
+                            result.error("NO_PICKER", e.message, null)
+                        }
+                    }
+                }
                 "shareText" -> {
                     val text = call.arguments as? String
                     if (text.isNullOrBlank()) result.error("BAD_ARGUMENT", "Missing text.", null)
@@ -329,6 +367,37 @@ class MainActivity : FlutterActivity() {
             )
         } catch (e: Exception) {
             mapOf("error" to (e.message ?: "network"))
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == backupRequestCode) {
+            val json = pendingExport
+            pendingExport = null
+            val uri = data?.data
+            if (resultCode == RESULT_OK && json != null && uri != null) {
+                try {
+                    contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray()) }
+                } catch (_: Exception) {
+                }
+            }
+        } else if (requestCode == restoreRequestCode) {
+            val result = pendingRestore
+            pendingRestore = null
+            val uri = data?.data
+            if (resultCode == RESULT_OK && uri != null) {
+                val text = try {
+                    contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                } catch (e: Exception) {
+                    null
+                }
+                if (text != null) result?.success(text)
+                else result?.error("READ_FAILED", "Could not read the backup file.", null)
+            } else {
+                result?.success(null)
+            }
         }
     }
 

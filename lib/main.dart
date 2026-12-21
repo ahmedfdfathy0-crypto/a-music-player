@@ -13,7 +13,7 @@ const _panelHigh = Color(0xFF181818);
 const _playerChannel = MethodChannel('com.a.musicplayer/player');
 const _dspChannel = MethodChannel('com.a.musicplayer/dsp');
 const _settingsChannel = MethodChannel('com.a.musicplayer/settings');
-const _appVersion = '0.27.0';
+const _appVersion = '0.28.0';
 const _repoUrl = 'https://github.com/ahmedfdfathy0-crypto/a-music-player';
 const _instagramUrl = 'https://www.instagram.com/ahm._x8?fqnt=Z2gwZHdpMXloaThj';
 
@@ -1742,6 +1742,30 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     url.dispose();
   }
 
+  Future<void> _exportBackup() async {
+    try {
+      await _settingsChannel.invokeMethod('exportSettings', jsonEncode(_settings.toMap()));
+    } catch (_) {}
+  }
+
+  Future<void> _importBackup() async {
+    try {
+      final text = await _settingsChannel.invokeMethod<String>('importSettings');
+      if (text == null || text.isEmpty || !mounted) return;
+      final decoded = jsonDecode(text);
+      if (decoded is! Map) return;
+      _updateSettings(AppSettings.fromMap(decoded));
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(
+          content: Text(_t('Settings restored.')),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      if (mounted) await _loadLibrary(force: true);
+    } catch (_) {}
+  }
+
   Future<void> _exportM3u() async {
     final tracks = _visible;
     if (tracks.isEmpty) return;
@@ -2855,6 +2879,28 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
             const SizedBox(height: 8),
             Row(
               children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _exportBackup,
+                    icon: const Icon(Icons.backup_outlined, size: 17),
+                    label: Text(_t('Backup')),
+                    style: OutlinedButton.styleFrom(foregroundColor: Colors.white70, side: const BorderSide(color: Colors.white24)),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: _importBackup,
+                    icon: const Icon(Icons.restore_rounded, size: 17),
+                    label: Text(_t('Restore')),
+                    style: OutlinedButton.styleFrom(foregroundColor: Colors.white70, side: const BorderSide(color: Colors.white24)),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
                 const CircleAvatar(
                   radius: 14,
                   backgroundColor: Color(0xFF2A0B0A),
@@ -3323,6 +3369,9 @@ const _arabic = <String, String>{
   'Station name': 'اسم المحطة',
   'Cancel': 'إلغاء',
   'Save': 'حفظ',
+  'Backup': 'نسخ احتياطي',
+  'Restore': 'استعادة',
+  'Settings restored.': 'تمت استعادة الإعدادات.',
   'Wi-Fi remote': 'التحكم عبر الواي فاي',
   'Starts with the app on the same Wi-Fi': 'يبدأ مع التطبيق على نفس شبكة الواي فاي',
   'saved': 'محفوظ',
