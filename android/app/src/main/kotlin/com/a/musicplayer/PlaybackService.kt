@@ -657,6 +657,25 @@ class PlaybackService : MediaSessionService() {
         saveQueue()
     }
 
+    /** Plays an internet radio / HTTP audio stream. */
+    fun playStream(url: String, title: String) {
+        if (!::player.isInitialized) return
+        val item = MediaItem.Builder()
+            .setMediaId(url)
+            .setUri(url)
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(title.ifBlank { url })
+                    .setArtist("Internet radio")
+                    .build(),
+            )
+            .build()
+        if (player.volume < 1f) player.volume = 1f
+        player.setMediaItem(item)
+        player.prepare()
+        player.play()
+    }
+
     /** Plays a single audio file opened from another app (e.g. a 320 kbps MP3). */
     fun playSingle(uri: Uri) {
         val name = uri.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.') ?: "Audio"

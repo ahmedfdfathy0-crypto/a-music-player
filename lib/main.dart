@@ -13,7 +13,7 @@ const _panelHigh = Color(0xFF181818);
 const _playerChannel = MethodChannel('com.a.musicplayer/player');
 const _dspChannel = MethodChannel('com.a.musicplayer/dsp');
 const _settingsChannel = MethodChannel('com.a.musicplayer/settings');
-const _appVersion = '0.24.0';
+const _appVersion = '0.25.0';
 const _repoUrl = 'https://github.com/ahmedfdfathy0-crypto/a-music-player';
 const _instagramUrl = 'https://www.instagram.com/ahm._x8?fqnt=Z2gwZHdpMXloaThj';
 
@@ -32,6 +32,7 @@ class AppSettings {
     this.language = 'en',
     this.includeVideos = false,
     this.fontScale = 1.0,
+    this.streams = '[]',
     this.favorites = const <String>{},
   });
 
@@ -42,6 +43,7 @@ class AppSettings {
   final String language;
   final bool includeVideos;
   final double fontScale;
+  final String streams;
   final Set<String> favorites;
 
   static const accents = <Color>[
@@ -82,6 +84,7 @@ class AppSettings {
     String? language,
     bool? includeVideos,
     double? fontScale,
+    String? streams,
     Set<String>? favorites,
   }) => AppSettings(
     accentIndex: accentIndex ?? this.accentIndex,
@@ -91,6 +94,7 @@ class AppSettings {
     language: language ?? this.language,
     includeVideos: includeVideos ?? this.includeVideos,
     fontScale: fontScale ?? this.fontScale,
+    streams: streams ?? this.streams,
     favorites: favorites ?? this.favorites,
   );
 
@@ -102,6 +106,7 @@ class AppSettings {
     language: '${map['language'] ?? 'en'}' == 'ar' ? 'ar' : 'en',
     includeVideos: map['includeVideos'] == true,
     fontScale: ((map['fontScale'] as num?)?.toDouble() ?? 1.0).clamp(0.85, 1.4),
+    streams: '${map['streams'] ?? '[]'}',
     favorites: ((map['favorites'] as List?) ?? const [])
         .map((e) => '$e')
         .toSet(),
@@ -115,6 +120,7 @@ class AppSettings {
     'language': language,
     'includeVideos': includeVideos,
     'fontScale': fontScale,
+    'streams': streams,
     'favorites': favorites.toList(),
   };
 }
@@ -1650,6 +1656,78 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     ),
   );
 
+  List<Map<String, String>> get _streams {
+    try {
+      final list = jsonDecode(_settings.streams) as List<dynamic>;
+      return [
+        for (final entry in list.whereType<Map>())
+          {'name': '${entry['name'] ?? ''}', 'url': '${entry['url'] ?? ''}'},
+      ];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  void _saveStreams(List<Map<String, String>> list) =>
+      _updateSettings(_settings.copyWith(streams: jsonEncode(list)));
+
+  Future<void> _playStream(Map<String, String> station) async {
+    try {
+      await _playerChannel.invokeMethod('playStream', {
+        'url': station['url'],
+        'title': station['name'],
+      });
+      await _refreshState();
+    } catch (_) {}
+  }
+
+  Future<void> _addStreamDialog() async {
+    final name = TextEditingController();
+    final url = TextEditingController();
+    await showDialog<void>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        backgroundColor: _panel,
+        title: Text(_t('Add station')),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: name,
+              decoration: InputDecoration(labelText: _t('Station name')),
+            ),
+            TextField(
+              controller: url,
+              decoration: const InputDecoration(labelText: 'URL', hintText: 'https://...'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialog).pop(),
+            child: Text(_t('Cancel')),
+          ),
+          TextButton(
+            onPressed: () {
+              final link = url.text.trim();
+              if (link.isNotEmpty) {
+                final label = name.text.trim();
+                _saveStreams([
+                  ..._streams,
+                  {'name': label.isEmpty ? link : label, 'url': link},
+                ]);
+              }
+              Navigator.of(dialog).pop();
+            },
+            child: Text(_t('Save')),
+          ),
+        ],
+      ),
+    );
+    name.dispose();
+    url.dispose();
+  }
+
   Future<void> _exportM3u() async {
     final tracks = _visible;
     if (tracks.isEmpty) return;
@@ -2623,6 +2701,35 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
         const SizedBox(height: 12),
         _card(
           children: [
+            _cardHeader(Icons.radio_rounded, _t('INTERNET RADIO'), '${_streams.length}'),
+            if (_streams.isEmpty)
+              Text(
+                _t('Add a stream URL to play online radio.'),
+                style: const TextStyle(color: Colors.white54, fontSize: 12, height: 1.4),
+              ),
+            for (var i = 0; i < _streams.length; i++)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                leading: Icon(Icons.radio, size: 18, color: accent),
+                title: Text(_streams[i]['name']!, maxLines: 1, overflow: TextOverflow.ellipsis),
+                subtitle: Text(_streams[i]['url']!, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11)),
+                onTap: () => _playStream(_streams[i]),
+                trailing: IconButton(
+                  icon: const Icon(Icons.close_rounded, size: 16),
+                  onPressed: () => _saveStreams([..._streams]..removeAt(i)),
+                ),
+              ),
+            TextButton.icon(
+              onPressed: _addStreamDialog,
+              icon: const Icon(Icons.add_rounded, size: 17),
+              label: Text(_t('Add station')),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        _card(
+          children: [
             _cardHeader(Icons.play_circle_outline, _t('PLAYBACK'), 'MEDIA3'),
             _SettingRow(
               icon: Icons.notifications_active_outlined,
@@ -3196,6 +3303,12 @@ const _arabic = <String, String>{
   'Battery optimization': 'تحسين البطارية',
   'Exempt to keep playing in the background': 'استثناء لإكمال التشغيل في الخلفية',
   'Exempt': 'استثناء',
+  'INTERNET RADIO': 'راديو الإنترنت',
+  'Add a stream URL to play online radio.': 'أضف رابط بث لتشغيل راديو أون لاين.',
+  'Add station': 'إضافة محطة',
+  'Station name': 'اسم المحطة',
+  'Cancel': 'إلغاء',
+  'Save': 'حفظ',
   'Wi-Fi remote': 'التحكم عبر الواي فاي',
   'Starts with the app on the same Wi-Fi': 'يبدأ مع التطبيق على نفس شبكة الواي فاي',
   'saved': 'محفوظ',

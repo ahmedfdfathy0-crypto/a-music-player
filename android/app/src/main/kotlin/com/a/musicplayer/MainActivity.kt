@@ -129,6 +129,16 @@ class MainActivity : FlutterActivity() {
                     )
                     result.success(null)
                 }
+                "playStream" -> {
+                    val args = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
+                    val url = args["url"] as? String
+                    val title = args["title"] as? String ?: "Radio"
+                    if (url.isNullOrBlank()) result.error("BAD_ARGUMENT", "Missing stream URL.", null)
+                    else {
+                        PlaybackService.instance?.playStream(url, title)
+                        result.success(null)
+                    }
+                }
                 "playNext" -> {
                     val row = call.argument<Map<String, Any?>>("track")
                     if (row == null) result.error("BAD_ARGUMENT", "Missing track.", null)
@@ -235,6 +245,7 @@ class MainActivity : FlutterActivity() {
                     (args["sortMode"] as? Number)?.let { editor.putInt("sort_mode", it.toInt()) }
                     (args["includeVideos"] as? Boolean)?.let { editor.putBoolean("include_videos", it) }
                     (args["fontScale"] as? Number)?.let { editor.putFloat("font_scale", it.toFloat()) }
+                    (args["streams"] as? String)?.let { editor.putString("streams_json", it) }
                     (args["language"] as? String)?.let {
                         editor.putString("ui_language", if (it == "ar") "ar" else "en")
                     }
@@ -336,6 +347,7 @@ class MainActivity : FlutterActivity() {
         "language" to (prefs.getString("ui_language", "en") ?: "en"),
         "includeVideos" to prefs.getBoolean("include_videos", false),
         "fontScale" to prefs.getFloat("font_scale", 1f).toDouble(),
+        "streams" to (prefs.getString("streams_json", "[]") ?: "[]"),
         "favorites" to (prefs.getStringSet("favorites", emptySet()) ?: emptySet()).toList(),
     )
 
