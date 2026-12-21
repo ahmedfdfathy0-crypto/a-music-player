@@ -74,7 +74,7 @@ class AMusicDspProcessor : BaseAudioProcessor() {
             eqGains = List(10) { i -> value.eqGains.getOrElse(i) { 0f }.coerceIn(-12f, 12f) },
             eqPreamp = value.eqPreamp.coerceIn(-12f, 12f),
             stereoWidth = value.stereoWidth.coerceIn(0f, 2f),
-            karaokeAmount = value.karaokeAmount.coerceIn(0f, 1f),
+            karaokeAmount = value.karaokeAmount.coerceIn(-1f, 1f),
         )
     }
 
@@ -489,15 +489,23 @@ class AMusicDspProcessor : BaseAudioProcessor() {
             right = mid - side
         }
 
-        // Karaoke: cancels the centered vocal image, then restores the low end.
-        if (channelCount == 2 && config.karaoke && config.karaokeAmount > 0f) {
-            val strength = config.karaokeAmount.coerceIn(0f, 1f)
+        // Karaoke: positive values cancel the centered vocal image (and
+        // restore the low end); negative values isolate the center instead,
+        // which is the vocal-isolation mode for headphones.
+        if (channelCount == 2 && config.karaoke && config.karaokeAmount != 0f) {
+            val amount = config.karaokeAmount
             val mid = (left + right) * 0.5f
-            left -= mid * strength
-            right -= mid * strength
-            val low = (bassLowLeft + bassLowRight) * 0.5f
-            left += low * strength * 0.8f
-            right += low * strength * 0.8f
+            if (amount > 0f) {
+                left -= mid * amount
+                right -= mid * amount
+                val low = (bassLowLeft + bassLowRight) * 0.5f
+                left += low * amount * 0.8f
+                right += low * amount * 0.8f
+            } else {
+                val isolate = -amount
+                left = left * (1f - isolate) + mid * isolate
+                right = right * (1f - isolate) + mid * isolate
+            }
         }
 
         if (config.eqEnabled) {

@@ -13,7 +13,7 @@ const _panelHigh = Color(0xFF181818);
 const _playerChannel = MethodChannel('com.a.musicplayer/player');
 const _dspChannel = MethodChannel('com.a.musicplayer/dsp');
 const _settingsChannel = MethodChannel('com.a.musicplayer/settings');
-const _appVersion = '0.36.0';
+const _appVersion = '0.37.0';
 const _repoUrl = 'https://github.com/ahmedfdfathy0-crypto/a-music-player';
 const _instagramUrl = 'https://www.instagram.com/ahm._x8?fqnt=Z2gwZHdpMXloaThj';
 
@@ -2048,7 +2048,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     final bassMono = _dsp['bassMono'] == true;
     final stereoWidth = ((_dsp['stereoWidth'] as num?)?.toDouble() ?? 1).clamp(0.0, 2.0);
     final karaoke = _dsp['karaoke'] == true;
-    final karaokeAmount = ((_dsp['karaokeAmount'] as num?)?.toDouble() ?? 0.8).clamp(0.0, 1.0);
+    final karaokeAmount = ((_dsp['karaokeAmount'] as num?)?.toDouble() ?? 0.8).clamp(-1.0, 1.0);
     final bassNames = [_t('Off'), _t('Soft'), _t('Punch'), _t('Heavy'), _t('Club')];
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
@@ -2169,10 +2169,10 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
             ),
             if (karaoke)
               _labeledSlider(
-                'VOICE REMOVAL',
-                '${(karaokeAmount * 100).round()}%',
+                karaokeAmount < 0 ? 'VOCAL ISOLATE' : 'VOICE REMOVAL',
+                '${(karaokeAmount.abs() * 100).round()}%',
                 karaokeAmount,
-                0,
+                -1,
                 1,
                 (v) => _setDsp({'karaokeAmount': v}),
               ),
