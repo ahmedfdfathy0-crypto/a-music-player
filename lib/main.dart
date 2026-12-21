@@ -13,7 +13,7 @@ const _panelHigh = Color(0xFF181818);
 const _playerChannel = MethodChannel('com.a.musicplayer/player');
 const _dspChannel = MethodChannel('com.a.musicplayer/dsp');
 const _settingsChannel = MethodChannel('com.a.musicplayer/settings');
-const _appVersion = '0.34.0';
+const _appVersion = '0.35.0';
 const _repoUrl = 'https://github.com/ahmedfdfathy0-crypto/a-music-player';
 const _instagramUrl = 'https://www.instagram.com/ahm._x8?fqnt=Z2gwZHdpMXloaThj';
 
@@ -3931,6 +3931,39 @@ class _LyricsSheetState extends State<_LyricsSheet> {
     }
   }
 
+  Future<void> _searchOnline() async {
+    try {
+      await _settingsChannel.invokeMethod(
+        'openUrl',
+        'https://www.google.com/search?q=${Uri.encodeComponent('${widget.track.title} ${widget.track.artist} lyrics')}',
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _pasteLyrics() async {
+    try {
+      final data = await Clipboard.getData(Clipboard.kTextPlain);
+      final text = data?.text;
+      if (text == null || text.trim().isEmpty || !mounted) return;
+      var lines = _parse(text);
+      if (lines.isNotEmpty && lines.every((line) => line.ms == null)) {
+        // No timestamps: spread the lines across the track so the highlight
+        // still follows the audio.
+        final duration = widget.track.durationMs > 0 ? widget.track.durationMs : 180000;
+        lines = [
+          for (var i = 0; i < lines.length; i++)
+            _LyricLine(i * duration ~/ lines.length, lines[i].text),
+        ];
+      }
+      setState(() {
+        _raw = text;
+        _online = false;
+        _lines = lines;
+        _current = -1;
+      });
+    } catch (_) {}
+  }
+
   Future<void> _fetchOnline() async {
     setState(() {
       _loading = true;
@@ -4034,8 +4067,14 @@ class _LyricsSheetState extends State<_LyricsSheet> {
                 icon: Icon(_centered ? Icons.format_align_center : Icons.format_align_left, size: 19),
               ),
               IconButton(
-                onPressed: _loading ? null : _fetchOnline,
-                icon: Icon(Icons.cloud_download_outlined, size: 19, color: accent),
+                tooltip: 'Paste lyrics',
+                onPressed: _pasteLyrics,
+                icon: const Icon(Icons.content_paste_rounded, size: 19),
+              ),
+              IconButton(
+                tooltip: 'Search lyrics on Google',
+                onPressed: _searchOnline,
+                icon: Icon(Icons.travel_explore_rounded, size: 19, color: accent),
               ),
             ],
           ),
