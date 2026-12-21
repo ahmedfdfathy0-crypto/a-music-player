@@ -187,3 +187,16 @@ android/app/src/main/AndroidManifest.xml           أذونات الوسائط �
 android/app/build.gradle.kts                       هوية التطبيق وMedia3 والتوقيع
 assets/brand/                                       شعار وأيقونات A
 ```
+
+
+## التحكم من تطبيقات الأتمتة (Tasker/MacroDroid/adb)
+
+الإصدار `0.27.0+30` يضيف مستقبل بث:
+
+```
+adb shell am broadcast -a com.a.musicplayer.CONTROL --es command next
+```
+
+الأوامر: `play`, `pause`, `toggle`, `next`, `prev`, `bass_up`, `bass_down`,
+`spatial`, `eq`, `shuffle`, `repeat`, `sleep_15`, `sleep_30`, `sleep_60`,
+`sleep_off`, `sleep_track`.
