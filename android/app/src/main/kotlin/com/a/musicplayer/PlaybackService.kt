@@ -39,6 +39,7 @@ class PlaybackService : MediaSessionService() {
         const val ACTION_REWIND = "com.a.musicplayer.action.REWIND"
         const val ACTION_FAVORITE = "com.a.musicplayer.action.FAVORITE"
         const val ACTION_CLOSE = "com.a.musicplayer.action.CLOSE"
+        const val ACTION_RESUME_LAST = "com.a.musicplayer.action.RESUME_LAST"
         const val ACTION_FORWARD = "com.a.musicplayer.action.FORWARD"
         const val ACTION_PREVIOUS = "com.a.musicplayer.action.PREVIOUS"
         const val ACTION_OPEN_AUDIO = "com.a.musicplayer.action.OPEN_AUDIO"
@@ -264,6 +265,10 @@ class PlaybackService : MediaSessionService() {
             ACTION_TOGGLE_PLAY -> togglePlay()
             ACTION_PLAY -> if (!player.isPlaying) togglePlay()
             ACTION_PAUSE -> if (player.isPlaying) togglePlay()
+            ACTION_RESUME_LAST -> if (player.mediaItemCount > 0) {
+                player.prepare()
+                player.play()
+            }
             ACTION_NEXT -> player.seekToNextMediaItem()
             ACTION_REWIND -> player.seekBack()
             ACTION_FAVORITE -> toggleFavorite()

@@ -251,6 +251,7 @@ class MainActivity : FlutterActivity() {
                     (args["fontScale"] as? Number)?.let { editor.putFloat("font_scale", it.toFloat()) }
                     (args["streams"] as? String)?.let { editor.putString("streams_json", it) }
                     (args["headsetAutoPlay"] as? Boolean)?.let { editor.putBoolean("headset_auto_play", it) }
+                    (args["startOnBoot"] as? Boolean)?.let { editor.putBoolean("start_on_boot", it) }
                     (args["language"] as? String)?.let {
                         editor.putString("ui_language", if (it == "ar") "ar" else "en")
                     }
@@ -419,6 +420,7 @@ class MainActivity : FlutterActivity() {
         "fontScale" to prefs.getFloat("font_scale", 1f).toDouble(),
         "streams" to (prefs.getString("streams_json", "[]") ?: "[]"),
         "headsetAutoPlay" to prefs.getBoolean("headset_auto_play", true),
+        "startOnBoot" to prefs.getBoolean("start_on_boot", false),
         "favorites" to (prefs.getStringSet("favorites", emptySet()) ?: emptySet()).toList(),
     )
 
