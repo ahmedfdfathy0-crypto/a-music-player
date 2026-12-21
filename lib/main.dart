@@ -13,7 +13,7 @@ const _panelHigh = Color(0xFF181818);
 const _playerChannel = MethodChannel('com.a.musicplayer/player');
 const _dspChannel = MethodChannel('com.a.musicplayer/dsp');
 const _settingsChannel = MethodChannel('com.a.musicplayer/settings');
-const _appVersion = '0.32.0';
+const _appVersion = '0.33.0';
 const _repoUrl = 'https://github.com/ahmedfdfathy0-crypto/a-music-player';
 const _instagramUrl = 'https://www.instagram.com/ahm._x8?fqnt=Z2gwZHdpMXloaThj';
 
@@ -1304,6 +1304,12 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               ),
               const Spacer(),
               IconButton(
+                tooltip: 'Lyrics',
+                visualDensity: VisualDensity.compact,
+                onPressed: () => _openLyrics(current),
+                icon: Icon(Icons.lyrics_outlined, size: 19, color: accent),
+              ),
+              IconButton(
                 tooltip: 'Vinyl mode',
                 visualDensity: VisualDensity.compact,
                 onPressed: () => setState(() => _vinyl = !_vinyl),
@@ -1796,6 +1802,19 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     try {
       await _settingsChannel.invokeMethod('shareText', buffer.toString());
     } catch (_) {}
+  }
+
+  Future<void> _openLyrics(Track track) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: _panel,
+      showDragHandle: true,
+      builder: (_) => FractionallySizedBox(
+        heightFactor: .92,
+        child: _LyricsSheet(track: track, accent: _settings.accent, tr: _t),
+      ),
+    );
   }
 
   Future<void> _openQueue() async {
@@ -3420,6 +3439,11 @@ const _arabic = <String, String>{
   'Station name': 'اسم المحطة',
   'Cancel': 'إلغاء',
   'Save': 'حفظ',
+  'No lyrics found.': 'لم يتم العثور على كلمات.',
+  'No lyrics next to this track.': 'لا توجد كلمات بجانب هذا المقطع.',
+  'Download lyrics from the internet': 'تنزيل الكلمات من الإنترنت',
+  'Lyrics from the internet': 'الكلمات من الإنترنت',
+  'Lyrics from the file': 'الكلمات من الملف',
   'Start on boot': 'البدء عند الإقلاع',
   'Resume the last queue when the device boots': 'استئناف آخر طابور عند تشغيل الجهاز',
   'Auto play on headset connect': 'تشغيل تلقائي عند توصيل السماعة',
@@ -3840,4 +3864,245 @@ class _SpinningArtState extends State<_SpinningArt> with SingleTickerProviderSta
 
   @override
   Widget build(BuildContext context) => RotationTransition(turns: _c, child: widget.child);
+}
+
+
+// ---------------------------------------------------------------------------
+// Synced lyrics
+// ---------------------------------------------------------------------------
+
+class _LyricLine {
+  const _LyricLine(this.ms, this.text);
+  final int? ms;
+  final String text;
+}
+
+class _LyricsSheet extends StatefulWidget {
+  const _LyricsSheet({required this.track, required this.accent, required this.tr});
+  final Track track;
+  final Color accent;
+  final String Function(String) tr;
+
+  @override
+  State<_LyricsSheet> createState() => _LyricsSheetState();
+}
+
+class _LyricsSheetState extends State<_LyricsSheet> {
+  static final _timestamp = RegExp(r'\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]');
+
+  final ScrollController _scroll = ScrollController();
+  List<_LyricLine> _lines = [];
+  String? _raw;
+  bool _loading = true;
+  bool _online = false;
+  bool _triedOnline = false;
+  double _fontSize = 22;
+  bool _centered = true;
+  int _current = -1;
+  Timer? _ticker;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadLocal();
+    _ticker = Timer.periodic(const Duration(milliseconds: 500), (_) => _sync());
+  }
+
+  @override
+  void dispose() {
+    _ticker?.cancel();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadLocal() async {
+    try {
+      final text = await _playerChannel.invokeMethod<String>('getLyrics', widget.track.uri);
+      if (!mounted) return;
+      setState(() {
+        _raw = text;
+        _lines = _parse(text ?? '');
+        _loading = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _fetchOnline() async {
+    setState(() {
+      _loading = true;
+      _triedOnline = true;
+    });
+    try {
+      final text = await _playerChannel.invokeMethod<String>('fetchLyrics', {
+        'title': widget.track.title,
+        'artist': widget.track.artist,
+        'durationMs': widget.track.durationMs,
+      });
+      if (!mounted) return;
+      setState(() {
+        _raw = text;
+        _online = text != null;
+        _lines = _parse(text ?? '');
+        _loading = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  List<_LyricLine> _parse(String text) {
+    final result = <_LyricLine>[];
+    for (final raw in text.split('\n')) {
+      final matches = _timestamp.allMatches(raw);
+      final content = raw.replaceAll(_timestamp, '').trim();
+      if (matches.isEmpty) {
+        if (raw.trim().isNotEmpty) result.add(_LyricLine(null, raw.trim()));
+        continue;
+      }
+      for (final match in matches) {
+        final minutes = int.parse(match.group(1)!);
+        final seconds = int.parse(match.group(2)!);
+        final fraction = match.group(3) == null
+            ? 0
+            : int.parse(match.group(3)!.padRight(3, '0').substring(0, 3));
+        result.add(_LyricLine(minutes * 60000 + seconds * 1000 + fraction, content));
+      }
+    }
+    if (result.every((line) => line.ms == null)) return result;
+    result.sort((a, b) => (a.ms ?? 0).compareTo(b.ms ?? 0));
+    return result;
+  }
+
+  Future<void> _sync() async {
+    if (_lines.isEmpty || !_lines.any((line) => line.ms != null)) return;
+    try {
+      final state = await _playerChannel.invokeMapMethod<dynamic, dynamic>('getState');
+      final position = (state?['positionMs'] as num?)?.toInt() ?? 0;
+      var index = -1;
+      for (var i = 0; i < _lines.length; i++) {
+        final ms = _lines[i].ms;
+        if (ms != null && ms <= position + 150) index = i;
+      }
+      if (index != _current && mounted) {
+        setState(() => _current = index);
+        if (_scroll.hasClients && index >= 0) {
+          final target = (index * _fontSize * 1.9 - 160)
+              .clamp(0.0, _scroll.position.maxScrollExtent);
+          _scroll.animateTo(
+            target,
+            duration: const Duration(milliseconds: 350),
+            curve: Curves.easeOut,
+          );
+        }
+      }
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = widget.tr;
+    final accent = widget.accent;
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 8, 6),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(widget.track.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+                    Text(widget.track.artist, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white54, fontSize: 12)),
+                  ],
+                ),
+              ),
+              IconButton(
+                onPressed: () => setState(() => _fontSize = (_fontSize - 2).clamp(14, 40)),
+                icon: const Icon(Icons.text_decrease_rounded, size: 19),
+              ),
+              IconButton(
+                onPressed: () => setState(() => _fontSize = (_fontSize + 2).clamp(14, 40)),
+                icon: const Icon(Icons.text_increase_rounded, size: 19),
+              ),
+              IconButton(
+                onPressed: () => setState(() => _centered = !_centered),
+                icon: Icon(_centered ? Icons.format_align_center : Icons.format_align_left, size: 19),
+              ),
+              IconButton(
+                onPressed: _loading ? null : _fetchOnline,
+                icon: Icon(Icons.cloud_download_outlined, size: 19, color: accent),
+              ),
+            ],
+          ),
+        ),
+        const Divider(height: 1, color: Colors.white12),
+        Expanded(
+          child: _loading
+              ? Center(child: CircularProgressIndicator(color: accent))
+              : _lines.isEmpty
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.lyrics_outlined, size: 46, color: Colors.white24),
+                        const SizedBox(height: 12),
+                        Text(
+                          _triedOnline ? t('No lyrics found.') : t('No lyrics next to this track.'),
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(color: Colors.white54),
+                        ),
+                        const SizedBox(height: 12),
+                        FilledButton.icon(
+                          onPressed: _fetchOnline,
+                          icon: const Icon(Icons.cloud_download_outlined, size: 18),
+                          label: Text(t('Download lyrics from the internet')),
+                          style: FilledButton.styleFrom(backgroundColor: accent),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              : ListView.builder(
+                  controller: _scroll,
+                  padding: const EdgeInsets.fromLTRB(20, 14, 20, 40),
+                  itemCount: _lines.length,
+                  itemBuilder: (_, i) {
+                    final line = _lines[i];
+                    final active = i == _current;
+                    return Padding(
+                      padding: EdgeInsets.symmetric(vertical: _fontSize * .22),
+                      child: AnimatedDefaultTextStyle(
+                        duration: const Duration(milliseconds: 220),
+                        textAlign: _centered ? TextAlign.center : TextAlign.start,
+                        style: TextStyle(
+                          fontSize: active ? _fontSize * 1.12 : _fontSize,
+                          height: 1.35,
+                          fontWeight: active ? FontWeight.w800 : FontWeight.w500,
+                          color: active ? accent : Colors.white38,
+                        ),
+                        child: Text(
+                          line.text.isEmpty ? '♪' : line.text,
+                          textAlign: _centered ? TextAlign.center : TextAlign.start,
+                        ),
+                      ),
+                    );
+                  },
+                ),
+        ),
+        if (_raw != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(
+              _online ? t('Lyrics from the internet') : t('Lyrics from the file'),
+              style: const TextStyle(color: Colors.white24, fontSize: 10),
+            ),
+          ),
+      ],
+    );
+  }
 }

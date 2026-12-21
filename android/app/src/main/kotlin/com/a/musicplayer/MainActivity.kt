@@ -283,6 +283,23 @@ class MainActivity : FlutterActivity() {
                     }
                 }
                 "isTelevision" -> result.success(isTelevision())
+                "getLyrics" -> {
+                    val uri = call.arguments as? String
+                    Thread {
+                        val text = uri?.let { readLyrics(it) }
+                        runOnUiThread { result.success(text) }
+                    }.start()
+                }
+                "fetchLyrics" -> {
+                    val args = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
+                    val title = args["title"] as? String ?: ""
+                    val artist = args["artist"] as? String ?: ""
+                    val duration = (args["durationMs"] as? Number)?.toLong() ?: 0L
+                    Thread {
+                        val text = fetchOnlineLyrics(title, artist, duration)
+                        runOnUiThread { result.success(text) }
+                    }.start()
+                }
                 "exportSettings" -> {
                     pendingExport = call.arguments as? String ?: ""
                     val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
@@ -653,6 +670,43 @@ class MainActivity : FlutterActivity() {
             }
         }
         return rows
+    }
+
+    private fun readLyrics(uriString: String): String? {
+        val audioPath = try {
+            contentResolver.query(
+                Uri.parse(uriString), arrayOf(MediaStore.Audio.Media.DATA), null, null, null,
+            )?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+        } catch (_: Exception) {
+            null
+        }
+        val audio = audioPath?.let { File(it) } ?: return null
+        val parent = audio.parentFile ?: return null
+        val base = audio.name.substringBeforeLast('.')
+        for (ext in listOf("lrc", "LRC", "txt", "lyrics")) {
+            val candidate = File(parent, "$base.$ext")
+            if (candidate.isFile && candidate.length() in 1..1_000_000) return candidate.readText()
+        }
+        return null
+    }
+
+    private fun fetchOnlineLyrics(title: String, artist: String, durationMs: Long): String? {
+        if (title.isBlank()) return null
+        return try {
+            val query = "artist_name=${java.net.URLEncoder.encode(artist, "UTF-8")}" +
+                "&track_name=${java.net.URLEncoder.encode(title, "UTF-8")}" +
+                if (durationMs > 0) "&duration=${durationMs / 1000}" else ""
+            val conn = java.net.URL("https://lrclib.net/api/get?$query").openConnection() as java.net.HttpURLConnection
+            conn.setRequestProperty("User-Agent", "A-Music-Player (github.com/ahmedfdfathy0-crypto/a-music-player)")
+            conn.connectTimeout = 8000
+            conn.readTimeout = 8000
+            if (conn.responseCode != 200) return null
+            val json = JSONObject(conn.inputStream.bufferedReader().readText())
+            val synced = json.optString("syncedLyrics")
+            if (synced.isNotBlank()) synced else json.optString("plainLyrics").ifBlank { null }
+        } catch (_: Exception) {
+            null
+        }
     }
 
     /** Reads embedded album art; returns null when the device has none. */
