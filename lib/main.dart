@@ -13,7 +13,7 @@ const _panelHigh = Color(0xFF181818);
 const _playerChannel = MethodChannel('com.a.musicplayer/player');
 const _dspChannel = MethodChannel('com.a.musicplayer/dsp');
 const _settingsChannel = MethodChannel('com.a.musicplayer/settings');
-const _appVersion = '0.30.0';
+const _appVersion = '0.31.0';
 const _repoUrl = 'https://github.com/ahmedfdfathy0-crypto/a-music-player';
 const _instagramUrl = 'https://www.instagram.com/ahm._x8?fqnt=Z2gwZHdpMXloaThj';
 
@@ -772,6 +772,12 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
   }
 
   static const _sortNames = ['Title', 'Artist', 'Album', 'Longest', 'Newest'];
+  // Verified public streams (tap to play; no FM frequencies involved).
+  static const _radioPresets = <String, String>{
+    'القرآن - الشارقة': 'https://l3.itworkscdn.net/smcquranlive/quranradiolive/icecast.audio',
+    'القرآن - زينو': 'https://stream.zeno.fm/pyc8kax6f2zuv',
+  };
+
   static const _themePresets = <String, List<double>>{
     'OLED Black': [0, 0, 1],
     'Crimson': [0, .45, 0],
@@ -2746,6 +2752,19 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
         _card(
           children: [
             _cardHeader(Icons.radio_rounded, _t('INTERNET RADIO'), '${_streams.length}'),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                for (final preset in _radioPresets.entries)
+                  ActionChip(
+                    avatar: const Icon(Icons.play_arrow_rounded, size: 15),
+                    label: Text(preset.key),
+                    onPressed: () => _playStream({'name': preset.key, 'url': preset.value}),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 6),
             if (_streams.isEmpty)
               Text(
                 _t('Add a stream URL to play online radio.'),
