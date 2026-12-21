@@ -75,7 +75,7 @@ class AMusicNotificationProvider(
             .setShowWhen(false)
             .setOnlyAlertOnce(true)
             .setOngoing(playing)
-            .addAction(action(R.drawable.ic_shortcut_play, "السابق", 1, PlaybackService.ACTION_PREVIOUS))
+            .addAction(action(R.drawable.ic_shortcut_prev, "السابق", 1, PlaybackService.ACTION_PREVIOUS))
             .addAction(
                 action(
                     if (playing) R.drawable.ic_shortcut_pause else R.drawable.ic_shortcut_play,
@@ -111,9 +111,14 @@ class AMusicNotificationProvider(
         return (prefs.getStringSet("favorites", emptySet()) ?: emptySet()).contains(id)
     }
 
+    private var lastArtKey: String? = null
+    private var lastArt: android.graphics.Bitmap? = null
+
     private fun largeArtwork(): android.graphics.Bitmap? {
         val uri = player.currentMediaItem?.mediaMetadata?.artworkUri ?: return null
-        return try {
+        val key = uri.toString()
+        if (key == lastArtKey) return lastArt
+        val bitmap = try {
             val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
             context.contentResolver.openInputStream(uri)?.use {
                 android.graphics.BitmapFactory.decodeStream(it, null, bounds)
@@ -128,6 +133,9 @@ class AMusicNotificationProvider(
         } catch (_: Exception) {
             null
         }
+        lastArtKey = key
+        lastArt = bitmap
+        return bitmap
     }
 
     override fun handleCustomCommand(session: MediaSession, action: String, extras: Bundle): Boolean = false

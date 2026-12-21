@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">A</string>
+    <string name="shortcut_toggle">تشغيل / إيقاف</string>
+    <string name="shortcut_toggle_long">تبديل التشغيل</string>
+    <string name="shortcut_resume">متابعة</string>
+    <string name="shortcut_resume_long">متابعة آخر مقطع</string>
+    <string name="notification_channel_name">تشغيل A</string>
+    <string name="widget_description">ودجة مشغّل A</string>
+    <string name="widget_prev">السابق</string>
+    <string name="widget_play">تشغيل</string>
+    <string name="widget_next">التالي</string>
+</resources>

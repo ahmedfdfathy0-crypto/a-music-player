@@ -35,6 +35,16 @@ class MainActivity : FlutterActivity() {
         startService(Intent(this, PlaybackService::class.java))
     }
 
+    override fun onStart() {
+        super.onStart()
+        MusicIslandService.setAppVisible(true)
+    }
+
+    override fun onStop() {
+        MusicIslandService.setAppVisible(false)
+        super.onStop()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -116,7 +126,18 @@ class MainActivity : FlutterActivity() {
                         runOnUiThread { result.success(bytes) }
                     }.start()
                 }
+                "getAlbumMood" -> {
+                    val albumId = (call.argument<Number>("albumId") ?: -1).toLong()
+                    Thread {
+                        val color = readAlbumMood(albumId)
+                        runOnUiThread { result.success(color) }
+                    }.start()
+                }
                 "getSpectrum" -> result.success(PlaybackService.instance?.spectrumSnapshot() ?: emptyList<Float>())
+                "setSpectrumEnabled" -> {
+                    PlaybackService.instance?.setSpectrumEnabled(call.arguments == true)
+                    result.success(null)
+                }
                 "getQueue" -> result.success(PlaybackService.instance?.queueSnapshot() ?: emptyList<Map<String, Any?>>())
                 "jumpTo" -> {
                     PlaybackService.instance?.jumpToQueueItem((call.arguments as? Number)?.toInt() ?: -1)
@@ -217,6 +238,8 @@ class MainActivity : FlutterActivity() {
                             stereoWidth = (args["stereoWidth"] as? Number)?.toFloat() ?: (current["stereoWidth"] as Double).toFloat(),
                             karaoke = args["karaoke"] as? Boolean ?: current["karaoke"] as Boolean,
                             karaokeAmount = (args["karaokeAmount"] as? Number)?.toFloat() ?: (current["karaokeAmount"] as Double).toFloat(),
+                            subBass = (args["subBass"] as? Number)?.toFloat() ?: (current["subBass"] as Double).toFloat(),
+                            noiseGate = (args["noiseGate"] as? Number)?.toFloat() ?: (current["noiseGate"] as Double).toFloat(),
                         )
                         result.success(service.dspState())
                     }
@@ -241,6 +264,14 @@ class MainActivity : FlutterActivity() {
             val prefs = getSharedPreferences("a_settings", MODE_PRIVATE)
             when (call.method) {
                 "getSettings" -> result.success(settingsSnapshot(prefs))
+                "getIslandSettings" -> result.success(MusicIslandService.snapshot(prefs))
+                "setIslandSettings" -> {
+                    val args = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
+                    val snapshot = MusicIslandService.save(prefs, args)
+                    MusicIslandService.refresh(this)
+                    result.success(snapshot)
+                }
+                "canDrawOverlays" -> result.success(android.provider.Settings.canDrawOverlays(this))
                 "setSettings" -> {
                     val args = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
                     val editor = prefs.edit()
@@ -257,11 +288,29 @@ class MainActivity : FlutterActivity() {
                         editor.putBoolean("haptic_bass", it)
                         PlaybackService.instance?.setHapticBass(it)
                     }
+                    (args["performanceProfile"] as? Number)?.let {
+                        editor.putInt("performance_profile", it.toInt().coerceIn(0, 2))
+                    }
+                    (args["adaptivePerformance"] as? Boolean)?.let {
+                        editor.putBoolean("adaptive_performance", it)
+                    }
                     (args["language"] as? String)?.let {
                         editor.putString("ui_language", if (it == "ar") "ar" else "en")
                     }
                     (args["favorites"] as? List<*>)?.let { list ->
                         editor.putStringSet("favorites", list.mapNotNull { it?.toString() }.toSet())
+                    }
+                    (args["soundProfiles"] as? String)?.let {
+                        editor.putString("sound_profiles", it)
+                    }
+                    (args["moodTheme"] as? Boolean)?.let {
+                        editor.putBoolean("mood_theme", it)
+                    }
+                    (args["vizStyle"] as? Number)?.let {
+                        editor.putInt("viz_style", it.toInt().coerceIn(0, 2))
+                    }
+                    (args["themePresets"] as? String)?.let {
+                        editor.putString("theme_presets", it)
                     }
                     editor.apply()
                     result.success(settingsSnapshot(prefs))
@@ -282,6 +331,30 @@ class MainActivity : FlutterActivity() {
                 "openBatterySettings" -> {
                     try {
                         startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                        result.success(null)
+                    } catch (e: Exception) {
+                        result.error("NO_SETTINGS", e.message, null)
+                    }
+                }
+                "openNotificationSettings" -> {
+                    try {
+                        startActivity(
+                            Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName),
+                        )
+                        result.success(null)
+                    } catch (e: Exception) {
+                        result.error("NO_SETTINGS", e.message, null)
+                    }
+                }
+                "openOverlaySettings" -> {
+                    try {
+                        startActivity(
+                            Intent(
+                                android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                Uri.parse("package:$packageName"),
+                            ),
+                        )
                         result.success(null)
                     } catch (e: Exception) {
                         result.error("NO_SETTINGS", e.message, null)
@@ -444,6 +517,17 @@ class MainActivity : FlutterActivity() {
         "headsetAutoPlay" to prefs.getBoolean("headset_auto_play", true),
         "startOnBoot" to prefs.getBoolean("start_on_boot", false),
         "hapticBass" to prefs.getBoolean("haptic_bass", false),
+        "soundProfiles" to (prefs.getString("sound_profiles", "{}") ?: "{}"),
+        "moodTheme" to prefs.getBoolean("mood_theme", false),
+        "vizStyle" to prefs.getInt("viz_style", 0),
+        "themePresets" to (prefs.getString("theme_presets", "{}") ?: "{}"),
+        "performanceProfile" to prefs.getInt("performance_profile", 1).coerceIn(0, 2),
+        "adaptivePerformance" to prefs.getBoolean("adaptive_performance", true),
+        "ignoringBatteryOptimizations" to
+            (getSystemService(android.os.PowerManager::class.java)?.isIgnoringBatteryOptimizations(packageName) ?: false),
+        "notificationsEnabled" to
+            (getSystemService(android.app.NotificationManager::class.java)?.areNotificationsEnabled() ?: true),
+        "overlayPermission" to android.provider.Settings.canDrawOverlays(this),
         "favorites" to (prefs.getStringSet("favorites", emptySet()) ?: emptySet()).toList(),
     )
 
@@ -465,6 +549,8 @@ class MainActivity : FlutterActivity() {
         "stereoWidth" to 1.0,
         "karaoke" to false,
         "karaokeAmount" to 0.8,
+        "subBass" to 0.0,
+        "noiseGate" to 0.0,
         "speed" to 1.0,
         "lockPitch" to true,
     )
@@ -487,6 +573,12 @@ class MainActivity : FlutterActivity() {
         pendingTrackResult = result
         pendingForceRescan = force
         val requested = mutableListOf(audioPermission())
+        if (Build.VERSION.SDK_INT >= 33 &&
+            getSharedPreferences("a_settings", MODE_PRIVATE).getBoolean("include_videos", false) &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_VIDEO) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requested.add(Manifest.permission.READ_MEDIA_VIDEO)
+        }
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requested.add(Manifest.permission.POST_NOTIFICATIONS)
         }
@@ -721,6 +813,51 @@ class MainActivity : FlutterActivity() {
         val uri = ContentUris.withAppendedId(Uri.parse("content://media/external/audio/albumart"), albumId)
         return try {
             contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /** Average artwork color, lifted so it stays readable on the black UI. */
+    private fun readAlbumMood(albumId: Long): Int? {
+        if (albumId <= 0) return null
+        val uri = ContentUris.withAppendedId(Uri.parse("content://media/external/audio/albumart"), albumId)
+        return try {
+            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            contentResolver.openInputStream(uri)?.use {
+                android.graphics.BitmapFactory.decodeStream(it, null, bounds)
+            }
+            if (bounds.outWidth <= 0) return null
+            var sample = 1
+            while (bounds.outWidth / sample > 32) sample *= 2
+            val options = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+            val bitmap = contentResolver.openInputStream(uri)?.use {
+                android.graphics.BitmapFactory.decodeStream(it, null, options)
+            } ?: return null
+            var r = 0L
+            var g = 0L
+            var b = 0L
+            var count = 0
+            for (y in 0 until bitmap.height) {
+                for (x in 0 until bitmap.width) {
+                    val c = bitmap.getPixel(x, y)
+                    if (android.graphics.Color.alpha(c) < 40) continue
+                    r += android.graphics.Color.red(c)
+                    g += android.graphics.Color.green(c)
+                    b += android.graphics.Color.blue(c)
+                    count++
+                }
+            }
+            bitmap.recycle()
+            if (count == 0) return null
+            val hsl = FloatArray(3)
+            androidx.core.graphics.ColorUtils.colorToHSL(
+                android.graphics.Color.rgb((r / count).toInt(), (g / count).toInt(), (b / count).toInt()),
+                hsl,
+            )
+            hsl[1] = hsl[1].coerceIn(0.45f, 0.9f)
+            hsl[2] = hsl[2].coerceIn(0.55f, 0.8f)
+            androidx.core.graphics.ColorUtils.HSLToColor(hsl)
         } catch (_: Exception) {
             null
         }

@@ -52,7 +52,7 @@
             android:layout_width="40dp"
             android:layout_height="40dp"
             android:background="@android:color/transparent"
-            android:contentDescription="Previous"
+            android:contentDescription="@string/widget_prev"
             android:src="@drawable/ic_shortcut_prev" />
 
         <ImageButton
@@ -60,7 +60,7 @@
             android:layout_width="40dp"
             android:layout_height="40dp"
             android:background="@android:color/transparent"
-            android:contentDescription="Play"
+            android:contentDescription="@string/widget_play"
             android:src="@drawable/ic_shortcut_play" />
 
         <ImageButton
@@ -68,7 +68,7 @@
             android:layout_width="40dp"
             android:layout_height="40dp"
             android:background="@android:color/transparent"
-            android:contentDescription="Next"
+            android:contentDescription="@string/widget_next"
             android:src="@drawable/ic_shortcut_next" />
     </LinearLayout>
 </LinearLayout>

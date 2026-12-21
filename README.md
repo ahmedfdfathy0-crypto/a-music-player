@@ -4,6 +4,10 @@
 
 المطوّر: **Ahmed** · Instagram: [ahm._x8](https://www.instagram.com/ahm._x8) · الكود: [a-music-player](https://github.com/ahmedfdfathy0-crypto/a-music-player).
 
+## الإصدار الحالي: 2.0.0+43 (الجيل الثاني)
+
+قيد التحقق: الكود يُفحص ساكنًا (`dart analyze` + فحص Kotlin مقابل Media3/Flutter) لكن **اختبارات الجهاز الحقيقية لم تُنفَّذ** في بيئة العمل الحالية (لا adb/Shizuku/root). تفاصيل ما أُضيف وما بقي في [RELEASE_NOTES_2.0.0.md](RELEASE_NOTES_2.0.0.md).
+
 ## إصدارات APK التي بُنيت
 
 | المرحلة | الإصدار | ما تتضمنه | حالة البناء |

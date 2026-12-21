@@ -36,6 +36,15 @@ class AppSettings {
     this.headsetAutoPlay = true,
     this.startOnBoot = false,
     this.hapticBass = false,
+    this.performanceProfile = 1,
+    this.adaptivePerformance = true,
+    this.ignoringBatteryOptimizations = false,
+    this.notificationsEnabled = true,
+    this.overlayPermission = false,
+    this.soundProfiles = '{}',
+    this.moodTheme = false,
+    this.vizStyle = 0,
+    this.themePresets = '{}',
     this.favorites = const <String>{},
   });
 
@@ -50,6 +59,29 @@ class AppSettings {
   final bool headsetAutoPlay;
   final bool startOnBoot;
   final bool hapticBass;
+
+  /// 0 = battery saver, 1 = balanced, 2 = visual experience.
+  final int performanceProfile;
+
+  /// Falls back to the saver profile on system power save or low battery.
+  final bool adaptivePerformance;
+
+  // System status, read from the native side (not user preferences).
+  final bool ignoringBatteryOptimizations;
+  final bool notificationsEnabled;
+  final bool overlayPermission;
+
+  /// Named DSP profiles as a JSON object: name → DSP settings map.
+  final String soundProfiles;
+
+  /// Tints the playing screen with colors taken from the current album art.
+  final bool moodTheme;
+
+  /// Spectrum look: 0 bars, 1 mirrored, 2 dots.
+  final int vizStyle;
+
+  /// Named UI themes as a JSON object: name → theme settings map.
+  final String themePresets;
   final Set<String> favorites;
 
   static const accents = <Color>[
@@ -94,6 +126,15 @@ class AppSettings {
     bool? headsetAutoPlay,
     bool? startOnBoot,
     bool? hapticBass,
+    int? performanceProfile,
+    bool? adaptivePerformance,
+    bool? ignoringBatteryOptimizations,
+    bool? notificationsEnabled,
+    bool? overlayPermission,
+    String? soundProfiles,
+    bool? moodTheme,
+    int? vizStyle,
+    String? themePresets,
     Set<String>? favorites,
   }) => AppSettings(
     accentIndex: accentIndex ?? this.accentIndex,
@@ -107,6 +148,16 @@ class AppSettings {
     headsetAutoPlay: headsetAutoPlay ?? this.headsetAutoPlay,
     startOnBoot: startOnBoot ?? this.startOnBoot,
     hapticBass: hapticBass ?? this.hapticBass,
+    performanceProfile: performanceProfile ?? this.performanceProfile,
+    adaptivePerformance: adaptivePerformance ?? this.adaptivePerformance,
+    ignoringBatteryOptimizations:
+        ignoringBatteryOptimizations ?? this.ignoringBatteryOptimizations,
+    notificationsEnabled: notificationsEnabled ?? this.notificationsEnabled,
+    overlayPermission: overlayPermission ?? this.overlayPermission,
+    soundProfiles: soundProfiles ?? this.soundProfiles,
+    moodTheme: moodTheme ?? this.moodTheme,
+    vizStyle: vizStyle ?? this.vizStyle,
+    themePresets: themePresets ?? this.themePresets,
     favorites: favorites ?? this.favorites,
   );
 
@@ -122,6 +173,15 @@ class AppSettings {
     headsetAutoPlay: map['headsetAutoPlay'] != false,
     startOnBoot: map['startOnBoot'] == true,
     hapticBass: map['hapticBass'] == true,
+    performanceProfile: ((map['performanceProfile'] as num?)?.toInt() ?? 1).clamp(0, 2).toInt(),
+    adaptivePerformance: map['adaptivePerformance'] != false,
+    ignoringBatteryOptimizations: map['ignoringBatteryOptimizations'] == true,
+    notificationsEnabled: map['notificationsEnabled'] != false,
+    overlayPermission: map['overlayPermission'] == true,
+    soundProfiles: '${map['soundProfiles'] ?? '{}'}',
+    moodTheme: map['moodTheme'] == true,
+    vizStyle: ((map['vizStyle'] as num?)?.toInt() ?? 0).clamp(0, 2),
+    themePresets: '${map['themePresets'] ?? '{}'}',
     favorites: ((map['favorites'] as List?) ?? const [])
         .map((e) => '$e')
         .toSet(),
@@ -139,12 +199,200 @@ class AppSettings {
     'headsetAutoPlay': headsetAutoPlay,
     'startOnBoot': startOnBoot,
     'hapticBass': hapticBass,
+    'performanceProfile': performanceProfile,
+    'adaptivePerformance': adaptivePerformance,
+    'soundProfiles': soundProfiles,
+    'moodTheme': moodTheme,
+    'vizStyle': vizStyle,
+    'themePresets': themePresets,
     'favorites': favorites.toList(),
   };
 }
 
-class SettingsController extends ChangeNotifier {
-  AppSettings value = const AppSettings();
+/// Customizable settings of the floating music island (native overlay).
+class IslandSettings {
+  const IslandSettings({
+    this.enabled = false,
+    this.visibility = 0,
+    this.mode = 1,
+    this.color = '#E10600',
+    this.width = 320,
+    this.radius = 26,
+    this.opacity = 0.95,
+    this.artSize = 96,
+    this.textSize = 14.0,
+    this.border = true,
+    this.shadow = 0.5,
+    this.glow = 0.4,
+    this.position = 0,
+    this.offsetX = 0,
+    this.offsetY = 28,
+    this.animEqualizer = true,
+    this.animWaveform = false,
+    this.animPulse = true,
+    this.animBreathing = false,
+    this.animArtwork = false,
+    this.animColor = true,
+    this.animMinimal = false,
+    this.themes = '{}',
+    this.activeTheme = '',
+  });
+
+  final bool enabled;
+
+  /// 0 while playing, 1 background only, 2 while a queue exists, 3 disabled.
+  final int visibility;
+
+  /// 0 minimal, 1 compact, 2 expanded.
+  final int mode;
+  final String color;
+  final int width;
+  final int radius;
+  final double opacity;
+  final int artSize;
+  final double textSize;
+  final bool border;
+  final double shadow;
+  final double glow;
+  final int position;
+  final int offsetX;
+  final int offsetY;
+  final bool animEqualizer;
+  final bool animWaveform;
+  final bool animPulse;
+  final bool animBreathing;
+  final bool animArtwork;
+  final bool animColor;
+  final bool animMinimal;
+
+  /// User themes as a JSON object: name → settings map.
+  final String themes;
+  final String activeTheme;
+
+  static const colorPresets = <String, String>{
+    'Crimson': '#E10600',
+    'Deep black': '#101014',
+    'Graphite': '#607D8B',
+    'Emerald': '#00C853',
+    'Electric blue': '#2979FF',
+    'Purple': '#AA00FF',
+    'Gold': '#FFB300',
+  };
+
+  Color get accentColor {
+    final hex = color.replaceFirst('#', '');
+    final value = int.tryParse(hex, radix: 16) ?? 0xE10600;
+    return Color(0xFF000000 | (value & 0xFFFFFF));
+  }
+
+  IslandSettings copyWith({
+    bool? enabled,
+    int? visibility,
+    int? mode,
+    String? color,
+    int? width,
+    int? radius,
+    double? opacity,
+    int? artSize,
+    double? textSize,
+    bool? border,
+    double? shadow,
+    double? glow,
+    int? position,
+    int? offsetX,
+    int? offsetY,
+    bool? animEqualizer,
+    bool? animWaveform,
+    bool? animPulse,
+    bool? animBreathing,
+    bool? animArtwork,
+    bool? animColor,
+    bool? animMinimal,
+    String? themes,
+    String? activeTheme,
+  }) => IslandSettings(
+    enabled: enabled ?? this.enabled,
+    visibility: visibility ?? this.visibility,
+    mode: mode ?? this.mode,
+    color: color ?? this.color,
+    width: width ?? this.width,
+    radius: radius ?? this.radius,
+    opacity: opacity ?? this.opacity,
+    artSize: artSize ?? this.artSize,
+    textSize: textSize ?? this.textSize,
+    border: border ?? this.border,
+    shadow: shadow ?? this.shadow,
+    glow: glow ?? this.glow,
+    position: position ?? this.position,
+    offsetX: offsetX ?? this.offsetX,
+    offsetY: offsetY ?? this.offsetY,
+    animEqualizer: animEqualizer ?? this.animEqualizer,
+    animWaveform: animWaveform ?? this.animWaveform,
+    animPulse: animPulse ?? this.animPulse,
+    animBreathing: animBreathing ?? this.animBreathing,
+    animArtwork: animArtwork ?? this.animArtwork,
+    animColor: animColor ?? this.animColor,
+    animMinimal: animMinimal ?? this.animMinimal,
+    themes: themes ?? this.themes,
+    activeTheme: activeTheme ?? this.activeTheme,
+  );
+
+  factory IslandSettings.fromMap(Map<dynamic, dynamic> m) => IslandSettings(
+    enabled: m['enabled'] == true,
+    visibility: ((m['visibility'] as num?)?.toInt() ?? 0).clamp(0, 3).toInt(),
+    mode: ((m['mode'] as num?)?.toInt() ?? 1).clamp(0, 2).toInt(),
+    color: '${m['color'] ?? '#E10600'}',
+    width: ((m['width'] as num?)?.toInt() ?? 320).clamp(180, 640).toInt(),
+    radius: ((m['radius'] as num?)?.toInt() ?? 26).clamp(0, 48).toInt(),
+    opacity: ((m['opacity'] as num?)?.toDouble() ?? 0.95).clamp(0.2, 1.0),
+    artSize: ((m['artSize'] as num?)?.toInt() ?? 96).clamp(48, 180).toInt(),
+    textSize: ((m['textSize'] as num?)?.toDouble() ?? 14).clamp(10.0, 22.0),
+    border: m['border'] != false,
+    shadow: ((m['shadow'] as num?)?.toDouble() ?? 0.5).clamp(0.0, 1.0),
+    glow: ((m['glow'] as num?)?.toDouble() ?? 0.4).clamp(0.0, 1.0),
+    position: ((m['position'] as num?)?.toInt() ?? 0).clamp(0, 3).toInt(),
+    offsetX: (m['offsetX'] as num?)?.toInt() ?? 0,
+    offsetY: (m['offsetY'] as num?)?.toInt() ?? 28,
+    animEqualizer: m['animEqualizer'] != false,
+    animWaveform: m['animWaveform'] == true,
+    animPulse: m['animPulse'] != false,
+    animBreathing: m['animBreathing'] == true,
+    animArtwork: m['animArtwork'] == true,
+    animColor: m['animColor'] != false,
+    animMinimal: m['animMinimal'] == true,
+    themes: '${m['themes'] ?? '{}'}',
+    activeTheme: '${m['activeTheme'] ?? ''}',
+  );
+
+  Map<String, dynamic> toMap() => {
+    'enabled': enabled,
+    'visibility': visibility,
+    'mode': mode,
+    'color': color,
+    'width': width,
+    'radius': radius,
+    'opacity': opacity,
+    'artSize': artSize,
+    'textSize': textSize,
+    'border': border,
+    'shadow': shadow,
+    'glow': glow,
+    'position': position,
+    'offsetX': offsetX,
+    'offsetY': offsetY,
+    'animEqualizer': animEqualizer,
+    'animWaveform': animWaveform,
+    'animPulse': animPulse,
+    'animBreathing': animBreathing,
+    'animArtwork': animArtwork,
+    'animColor': animColor,
+    'animMinimal': animMinimal,
+    'themes': themes,
+    'activeTheme': activeTheme,
+  };
+}
+
+class SettingsController extends ChangeNotifier {  AppSettings value = const AppSettings();
 
   Future<void> load() async {
     try {
@@ -236,6 +484,7 @@ class _AMusicAppState extends State<AMusicApp> {
       child: MediaQuery(
         data: MediaQuery.of(context).copyWith(
           textScaler: TextScaler.linear(_settings.value.fontScale),
+          disableAnimations: _settings.value.performanceProfile == 0,
         ),
         child: child ?? const SizedBox.shrink(),
       ),
@@ -369,6 +618,9 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
   Timer? _ticker;
   Timer? _updateTimer;
   double? _seekDrag;
+  IslandSettings _islandSettings = const IslandSettings();
+  bool _islandStudioOpen = false;
+  Color? _moodColor;
   Map<String, dynamic> _dsp = {
     'processed': false,
     'mode': 'airpods',
@@ -387,11 +639,23 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     'stereoWidth': 1.0,
     'karaoke': false,
     'karaokeAmount': 0.8,
+    'subBass': 0.0,
+    'noiseGate': 0.0,
     'speed': 1.0,
     'lockPitch': true,
   };
 
   AppSettings get _settings => widget.settings.value;
+
+  /// Active performance profile: 0 saver, 1 balanced, 2 visual.
+  /// Adaptive mode falls back to the saver profile on system power save or low battery.
+  int get _effectiveProfile {
+    if (!_settings.adaptivePerformance) return _settings.performanceProfile;
+    final powerSave = _state['powerSaveMode'] == true;
+    final battery = (_state['batteryPct'] as num?)?.toInt() ?? 100;
+    if (powerSave || battery <= 15) return 0;
+    return _settings.performanceProfile;
+  }
 
   String _t(String en) =>
       _settings.language == 'ar' ? (_arabic[en] ?? en) : en;
@@ -403,6 +667,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     _loadLibrary();
     _refreshState();
     _refreshDsp();
+    _loadIsland();
     WidgetsBinding.instance.addObserver(this);
     _startTicker();
     _loadTvMode();
@@ -419,7 +684,12 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
   void _startTicker() {
     _ticker?.cancel();
     var skip = 0;
-    _ticker = Timer.periodic(const Duration(milliseconds: 700), (_) {
+    final intervalMs = switch (_effectiveProfile) {
+      0 => 1500,
+      2 => 400,
+      _ => 700,
+    };
+    _ticker = Timer.periodic(Duration(milliseconds: intervalMs), (_) {
       // Poll fast while playing; back off while paused to save battery.
       if (_state['isPlaying'] != true && skip++ % 3 != 0) return;
       _refreshState();
@@ -431,6 +701,10 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) {
       _refreshState();
       _startTicker();
+      // Re-read system statuses (battery exemption, notifications, overlay)
+      // and island settings, which the overlay may have changed by dragging.
+      widget.settings.load();
+      _loadIsland();
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
       // No polling while the UI is in the background: the native session
@@ -490,13 +764,19 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
       final error = s['error']?.toString();
       final trackId = '${s['trackId'] ?? ''}';
       setState(() => _state = s);
+      if (s['islandStudioRequest'] == true && !_islandStudioOpen) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _openIslandStudio();
+        });
+      }
       if (trackId != _lastTrackId) {
         _lastTrackId = trackId;
         _refreshHistory();
+        _loadMood();
       }
       if (error != null && error.isNotEmpty && error != _lastPlayerError) {
         _lastPlayerError = error;
-        _reportError('Playback: $error');
+        _reportError('${_t('Playback')}: $error');
       }
     } catch (_) {}
   }
@@ -655,7 +935,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
       }
       _reportError(e.message ?? _t('Could not start playback.'));
     } on MissingPluginException {
-      _reportError('Native audio module is not ready.');
+      _reportError(_t('Native audio module is not ready.'));
     }
   }
 
@@ -670,6 +950,340 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
       return;
     }
     await _play(list.first);
+  }
+
+  /// Plays an explicit list (smart lists, assistant) instead of the visible list.
+  Future<void> _playTracks(List<Track> tracks, int index) async {
+    if (tracks.isEmpty) return;
+    HapticFeedback.selectionClick();
+    try {
+      await _playerChannel.invokeMethod('playQueue', {
+        'tracks': tracks.map((t) => t.toMap()).toList(),
+        'index': index.clamp(0, tracks.length - 1),
+      });
+      await _refreshState();
+    } catch (_) {
+      _reportError(_t('Could not start playback.'));
+    }
+  }
+
+  // -- smart library -------------------------------------------------------
+
+  List<MapEntry<String, List<Track>>> _smartPlaylists() {
+    final counts = _playCounts;
+    final mostPlayed = _tracks.where((t) => (counts[t.id] ?? 0) > 0).toList()
+      ..sort((a, b) => (counts[b.id] ?? 0).compareTo(counts[a.id] ?? 0));
+    final forgotten = _tracks.where((t) => (counts[t.id] ?? 0) == 0).toList()..shuffle();
+    final long = _tracks.where((t) => t.durationMs >= 6 * 60 * 1000).toList()
+      ..sort((a, b) => b.durationMs.compareTo(a.durationMs));
+    final seen = <String>{};
+    final duplicates = <Track>[];
+    for (final t in _tracks) {
+      final key = '${t.title.toLowerCase()}|${t.artist.toLowerCase()}';
+      if (!seen.add(key)) duplicates.add(t);
+    }
+    final missing = _tracks.where((t) => t.albumId <= 0 || t.album.trim().isEmpty).toList();
+    final favorites = _tracks.where((t) => _favorites.contains(t.id)).toList();
+    return [
+      MapEntry('Most played', mostPlayed),
+      MapEntry('Forgotten', forgotten),
+      MapEntry('Long tracks', long),
+      MapEntry('Duplicates', duplicates),
+      MapEntry('Missing album', missing),
+      MapEntry('Favorites', favorites),
+    ];
+  }
+
+  Future<void> _openSmartList(String name, List<Track> tracks) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF0B0B0D),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetContext) => SizedBox(
+        height: MediaQuery.of(context).size.height * 0.7,
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 14, 8, 6),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '$name · ${tracks.length}',
+                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  if (tracks.isNotEmpty)
+                    TextButton.icon(
+                      onPressed: () {
+                        Navigator.pop(sheetContext);
+                        _playTracks(tracks, 0);
+                      },
+                      icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                      label: Text(_t('Play all')),
+                    ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: tracks.isEmpty
+                  ? Center(
+                      child: Text(
+                        _t('Nothing here yet.'),
+                        style: const TextStyle(color: Colors.white54),
+                      ),
+                    )
+                  : ListView.builder(
+                      itemCount: tracks.length,
+                      itemBuilder: (_, i) {
+                        final t = tracks[i];
+                        return ListTile(
+                          dense: true,
+                          leading: _Artwork(albumId: t.albumId, size: 36, art: _albumArt),
+                          title: Text(
+                            t.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 13),
+                          ),
+                          subtitle: Text(
+                            t.artist,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 11),
+                          ),
+                          onTap: () {
+                            Navigator.pop(sheetContext);
+                            _playTracks(tracks, i);
+                          },
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // -- local assistant -----------------------------------------------------
+
+  Future<void> _openAssistant() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF0B0B0D),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (_) => Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+        child: _AssistantSheet(
+          accent: _settings.accent,
+          tr: _t,
+          run: _assistantRun,
+        ),
+      ),
+    );
+  }
+
+  /// Local-first assistant: plain command parsing over the on-device library.
+  String _assistantRun(String input) {
+    final text = input.trim();
+    final lower = text.toLowerCase();
+    if (lower.isEmpty) return _t('Type a command.');
+
+    String? after(List<String> prefixes) {
+      for (final p in prefixes) {
+        if (lower.startsWith(p)) return text.substring(p.length).trim();
+      }
+      return null;
+    }
+
+    final playQuery = after(['play ', 'شغل ', 'شغّل ']);
+    if (playQuery != null) {
+      if (playQuery.isEmpty) {
+        _playAll();
+        return _t('Playing all tracks.');
+      }
+      final q = playQuery.toLowerCase();
+      final matches = _tracks
+          .where(
+            (t) =>
+                t.title.toLowerCase().contains(q) ||
+                t.artist.toLowerCase().contains(q) ||
+                t.album.toLowerCase().contains(q),
+          )
+          .toList();
+      if (matches.isEmpty) return '${_t('No match for')} "$playQuery".';
+      _playTracks(matches, 0);
+      return '${_t('Playing')} ${matches.first.title}';
+    }
+
+    if (lower == 'shuffle' || lower == 'عشوائي') {
+      _playAll(shuffle: true);
+      return _t('Shuffling all tracks.');
+    }
+    if (lower == 'next' || lower == 'التالي') {
+      _control('next');
+      return _t('Next track.');
+    }
+    if (lower == 'previous' || lower == 'السابق') {
+      _control('previous');
+      return _t('Previous track.');
+    }
+    if (lower == 'pause' || lower == 'play' || lower == 'إيقاف' || lower == 'تشغيل') {
+      _control('togglePlay');
+      return _t('Toggled playback.');
+    }
+
+    if (lower.startsWith('bass ') || lower.startsWith('باس ')) {
+      final up = lower.contains('up') ||
+          lower.contains('+') ||
+          lower.contains('زيد') ||
+          lower.contains('فوق');
+      final current = ((_dsp['bass'] as num?)?.toDouble() ?? 0).clamp(0.0, 1.0);
+      final next = (current + (up ? .25 : -.25)).clamp(0.0, 1.0);
+      _setDsp({'bass': next, 'processed': true});
+      return '${_t('Bass')}: ${(next * 100).round()}%';
+    }
+
+    if (lower.startsWith('sleep ') || lower.startsWith('نوم ')) {
+      final minutes = int.tryParse(lower.replaceAll(RegExp(r'[^0-9]'), '')) ?? 15;
+      _setSleepTimer(minutes);
+      return '${_t('Sleep timer')}: $minutes ${_t('minutes')}';
+    }
+
+    if (lower.startsWith('find ') || lower.startsWith('ابحث ')) {
+      final q = text.substring(text.indexOf(' ') + 1).trim();
+      _search.text = q;
+      setState(() {});
+      return '${_t('Filtering library for')} "$q".';
+    }
+
+    if (lower == 'stats' || lower == 'إحصائيات') {
+      final plays = _playCounts.values.fold<int>(0, (sum, v) => sum + v);
+      return '${_t('Tracks')}: ${_tracks.length} · ${_t('Plays')}: $plays';
+    }
+
+    return _t('Try: play <name>, shuffle, next, pause, bass up, sleep 15, find <text>.');
+  }
+
+  // -- sound profiles ------------------------------------------------------
+
+  Map<String, dynamic> _soundProfileMap() {
+    try {
+      final decoded = jsonDecode(_settings.soundProfiles);
+      if (decoded is Map) return decoded.map((k, v) => MapEntry('$k', v));
+    } catch (_) {}
+    return {};
+  }
+
+  Future<void> _saveSoundProfile() async {
+    final controller = TextEditingController();
+    final name = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: _panel,
+        title: Text(_t('Save sound profile'), style: const TextStyle(fontSize: 16)),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: InputDecoration(hintText: _t('Profile name')),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(_t('Cancel'))),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, controller.text.trim()),
+            child: Text(_t('Save')),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (name == null || name.isEmpty) return;
+    final profiles = _soundProfileMap()..[name] = Map<String, dynamic>.from(_dsp);
+    _updateSettings(_settings.copyWith(soundProfiles: jsonEncode(profiles)));
+    _reportError('${_t('Saved')}: $name');
+  }
+
+  void _applySoundProfile(String name) {
+    final profile = _soundProfileMap()[name];
+    if (profile is Map) {
+      _setDsp(profile.map((k, v) => MapEntry('$k', v)));
+    }
+  }
+
+  void _deleteSoundProfile(String name) {
+    final profiles = _soundProfileMap()..remove(name);
+    _updateSettings(_settings.copyWith(soundProfiles: jsonEncode(profiles)));
+  }
+
+  // -- named themes --------------------------------------------------------
+
+  Map<String, dynamic> _themePresetMap() {
+    try {
+      final decoded = jsonDecode(_settings.themePresets);
+      if (decoded is Map) return decoded.map((k, v) => MapEntry('$k', v));
+    } catch (_) {}
+    return {};
+  }
+
+  Future<void> _saveThemePreset() async {
+    final controller = TextEditingController();
+    final name = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: _panel,
+        title: Text(_t('Save theme'), style: const TextStyle(fontSize: 16)),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: InputDecoration(hintText: _t('Theme name')),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(_t('Cancel'))),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, controller.text.trim()),
+            child: Text(_t('Save')),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (name == null || name.isEmpty) return;
+    final presets = _themePresetMap()
+      ..[name] = {
+        'accentIndex': _settings.accentIndex,
+        'blend': _settings.blend,
+        'pureBlack': _settings.pureBlack,
+        'fontScale': _settings.fontScale,
+        'moodTheme': _settings.moodTheme,
+      };
+    _updateSettings(_settings.copyWith(themePresets: jsonEncode(presets)));
+    _reportError('${_t('Saved')}: $name');
+  }
+
+  void _applyThemePreset(String name) {
+    final preset = _themePresetMap()[name];
+    if (preset is! Map) return;
+    _updateSettings(
+      _settings.copyWith(
+        accentIndex: (preset['accentIndex'] as num?)?.toInt() ?? _settings.accentIndex,
+        blend: (preset['blend'] as num?)?.toDouble() ?? _settings.blend,
+        pureBlack: preset['pureBlack'] == true,
+        fontScale: (preset['fontScale'] as num?)?.toDouble() ?? _settings.fontScale,
+        moodTheme: preset['moodTheme'] == true,
+      ),
+    );
+  }
+
+  void _deleteThemePreset(String name) {
+    final presets = _themePresetMap()..remove(name);
+    _updateSettings(_settings.copyWith(themePresets: jsonEncode(presets)));
   }
 
   Future<void> _setAb(int a, int b) async {
@@ -699,7 +1313,120 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     );
   }
 
-  void _updateSettings(AppSettings next) => widget.settings.update(next);
+  /// Tints the playing screen with the average color of the album art.
+  Future<void> _loadMood() async {
+    if (!_settings.moodTheme) return;
+    final trackId = '${_state['trackId'] ?? ''}';
+    final matches = _tracks.where((t) => t.id == trackId).toList();
+    if (matches.isEmpty || matches.first.albumId <= 0) return;
+    try {
+      final value = await _playerChannel.invokeMethod<int>(
+        'getAlbumMood',
+        {'albumId': matches.first.albumId},
+      );
+      if (mounted && value != null) {
+        setState(() => _moodColor = Color(value & 0xFFFFFFFF));
+      }
+    } catch (_) {}
+  }
+
+  /// Builds a queue from the current track's artist/album, most played first.
+  Future<void> _smartQueue() async {
+    final trackId = '${_state['trackId'] ?? ''}';
+    final matches = _tracks.where((t) => t.id == trackId).toList();
+    if (matches.isEmpty) {
+      _reportError(_t('Play a track first.'));
+      return;
+    }
+    final current = matches.first;
+    final pool = _tracks
+        .where(
+          (t) =>
+              t.id != current.id &&
+              (t.artist == current.artist ||
+                  (current.albumId > 0 && t.albumId == current.albumId)),
+        )
+        .toList()
+      ..sort((a, b) => (_playCounts[b.id] ?? 0).compareTo(_playCounts[a.id] ?? 0));
+    if (pool.isEmpty) {
+      _reportError(_t('No similar tracks found.'));
+      return;
+    }
+    await _playTracks([current, ...pool], 0);
+  }
+
+  void _updateSettings(AppSettings next) {
+    final old = _settings;
+    final restartTicker = next.performanceProfile != old.performanceProfile ||
+        next.adaptivePerformance != old.adaptivePerformance;
+    widget.settings.update(next);
+    if (restartTicker) _startTicker();
+    if (next.moodTheme != old.moodTheme) _loadMood();
+  }
+
+  // -- music island --------------------------------------------------------
+
+  Future<void> _loadIsland() async {
+    try {
+      final map = await _settingsChannel
+          .invokeMapMethod<String, dynamic>('getIslandSettings');
+      if (map != null && mounted) {
+        setState(() => _islandSettings = IslandSettings.fromMap(map));
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _saveIsland() async {
+    try {
+      final map = await _settingsChannel.invokeMapMethod<String, dynamic>(
+        'setIslandSettings',
+        _islandSettings.toMap(),
+      );
+      if (map != null && mounted) {
+        setState(() => _islandSettings = IslandSettings.fromMap(map));
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _setIslandEnabled(bool value) async {
+    if (value && !_settings.overlayPermission) {
+      try {
+        await _settingsChannel.invokeMethod('openOverlaySettings');
+      } catch (_) {}
+      _reportError(_t('Allow "Display over other apps" for A, then enable the island.'));
+      return;
+    }
+    setState(() => _islandSettings = _islandSettings.copyWith(enabled: value));
+    _saveIsland();
+  }
+
+  Future<void> _openIslandStudio() async {
+    if (_islandStudioOpen) return;
+    _islandStudioOpen = true;
+    // Re-read first: dragging the island on screen updates the native side.
+    await _loadIsland();
+    if (!mounted) {
+      _islandStudioOpen = false;
+      return;
+    }
+    final result = await showModalBottomSheet<IslandSettings>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF0B0B0D),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (_) => SizedBox(
+        height: MediaQuery.of(context).size.height * 0.92,
+        child: _IslandStudio(initial: _islandSettings, tr: _t),
+      ),
+    );
+    _islandStudioOpen = false;
+    if (result != null && mounted) {
+      setState(() => _islandSettings = result);
+      _saveIsland();
+    }
+  }
 
   void _toggleFavorite(Track track) {
     final next = Set<String>.from(_favorites);
@@ -833,7 +1560,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               IconButton(
                 onPressed: () => _loadLibrary(force: true),
                 icon: const Icon(Icons.refresh_rounded),
-                tooltip: 'Rescan library',
+                tooltip: _t('Rescan library'),
               ),
             ],
           ),
@@ -860,14 +1587,20 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                       child: child,
                     ),
                   ),
-                  child: KeyedSubtree(
-                    key: ValueKey(_tab),
-                    child: switch (_tab) {
-                      0 => _libraryView(),
-                      1 => _nowPlayingView(current, playing),
-                      2 => _soundView(),
-                      _ => _settingsView(),
-                    },
+                  child: MediaQuery(
+                    data: MediaQuery.of(context).copyWith(
+                      // Battery saver turns off continuous decorative animations.
+                      disableAnimations: _effectiveProfile == 0,
+                    ),
+                    child: KeyedSubtree(
+                      key: ValueKey(_tab),
+                      child: switch (_tab) {
+                        0 => _libraryView(),
+                        1 => _nowPlayingView(current, playing),
+                        2 => _soundView(),
+                        _ => _settingsView(),
+                      },
+                    ),
                   ),
                 ),
               ),
@@ -1034,19 +1767,25 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               ),
               const Spacer(),
               IconButton(
-                tooltip: 'Shuffle all',
+                tooltip: _t('Assistant'),
+                visualDensity: VisualDensity.compact,
+                onPressed: _openAssistant,
+                icon: Icon(Icons.auto_awesome_rounded, size: 19, color: accent),
+              ),
+              IconButton(
+                tooltip: _t('Shuffle all'),
                 visualDensity: VisualDensity.compact,
                 onPressed: () => _playAll(shuffle: true),
                 icon: Icon(Icons.shuffle_rounded, size: 19, color: accent),
               ),
               IconButton(
-                tooltip: 'Play all',
+                tooltip: _t('Play all'),
                 visualDensity: VisualDensity.compact,
                 onPressed: _playAll,
                 icon: Icon(Icons.play_circle_outline_rounded, size: 21, color: accent),
               ),
               PopupMenuButton<int>(
-                tooltip: 'Sort',
+                tooltip: _t('Sort'),
                 icon: const Icon(Icons.sort_rounded, size: 19, color: Colors.white54),
                 color: _panelHigh,
                 onSelected: (v) => _updateSettings(_settings.copyWith(sortMode: v)),
@@ -1096,6 +1835,10 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               contentPadding: EdgeInsets.zero,
             ),
           ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+          child: _dashboard(),
         ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
@@ -1149,7 +1892,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                           size: 15,
                           color: _filter == 3 ? accent : Colors.white60,
                         ),
-                        label: Text('Top'),
+                        label: Text(_t('Top')),
                         selected: _filter == 3,
                         selectedColor: accent.withValues(alpha: .2),
                         showCheckmark: false,
@@ -1163,7 +1906,8 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
             ],
           ),
         ),
-        const SizedBox(height: 4),
+        const SizedBox(height: 2),
+        _smartRow(),
         Expanded(
           child: _loading
               ? Center(child: CircularProgressIndicator(color: accent))
@@ -1248,6 +1992,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                             ),
                             IconButton(
                               visualDensity: VisualDensity.compact,
+                              tooltip: fav ? _t('Remove from favorites') : _t('Add to favorites'),
                               onPressed: () => _toggleFavorite(t),
                               icon: Icon(
                                 fav ? Icons.favorite : Icons.favorite_border,
@@ -1265,6 +2010,104 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
       ],
     );
   }
+
+  // -- smart library widgets ----------------------------------------------
+
+  Widget _dashboard() {
+    final plays = _playCounts.values.fold<int>(0, (sum, v) => sum + v);
+    final artists = _tracks.map((t) => t.artist).where((a) => a.trim().isNotEmpty).toSet().length;
+    final albums = _tracks.map((t) => t.albumId).where((id) => id > 0).toSet().length;
+    final topId = _playCounts.isEmpty
+        ? null
+        : _playCounts.entries.reduce((a, b) => a.value >= b.value ? a : b).key;
+    final topMatches = _tracks.where((t) => t.id == topId).toList();
+    final topTitle = topMatches.isEmpty ? null : topMatches.first.title;
+    Widget stat(String label, String value) => Expanded(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(value, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+          Text(label, style: const TextStyle(fontSize: 10, color: Colors.white54)),
+        ],
+      ),
+    );
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: _panel,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: Colors.white10),
+      ),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              stat(_t('Tracks'), '${_tracks.length}'),
+              stat(_t('Artists'), '$artists'),
+              stat(_t('Albums'), '$albums'),
+              stat(_t('Plays'), '$plays'),
+            ],
+          ),
+          if (topTitle != null) ...[
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Icon(Icons.local_fire_department_rounded, size: 13, color: _settings.accent),
+                const SizedBox(width: 5),
+                Expanded(
+                  child: Text(
+                    '${_t('Most played')}: $topTitle',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 11, color: Colors.white60),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _smartRow() {
+    final lists = _smartPlaylists();
+    final accent = _settings.accent;
+    return SizedBox(
+      height: 38,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        children: [
+          for (final entry in lists)
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: ActionChip(
+                avatar: Icon(
+                  _smartIcon(entry.key),
+                  size: 14,
+                  color: entry.value.isEmpty ? Colors.white38 : accent,
+                ),
+                label: Text(
+                  '${entry.key} · ${entry.value.length}',
+                  style: const TextStyle(fontSize: 11),
+                ),
+                onPressed: () => _openSmartList(entry.key, entry.value),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  IconData _smartIcon(String name) => switch (name) {
+    'Most played' => Icons.local_fire_department_rounded,
+    'Forgotten' => Icons.history_toggle_off_rounded,
+    'Long tracks' => Icons.timer_outlined,
+    'Duplicates' => Icons.content_copy_rounded,
+    'Missing album' => Icons.album_outlined,
+    _ => Icons.favorite_rounded,
+  };
 
   // -- now playing ---------------------------------------------------------
 
@@ -1293,7 +2136,18 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
       art: _albumArt,
       fallback: const Center(child: _Logo(size: 110)),
     );
-    return SingleChildScrollView(
+    final mood = _settings.moodTheme ? _moodColor : null;
+    return Container(
+      decoration: mood == null
+          ? null
+          : BoxDecoration(
+              gradient: RadialGradient(
+                center: Alignment.topCenter,
+                radius: 1.1,
+                colors: [mood.withValues(alpha: .22), Colors.transparent],
+              ),
+            ),
+      child: SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(24, 18, 24, 24),
       child: Column(
         children: [
@@ -1310,13 +2164,13 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               ),
               const Spacer(),
               IconButton(
-                tooltip: 'Lyrics',
+                tooltip: _t('Lyrics'),
                 visualDensity: VisualDensity.compact,
                 onPressed: () => _openLyrics(current),
                 icon: Icon(Icons.lyrics_outlined, size: 19, color: accent),
               ),
               IconButton(
-                tooltip: 'Vinyl mode',
+                tooltip: _t('Vinyl mode'),
                 visualDensity: VisualDensity.compact,
                 onPressed: () => setState(() => _vinyl = !_vinyl),
                 icon: Icon(
@@ -1326,7 +2180,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                 ),
               ),
               IconButton(
-                tooltip: 'Random',
+                tooltip: _t('Random'),
                 visualDensity: VisualDensity.compact,
                 onPressed: () => _playAll(shuffle: true),
                 icon: Icon(Icons.casino_outlined, size: 19, color: accent),
@@ -1402,7 +2256,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                 ),
               ),
               IconButton(
-                tooltip: favorite ? 'Remove favorite' : 'Favorite',
+                tooltip: favorite ? _t('Remove favorite') : _t('Favorite'),
                 onPressed: () => _toggleFavorite(current),
                 icon: Icon(
                   favorite ? Icons.favorite : Icons.favorite_border,
@@ -1483,7 +2337,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
             mainAxisAlignment: MainAxisAlignment.spaceEvenly,
             children: [
               IconButton(
-                tooltip: shuffleEnabled ? 'Shuffle on' : 'Shuffle off',
+                tooltip: shuffleEnabled ? _t('Shuffle on') : _t('Shuffle off'),
                 visualDensity: VisualDensity.compact,
                 onPressed: () => _control('toggleShuffle'),
                 icon: Icon(
@@ -1492,7 +2346,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                 ),
               ),
               IconButton(
-                tooltip: 'Previous',
+                tooltip: _t('Previous'),
                 visualDensity: VisualDensity.compact,
                 onPressed: () => _control('previous'),
                 icon: const Icon(Icons.skip_previous_rounded),
@@ -1502,9 +2356,10 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                 accent: accent,
                 playing: playing,
                 onPressed: () => _control('togglePlay'),
+                tr: _t,
               ),
               IconButton(
-                tooltip: 'Next',
+                tooltip: _t('Next'),
                 visualDensity: VisualDensity.compact,
                 onPressed: () => _control('next'),
                 icon: const Icon(Icons.skip_next_rounded),
@@ -1512,10 +2367,10 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               ),
               IconButton(
                 tooltip: repeatMode == 1
-                    ? 'Repeat one'
+                    ? _t('Repeat one')
                     : repeatMode == 2
-                    ? 'Repeat all'
-                    : 'Repeat off',
+                    ? _t('Repeat all')
+                    : _t('Repeat off'),
                 visualDensity: VisualDensity.compact,
                 onPressed: () => _control('cycleRepeat'),
                 icon: Icon(
@@ -1525,8 +2380,44 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               ),
             ],
           ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            alignment: WrapAlignment.center,
+            children: [
+              _quickAction(Icons.auto_awesome_rounded, 'Assistant', _openAssistant),
+              _quickAction(Icons.auto_awesome_motion_rounded, 'Smart queue', _smartQueue),
+              _quickAction(
+                Icons.picture_in_picture_alt_rounded,
+                'Island',
+                _openIslandStudio,
+              ),
+              _quickAction(Icons.bedtime_outlined, 'Sleep 15', () => _setSleepTimer(15)),
+              _quickAction(
+                Icons.equalizer_rounded,
+                'EQ',
+                () => _setDsp({
+                  'eqEnabled': _dsp['eqEnabled'] != true,
+                  'processed': true,
+                }),
+              ),
+              _quickAction(
+                favorite ? Icons.favorite : Icons.favorite_border,
+                'Favorite',
+                () => _toggleFavorite(current),
+              ),
+            ],
+          ),
           const SizedBox(height: 10),
-          SizedBox(height: 52, child: _SpectrumBars(accent: accent)),
+          SizedBox(
+            height: 52,
+            child: _SpectrumBars(
+              accent: accent,
+              profile: _effectiveProfile,
+              style: _settings.vizStyle,
+            ),
+          ),
           const SizedBox(height: 10),
           _mixPanel(),
           const SizedBox(height: 10),
@@ -1535,8 +2426,16 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
           _abPanel(position),
         ],
       ),
+      ),
     );
   }
+
+  Widget _quickAction(IconData icon, String label, VoidCallback? onTap) => ActionChip(
+    avatar: Icon(icon, size: 14),
+    label: Text(_t(label), style: const TextStyle(fontSize: 10)),
+    visualDensity: VisualDensity.compact,
+    onPressed: onTap,
+  );
 
   Widget _abPanel(int position) {
     final accent = _settings.accent;
@@ -2055,6 +2954,9 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     final stereoWidth = ((_dsp['stereoWidth'] as num?)?.toDouble() ?? 1).clamp(0.0, 2.0);
     final karaoke = _dsp['karaoke'] == true;
     final karaokeAmount = ((_dsp['karaokeAmount'] as num?)?.toDouble() ?? 0.8).clamp(-1.0, 1.0);
+    final subBass = ((_dsp['subBass'] as num?)?.toDouble() ?? 0).clamp(0.0, 1.0);
+    final noiseGate = ((_dsp['noiseGate'] as num?)?.toDouble() ?? 0).clamp(0.0, 1.0);
+    final savedProfiles = _soundProfileMap();
     final bassNames = [_t('Off'), _t('Soft'), _t('Punch'), _t('Heavy'), _t('Club')];
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
@@ -2088,6 +2990,27 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                 avatar: const Icon(Icons.bolt_rounded, size: 15),
                 onPressed: () => _applyPreset(name),
               ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 6,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            for (final name in savedProfiles.keys)
+              InputChip(
+                label: Text(name, style: const TextStyle(fontSize: 11)),
+                avatar: Icon(Icons.graphic_eq_rounded, size: 14, color: accent),
+                onPressed: () => _applySoundProfile(name),
+                onDeleted: () => _deleteSoundProfile(name),
+                deleteIcon: const Icon(Icons.close_rounded, size: 13),
+              ),
+            ActionChip(
+              avatar: const Icon(Icons.add_rounded, size: 15),
+              label: Text(_t('Save current sound'), style: const TextStyle(fontSize: 11)),
+              onPressed: _saveSoundProfile,
+            ),
           ],
         ),
         const SizedBox(height: 10),
@@ -2162,6 +3085,26 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               ),
               value: bassMono,
               onChanged: (v) => _setDsp({'bassMono': v, 'processed': true}),
+            ),
+            _labeledSlider(
+              _t('SUB-BASS'),
+              '${(subBass * 100).round()}%',
+              subBass,
+              0,
+              1,
+              (v) => _setDsp({'subBass': v, 'processed': v > 0 || processed}),
+            ),
+            _labeledSlider(
+              _t('NOISE GATE'),
+              '${(noiseGate * 100).round()}%',
+              noiseGate,
+              0,
+              1,
+              (v) => _setDsp({'noiseGate': v, 'processed': v > 0 || processed}),
+            ),
+            Text(
+              _t('Sub-bass adds a 50 Hz layer; the noise gate fades hiss between phrases. Neither changes the file.'),
+              style: TextStyle(height: 1.4, color: Colors.white60, fontSize: 12),
             ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
@@ -2267,6 +3210,30 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
             Text(
               _t('The profile changes tone and room depth only; Android still picks the real output device.'),
               style: TextStyle(color: Colors.white38, fontSize: 10, height: 1.4),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        _card(
+          children: [
+            _cardHeader(
+              Icons.bar_chart_rounded,
+              _t('VISUALIZER'),
+              _t(const ['Bars', 'Mirrored', 'Dots'][_settings.vizStyle]),
+            ),
+            SegmentedButton<int>(
+              segments: [
+                ButtonSegment(value: 0, label: Text(_t('Bars'))),
+                ButtonSegment(value: 1, label: Text(_t('Mirrored'))),
+                ButtonSegment(value: 2, label: Text(_t('Dots'))),
+              ],
+              selected: {_settings.vizStyle},
+              style: SegmentedButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                selectedBackgroundColor: accent.withValues(alpha: .22),
+              ),
+              onSelectionChanged: (v) =>
+                  _updateSettings(_settings.copyWith(vizStyle: v.first)),
             ),
           ],
         ),
@@ -2683,6 +3650,36 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               value: _settings.pureBlack,
               onChanged: (v) => _updateSettings(_settings.copyWith(pureBlack: v)),
             ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(_t('Mood theme'), style: const TextStyle(fontSize: 13)),
+              subtitle: Text(
+                _t('Colors the playing screen from the album art'),
+                style: const TextStyle(fontSize: 11, color: Colors.white54),
+              ),
+              value: _settings.moodTheme,
+              onChanged: (v) => _updateSettings(_settings.copyWith(moodTheme: v)),
+            ),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                for (final name in _themePresetMap().keys)
+                  InputChip(
+                    label: Text(name, style: const TextStyle(fontSize: 11)),
+                    avatar: Icon(Icons.palette_rounded, size: 14, color: accent),
+                    onPressed: () => _applyThemePreset(name),
+                    onDeleted: () => _deleteThemePreset(name),
+                    deleteIcon: const Icon(Icons.close_rounded, size: 13),
+                  ),
+                ActionChip(
+                  avatar: const Icon(Icons.add_rounded, size: 15),
+                  label: Text(_t('Save theme'), style: const TextStyle(fontSize: 11)),
+                  onPressed: _saveThemePreset,
+                ),
+              ],
+            ),
           ],
         ),
         const SizedBox(height: 12),
@@ -2826,6 +3823,84 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
         const SizedBox(height: 12),
         _card(
           children: [
+            _cardHeader(
+              Icons.picture_in_picture_alt_rounded,
+              _t('MUSIC ISLAND'),
+              _islandSettings.enabled ? _t('On') : _t('Off'),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(_t('Floating music island'), style: const TextStyle(fontSize: 13)),
+              subtitle: Text(
+                _t('Floating player over other apps while music plays'),
+                style: const TextStyle(fontSize: 11, color: Colors.white54),
+              ),
+              value: _islandSettings.enabled,
+              onChanged: _setIslandEnabled,
+            ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              leading: const Icon(Icons.tune_rounded, size: 18, color: Colors.white54),
+              title: Text(_t('Customize island'), style: const TextStyle(fontSize: 13)),
+              subtitle: Text(
+                _islandSettings.activeTheme.isEmpty
+                    ? _t('Colors, size, position and animations')
+                    : _islandSettings.activeTheme,
+                style: const TextStyle(fontSize: 11, color: Colors.white54),
+              ),
+              trailing: const Icon(Icons.chevron_right_rounded, size: 18, color: Colors.white54),
+              onTap: _openIslandStudio,
+            ),
+            Text(
+              _t('The island is a view layer over the same playback session; it never creates a second player.'),
+              style: const TextStyle(fontSize: 11, color: Colors.white54, height: 1.4),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        _card(
+          children: [
+            _cardHeader(
+              Icons.speed_rounded,
+              _t('PERFORMANCE'),
+              _t(const ['Battery saver', 'Balanced', 'Visual'][_settings.performanceProfile]),
+            ),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                for (var i = 0; i < 3; i++)
+                  ChoiceChip(
+                    label: Text(
+                      _t(const ['Battery saver', 'Balanced', 'Visual'][i]),
+                      style: const TextStyle(fontSize: 11),
+                    ),
+                    selected: _settings.performanceProfile == i,
+                    onSelected: (_) =>
+                        _updateSettings(_settings.copyWith(performanceProfile: i)),
+                  ),
+              ],
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(_t('Adaptive performance'), style: const TextStyle(fontSize: 13)),
+              subtitle: Text(
+                _t('Falls back to battery saver on system power save or low battery'),
+                style: const TextStyle(fontSize: 11, color: Colors.white54),
+              ),
+              value: _settings.adaptivePerformance,
+              onChanged: (v) => _updateSettings(_settings.copyWith(adaptivePerformance: v)),
+            ),
+            Text(
+              _t('Battery saver slows UI polling and stops spectrum analysis; audio quality is unchanged.'),
+              style: const TextStyle(color: Colors.white54, fontSize: 11, height: 1.4),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        _card(
+          children: [
             _cardHeader(Icons.play_circle_outline, _t('PLAYBACK'), 'MEDIA3'),
             _SettingRow(
               icon: Icons.notifications_active_outlined,
@@ -2879,7 +3954,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               trailing: _state['remoteUrl'] == null
                   ? null
                   : IconButton(
-                      tooltip: 'Copy',
+                      tooltip: _t('Copy'),
                       onPressed: () => Clipboard.setData(
                         ClipboardData(text: '${_state['remoteUrl']}'),
                       ),
@@ -2892,7 +3967,9 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               leading: const Icon(Icons.battery_saver_outlined, size: 18, color: Colors.white54),
               title: Text(_t('Battery optimization'), style: const TextStyle(fontSize: 13)),
               subtitle: Text(
-                _t('Exempt to keep playing in the background'),
+                _settings.ignoringBatteryOptimizations
+                    ? _t('Exempt: Android is not restricting background playback')
+                    : _t('Optimized: Android may pause playback in the background'),
                 style: const TextStyle(fontSize: 11, color: Colors.white54),
               ),
               trailing: TextButton(
@@ -2908,6 +3985,78 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               icon: Icons.bedtime_outlined,
               title: _t('Sleep timer'),
               subtitle: _t('Set it from the Playing tab: 5-60 min or end of track, with a 10 s fade.'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        _card(
+          children: [
+            _cardHeader(Icons.battery_charging_full_rounded, _t('BATTERY & BACKGROUND'), ''),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              leading: const Icon(Icons.notifications_active_outlined, size: 18, color: Colors.white54),
+              title: Text(_t('Playback notifications'), style: const TextStyle(fontSize: 13)),
+              subtitle: Text(
+                _settings.notificationsEnabled
+                    ? _t('Allowed: lock-screen and notification controls are visible')
+                    : _t('Blocked: allow notifications to control playback from the shade'),
+                style: const TextStyle(fontSize: 11, color: Colors.white54),
+              ),
+              trailing: TextButton(
+                onPressed: () async {
+                  try {
+                    await _settingsChannel.invokeMethod('openNotificationSettings');
+                  } catch (_) {}
+                },
+                child: Text(_t('Open')),
+              ),
+            ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              leading: const Icon(Icons.picture_in_picture_alt_outlined, size: 18, color: Colors.white54),
+              title: Text(_t('Floating controls (overlay)'), style: const TextStyle(fontSize: 13)),
+              subtitle: Text(
+                _settings.overlayPermission
+                    ? _t('Allowed: the floating music island can be shown')
+                    : _t('Not allowed: enable it only if you want floating controls'),
+                style: const TextStyle(fontSize: 11, color: Colors.white54),
+              ),
+              trailing: TextButton(
+                onPressed: () async {
+                  try {
+                    await _settingsChannel.invokeMethod('openOverlaySettings');
+                  } catch (_) {}
+                },
+                child: Text(_t('Open')),
+              ),
+            ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              leading: const Icon(Icons.graphic_eq_rounded, size: 18, color: Colors.white54),
+              title: Text(_t('Media service'), style: const TextStyle(fontSize: 13)),
+              subtitle: Text(
+                _state['isReady'] == true || _state['hasQueue'] == true
+                    ? _t('Active: playback can continue in the background')
+                    : _t('Idle: start a song to keep the session in the background'),
+                style: const TextStyle(fontSize: 11, color: Colors.white54),
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              _t('On Xiaomi/Redmi (MIUI/HyperOS): enable Autostart and set Battery saver to "No restrictions" for A.'),
+              style: const TextStyle(fontSize: 11, color: Colors.white54, height: 1.4),
+            ),
+            TextButton.icon(
+              onPressed: () async {
+                try {
+                  await _settingsChannel.invokeMethod('openBatterySettings');
+                } catch (_) {}
+              },
+              icon: const Icon(Icons.settings_rounded, size: 16),
+              label: Text(_t('Open battery settings')),
             ),
           ],
         ),
@@ -3265,7 +4414,19 @@ class _PulseDotState extends State<_PulseDot> with SingleTickerProviderStateMixi
   late final AnimationController _c = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 900),
-  )..repeat(reverse: true);
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final animate = !MediaQuery.disableAnimationsOf(context);
+    if (animate && !_c.isAnimating) {
+      _c.repeat(reverse: true);
+    } else if (!animate && _c.isAnimating) {
+      _c.stop();
+      _c.value = 1;
+    }
+  }
 
   @override
   void dispose() {
@@ -3362,6 +4523,141 @@ class _LogoPainter extends CustomPainter {
 // ---------------------------------------------------------------------------
 
 const _arabic = <String, String>{
+  // Performance & battery (2.0.0)
+  'PERFORMANCE': 'الأداء',
+  'Battery saver': 'توفير البطارية',
+  'Balanced': 'متوازن',
+  'Visual': 'بصري',
+  'Adaptive performance': 'أداء تكيفي',
+  'Falls back to battery saver on system power save or low battery':
+      'يتحول لتوفير البطارية عند توفير طاقة النظام أو انخفاض البطارية',
+  'Battery saver slows UI polling and stops spectrum analysis; audio quality is unchanged.':
+      'توفير البطارية يبطئ تحديث الواجهة ويوقف تحليل الطيف؛ جودة الصوت لا تتغير.',
+  'Exempt: Android is not restricting background playback':
+      'مستثنى: أندرويد لا يقيّد التشغيل في الخلفية',
+  'Optimized: Android may pause playback in the background':
+      'مُحسَّن: قد يوقف أندرويد التشغيل في الخلفية',
+  'BATTERY & BACKGROUND': 'البطارية والخلفية',
+  'Playback notifications': 'إشعارات التشغيل',
+  'Allowed: lock-screen and notification controls are visible':
+      'مسموح: أزرار شاشة القفل والإشعارات ظاهرة',
+  'Blocked: allow notifications to control playback from the shade':
+      'محظور: اسمح بالإشعارات للتحكم من شريط الإشعارات',
+  'Open': 'فتح',
+  'Floating controls (overlay)': 'التحكم العائم (Overlay)',
+  'Allowed: the floating music island can be shown':
+      'مسموح: يمكن إظهار الجزيرة العائمة',
+  'Not allowed: enable it only if you want floating controls':
+      'غير مسموح: فعّلها فقط إن أردت التحكم العائم',
+  'Media service': 'خدمة الوسائط',
+  'Active: playback can continue in the background':
+      'نشطة: يمكن للتشغيل الاستمرار في الخلفية',
+  'Idle: start a song to keep the session in the background':
+      'خاملة: ابدأ أغنية لإبقاء الجلسة في الخلفية',
+  'On Xiaomi/Redmi (MIUI/HyperOS): enable Autostart and set Battery saver to "No restrictions" for A.':
+      'على Xiaomi/Redmi (MIUI/HyperOS): فعّل التشغيل التلقائي واضبط توفير البطارية على «بدون قيود» لتطبيق A.',
+  'Open battery settings': 'فتح إعدادات البطارية',
+  // Music island (2.0.0)
+  'MUSIC ISLAND': 'الجزيرة الموسيقية',
+  'Floating music island': 'الجزيرة الموسيقية العائمة',
+  'Floating player over other apps while music plays':
+      'مشغّل عائم فوق التطبيقات الأخرى أثناء تشغيل الموسيقى',
+  'Customize island': 'تخصيص الجزيرة',
+  'Colors, size, position and animations': 'الألوان والحجم والموضع والحركات',
+  'The island is a view layer over the same playback session; it never creates a second player.':
+      'الجزيرة طبقة عرض فوق جلسة التشغيل نفسها؛ ولا تنشئ مشغّلًا ثانيًا أبدًا.',
+  'Allow "Display over other apps" for A, then enable the island.':
+      'اسمح بخيار «العرض فوق التطبيقات الأخرى» لتطبيق A ثم فعّل الجزيرة.',
+  'Island studio': 'استوديو الجزيرة',
+  'Enabled': 'مفعّلة',
+  'Visibility': 'الظهور',
+  'While playing': 'أثناء التشغيل',
+  'Background only': 'في الخلفية فقط',
+  'While queue exists': 'طالما توجد قائمة تشغيل',
+  'Disabled': 'معطّلة',
+  'Mode': 'الوضع',
+  'Minimal': 'مصغّر',
+  'Compact': 'مضغوط',
+  'Expanded': 'موسّع',
+  'Appearance': 'المظهر',
+  'Color': 'اللون',
+  'Width': 'العرض',
+  'Corner radius': 'انحناء الزوايا',
+  'Opacity': 'الشفافية',
+  'Artwork size': 'حجم الغلاف',
+  'Text size': 'حجم النص',
+  'Border': 'الإطار',
+  'Shadow': 'الظل',
+  'Glow': 'التوهج',
+  'Position': 'الموضع',
+  'Top center': 'أعلى الوسط',
+  'Top left': 'أعلى اليسار',
+  'Top right': 'أعلى اليمين',
+  'Custom': 'مخصص',
+  'Horizontal offset': 'الإزاحة الأفقية',
+  'Vertical offset': 'الإزاحة الرأسية',
+  'Animations': 'الحركات',
+  'Equalizer bars': 'أشرطة المعادل',
+  'Audio waveform': 'موجة الصوت',
+  'Pulsing glow': 'توهج نابض',
+  'Breathing effect': 'تأثير التنفّس',
+  'Rotating artwork': 'غلاف دوّار',
+  'Smooth color transitions': 'انتقالات لونية ناعمة',
+  'Minimal animation': 'حركة مصغّرة',
+  'Themes': 'الثيمات',
+  'Crimson classic': 'القرمزي الكلاسيكي',
+  'Emerald glow': 'توهج الزمرد',
+  'Gold minimal': 'الذهبي المصغّر',
+  'Electric wave': 'الموجة الكهربائية',
+  'Purple pulse': 'النبض البنفسجي',
+  'Save current as theme': 'حفظ الحالي كثيم',
+  'Save theme': 'حفظ الثيم',
+  'Rename theme': 'إعادة تسمية الثيم',
+  'Theme name': 'اسم الثيم',
+  'My theme': 'ثيمي',
+  'Save island': 'حفظ الجزيرة',
+  'Now playing': 'يُشغَّل الآن',
+  'General': 'عام',
+  'Custom color': 'لون مخصص',
+  'Use six hex digits, e.g. #E10600': 'استخدم ستة أرقام hex، مثل #E10600',
+  // Audio (2.0.0)
+  'SUB-BASS': 'تحت الباس',
+  'NOISE GATE': 'بوابة الضوضاء',
+  'Sub-bass adds a 50 Hz layer; the noise gate fades hiss between phrases. Neither changes the file.':
+      'تحت الباس يضيف طبقة عند 50 هرتز؛ وبوابة الضوضاء تخفّض الهسيس بين المقاطع. لا شيء منهما يغيّر الملف.',
+  // Smart library & assistant (2.0.0)
+  'Tracks': 'المقاطع',
+  'Artists': 'الفنانون',
+  'Albums': 'الألبومات',
+  'Plays': 'مرات التشغيل',
+  'Most played': 'الأكثر استماعًا',
+  'Forgotten': 'منسيّة',
+  'Long tracks': 'مقاطع طويلة',
+  'Duplicates': 'مكررة',
+  'Missing album': 'بدون ألبوم',
+  'Nothing here yet.': 'لا يوجد شيء هنا بعد.',
+  'Play all': 'تشغيل الكل',
+  'A Assistant': 'مساعد A',
+  'local': 'محلي',
+  'Type a command…': 'اكتب أمرًا…',
+  'Ask me to play something, shuffle, skip, change bass or set a sleep timer. I work fully offline on your library.':
+      'اطلب مني تشغيل شيء، خلط عشوائي، تخطي، تغيير الباس أو ضبط مؤقت نوم. أعمل دون إنترنت على مكتبتك.',
+  'No match for': 'لا يوجد تطابق لـ',
+  'Playing all tracks.': 'تشغيل كل المقاطع.',
+  'Shuffling all tracks.': 'تشغيل عشوائي لكل المقاطع.',
+  'Next track.': 'المقطع التالي.',
+  'Previous track.': 'المقطع السابق.',
+  'Toggled playback.': 'تم تبديل التشغيل.',
+  'Bass': 'الباس',
+  'minutes': 'دقيقة',
+  'Filtering library for': 'تصفية المكتبة حسب',
+  'Try: play <name>, shuffle, next, pause, bass up, sleep 15, find <text>.':
+      'جرّب: play <اسم>، shuffle، next، pause، bass up، sleep 15، find <نص>.',
+  'Type a command.': 'اكتب أمرًا.',
+  'Save sound profile': 'حفظ ملف صوتي',
+  'Profile name': 'اسم الملف',
+  'Saved': 'تم الحفظ',
+  'Save current sound': 'حفظ الصوت الحالي',
   'Library': 'المكتبة',
   'Playing': 'التشغيل',
   'Sound': 'الصوت',
@@ -3479,6 +4775,42 @@ const _arabic = <String, String>{
   'QUEUE': 'طابور التشغيل',
   'Empty queue.': 'الطابور فارغ.',
   'Could not start playback.': 'تعذّر بدء التشغيل.',
+  // Quick actions (2.0.0)
+  'Assistant': 'المساعد',
+  'Island': 'الجزيرة',
+  'Sleep 15': 'نوم 15',
+  'EQ': 'المعادل',
+  'Favorite': 'المفضلة',
+  'Mood theme': 'ثيم المزاج',
+  'Colors the playing screen from the album art': 'يلوّن شاشة التشغيل من غلاف الألبوم',
+  'Smart queue': 'طابور ذكي',
+  'Play a track first.': 'شغّل مقطعًا أولًا.',
+  'No similar tracks found.': 'لا توجد مقاطع مشابهة.',
+  'VISUALIZER': 'المؤثر البصري',
+  'Bars': 'أعمدة',
+  'Mirrored': 'متناظر',
+  'Dots': 'نقاط',
+  // Remaining UI literals (full Arabic coverage)
+  'Rescan library': 'إعادة فحص المكتبة',
+  'Shuffle all': 'تشغيل عشوائي للكل',
+  'Sort': 'ترتيب',
+  'Lyrics': 'الكلمات',
+  'Vinyl mode': 'وضع الأسطوانة',
+  'Random': 'عشوائي',
+  'Shuffle on': 'العشوائي مفعّل',
+  'Shuffle off': 'العشوائي متوقف',
+  'Previous': 'السابق',
+  'Repeat one': 'تكرار مقطع واحد',
+  'Repeat all': 'تكرار الكل',
+  'Repeat off': 'بدون تكرار',
+  'Copy': 'نسخ',
+  'Pause': 'إيقاف مؤقت',
+  'Play': 'تشغيل',
+  'Paste lyrics': 'لصق الكلمات',
+  'Search lyrics on Google': 'البحث عن الكلمات في Google',
+  'Top': 'الأعلى',
+  'Playback': 'التشغيل',
+  'Remove from favorites': 'إزالة من المفضلة',
   'Playback command failed.': 'فشل أمر التشغيل.',
   'Saved settings live in app storage (a_settings).': 'الإعدادات محفوظة في تخزين التطبيق (a_settings).',
   'AUDIO ENGINE': 'محرك الصوت',
@@ -3757,10 +5089,12 @@ class _GlowPlayButton extends StatefulWidget {
     required this.accent,
     required this.playing,
     required this.onPressed,
+    required this.tr,
   });
   final Color accent;
   final bool playing;
   final VoidCallback onPressed;
+  final String Function(String) tr;
 
   @override
   State<_GlowPlayButton> createState() => _GlowPlayButtonState();
@@ -3820,7 +5154,7 @@ class _GlowPlayButtonState extends State<_GlowPlayButton> with SingleTickerProvi
       );
     },
     child: IconButton(
-      tooltip: widget.playing ? 'Pause' : 'Play',
+      tooltip: widget.playing ? widget.tr('Pause') : widget.tr('Play'),
       onPressed: widget.onPressed,
       icon: Icon(widget.playing ? Icons.pause_rounded : Icons.play_arrow_rounded),
       iconSize: 34,
@@ -4085,12 +5419,12 @@ class _LyricsSheetState extends State<_LyricsSheet> {
                 icon: Icon(_centered ? Icons.format_align_center : Icons.format_align_left, size: 19),
               ),
               IconButton(
-                tooltip: 'Paste lyrics',
+                tooltip: widget.tr('Paste lyrics'),
                 onPressed: _pasteLyrics,
                 icon: const Icon(Icons.content_paste_rounded, size: 19),
               ),
               IconButton(
-                tooltip: 'Search lyrics on Google',
+                tooltip: widget.tr('Search lyrics on Google'),
                 onPressed: _searchOnline,
                 icon: Icon(Icons.travel_explore_rounded, size: 19, color: accent),
               ),
@@ -4168,8 +5502,14 @@ class _LyricsSheetState extends State<_LyricsSheet> {
 
 
 class _SpectrumBars extends StatefulWidget {
-  const _SpectrumBars({required this.accent});
+  const _SpectrumBars({required this.accent, required this.profile, required this.style});
   final Color accent;
+
+  /// 0 saver, 1 balanced, 2 visual: controls the polling rate.
+  final int profile;
+
+  /// 0 bars, 1 mirrored, 2 dots.
+  final int style;
 
   @override
   State<_SpectrumBars> createState() => _SpectrumBarsState();
@@ -4179,13 +5519,40 @@ class _SpectrumBarsState extends State<_SpectrumBars> {
   List<double> _bands = List<double>.filled(16, 0);
   Timer? _timer;
 
+  int get _intervalMs => switch (widget.profile) {
+    0 => 600,
+    2 => 80,
+    _ => 120,
+  };
+
   @override
   void initState() {
     super.initState();
-    _timer = Timer.periodic(const Duration(milliseconds: 120), (_) => _poll());
+    _start();
+    _setNativeSpectrum(true);
+  }
+
+  @override
+  void didUpdateWidget(covariant _SpectrumBars old) {
+    super.didUpdateWidget(old);
+    if (old.profile != widget.profile) _start();
+  }
+
+  void _start() {
+    _timer?.cancel();
+    _timer = Timer.periodic(Duration(milliseconds: _intervalMs), (_) => _poll());
+  }
+
+  void _setNativeSpectrum(bool enabled) {
+    // Stops the native FFT on the audio thread when nobody displays it.
+    try {
+      _playerChannel.invokeMethod('setSpectrumEnabled', enabled);
+    } catch (_) {}
   }
 
   Future<void> _poll() async {
+    // No work while the app is in the background.
+    if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) return;
     try {
       final values = await _playerChannel.invokeMethod<List<dynamic>>('getSpectrum');
       if (!mounted || values == null) return;
@@ -4201,28 +5568,896 @@ class _SpectrumBarsState extends State<_SpectrumBars> {
   @override
   void dispose() {
     _timer?.cancel();
+    _setNativeSpectrum(false);
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => Row(
-    crossAxisAlignment: CrossAxisAlignment.end,
-    children: [
-      for (var i = 0; i < _bands.length; i++)
-        Expanded(
-          child: Container(
-            margin: const EdgeInsets.symmetric(horizontal: 1),
-            height: 6 + 44 * _bands[i],
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.bottomCenter,
-                end: Alignment.topCenter,
-                colors: [widget.accent, widget.accent.withValues(alpha: .25)],
+  Widget build(BuildContext context) {
+    final levels = widget.style == 1 ? [..._bands, ..._bands.reversed] : _bands;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        for (var i = 0; i < levels.length; i++)
+          Expanded(
+            child: widget.style == 2
+                ? Center(
+                    child: Container(
+                      width: 6,
+                      height: 6,
+                      margin: const EdgeInsets.symmetric(horizontal: 1),
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: widget.accent.withValues(alpha: .25 + .75 * levels[i]),
+                      ),
+                    ),
+                  )
+                : Container(
+                    margin: const EdgeInsets.symmetric(horizontal: 1),
+                    height: widget.style == 1 ? 4 + 20 * levels[i] : 6 + 44 * levels[i],
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.bottomCenter,
+                        end: Alignment.topCenter,
+                        colors: [widget.accent, widget.accent.withValues(alpha: .25)],
+                      ),
+                      borderRadius: BorderRadius.circular(3),
+                    ),
+                  ),
+          ),
+      ],
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Music island studio
+// ---------------------------------------------------------------------------
+
+Color _hexColor(String hex) {
+  final value = int.tryParse(hex.replaceFirst('#', ''), radix: 16) ?? 0xE10600;
+  return Color(0xFF000000 | (value & 0xFFFFFF));
+}
+
+class _IslandStudio extends StatefulWidget {
+  const _IslandStudio({required this.initial, required this.tr});
+  final IslandSettings initial;
+  final String Function(String) tr;
+
+  @override
+  State<_IslandStudio> createState() => _IslandStudioState();
+}
+
+class _IslandStudioState extends State<_IslandStudio> {
+  late IslandSettings _s = widget.initial;
+  late Map<String, dynamic> _userThemes = _decodeThemes(widget.initial.themes);
+  late String _activeTheme = widget.initial.activeTheme;
+
+  static const _visibilityOptions = {
+    'While playing': 0,
+    'Background only': 1,
+    'While queue exists': 2,
+    'Disabled': 3,
+  };
+  static const _modeOptions = {'Minimal': 0, 'Compact': 1, 'Expanded': 2};
+  static const _positionOptions = {
+    'Top center': 0,
+    'Top left': 1,
+    'Top right': 2,
+    'Custom': 3,
+  };
+
+  static final Map<String, IslandSettings> _builtInThemes = {
+    'Crimson classic': const IslandSettings(color: '#E10600'),
+    'Emerald glow': const IslandSettings(
+      color: '#00C853',
+      glow: .8,
+      animBreathing: true,
+    ),
+    'Gold minimal': const IslandSettings(
+      color: '#FFB300',
+      mode: 0,
+      animMinimal: true,
+      animEqualizer: false,
+    ),
+    'Electric wave': const IslandSettings(
+      color: '#2979FF',
+      animWaveform: true,
+      animEqualizer: false,
+    ),
+    'Purple pulse': const IslandSettings(
+      color: '#AA00FF',
+      animPulse: true,
+      mode: 2,
+    ),
+  };
+
+  String _t(String en) => widget.tr(en);
+  Color get _accent => _s.accentColor;
+
+  static Map<String, dynamic> _decodeThemes(String raw) {
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) {
+        return decoded.map((k, v) => MapEntry('$k', v));
+      }
+    } catch (_) {}
+    return {};
+  }
+
+  void _applyTheme(IslandSettings theme, String name) {
+    setState(() {
+      _s = theme.copyWith(
+        enabled: _s.enabled,
+        themes: jsonEncode(_userThemes),
+        activeTheme: name,
+      );
+      _activeTheme = name;
+    });
+  }
+
+  Future<String?> _askName(String title, String initial) async {
+    final controller = TextEditingController(text: initial);
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF17171A),
+        title: Text(title, style: const TextStyle(fontSize: 16)),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          style: const TextStyle(fontSize: 14),
+          decoration: InputDecoration(hintText: _t('Theme name')),
+          onSubmitted: (v) => Navigator.pop(ctx, v.trim()),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(_t('Cancel')),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, controller.text.trim()),
+            child: Text(_t('Save')),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    return result;
+  }
+
+  Future<void> _saveTheme() async {
+    final name = await _askName(
+      _t('Save theme'),
+      _activeTheme.isEmpty ? _t('My theme') : _activeTheme,
+    );
+    if (name == null || name.isEmpty) return;
+    setState(() {
+      _userThemes = {
+        ..._userThemes,
+        name: _s.copyWith(themes: '{}', activeTheme: '').toMap(),
+      };
+      _activeTheme = name;
+      _s = _s.copyWith(themes: jsonEncode(_userThemes), activeTheme: name);
+    });
+  }
+
+  Future<void> _renameTheme(String name) async {
+    final next = await _askName(_t('Rename theme'), name);
+    if (next == null || next.isEmpty || next == name) return;
+    setState(() {
+      final value = _userThemes.remove(name);
+      _userThemes[next] = value ?? const <String, dynamic>{};
+      if (_activeTheme == name) _activeTheme = next;
+      _s = _s.copyWith(themes: jsonEncode(_userThemes), activeTheme: _activeTheme);
+    });
+  }
+
+  void _deleteTheme(String name) {
+    setState(() {
+      _userThemes.remove(name);
+      if (_activeTheme == name) _activeTheme = '';
+      _s = _s.copyWith(themes: jsonEncode(_userThemes), activeTheme: _activeTheme);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(18, 14, 8, 6),
+          child: Row(
+            children: [
+              Icon(Icons.picture_in_picture_alt_rounded, color: _accent, size: 18),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  _t('Island studio'),
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                ),
               ),
-              borderRadius: BorderRadius.circular(3),
+              IconButton(
+                onPressed: () => Navigator.pop(context),
+                icon: const Icon(Icons.close_rounded, size: 20),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(14, 4, 14, 10),
+            children: [
+              _preview(),
+              _section(_t('General'), [
+                _switchRow(
+                  'Enabled',
+                  _s.enabled,
+                  (v) => setState(() => _s = _s.copyWith(enabled: v)),
+                ),
+                _label(_t('Visibility')),
+                _chips(
+                  _visibilityOptions,
+                  _s.visibility,
+                  (v) => setState(() => _s = _s.copyWith(visibility: v)),
+                ),
+                _label(_t('Mode')),
+                _chips(
+                  _modeOptions,
+                  _s.mode,
+                  (v) => setState(() => _s = _s.copyWith(mode: v)),
+                ),
+              ]),
+              _section(_t('Appearance'), [
+                _label(_t('Color')),
+                _colorRow(),
+                _slider(
+                  _t('Width'),
+                  _s.width.toDouble(),
+                  220,
+                  520,
+                  (v) => setState(() => _s = _s.copyWith(width: v.round())),
+                  valueText: (v) => '${v.round()}',
+                ),
+                _slider(
+                  _t('Corner radius'),
+                  _s.radius.toDouble(),
+                  0,
+                  48,
+                  (v) => setState(() => _s = _s.copyWith(radius: v.round())),
+                  valueText: (v) => '${v.round()}',
+                ),
+                _slider(
+                  _t('Opacity'),
+                  _s.opacity,
+                  0.2,
+                  1,
+                  (v) => setState(() => _s = _s.copyWith(opacity: v)),
+                ),
+                _slider(
+                  _t('Artwork size'),
+                  _s.artSize.toDouble(),
+                  48,
+                  160,
+                  (v) => setState(() => _s = _s.copyWith(artSize: v.round())),
+                  valueText: (v) => '${v.round()}',
+                ),
+                _slider(
+                  _t('Text size'),
+                  _s.textSize,
+                  10,
+                  22,
+                  (v) => setState(() => _s = _s.copyWith(textSize: v)),
+                ),
+                _switchRow(
+                  'Border',
+                  _s.border,
+                  (v) => setState(() => _s = _s.copyWith(border: v)),
+                ),
+                _slider(
+                  _t('Shadow'),
+                  _s.shadow,
+                  0,
+                  1,
+                  (v) => setState(() => _s = _s.copyWith(shadow: v)),
+                ),
+                _slider(
+                  _t('Glow'),
+                  _s.glow,
+                  0,
+                  1,
+                  (v) => setState(() => _s = _s.copyWith(glow: v)),
+                ),
+              ]),
+              _section(_t('Position'), [
+                _chips(
+                  _positionOptions,
+                  _s.position,
+                  (v) => setState(() => _s = _s.copyWith(position: v)),
+                ),
+                if (_s.position == 3) ...[
+                  _slider(
+                    _t('Horizontal offset'),
+                    _s.offsetX.toDouble(),
+                    0,
+                    1000,
+                    (v) => setState(() => _s = _s.copyWith(offsetX: v.round())),
+                    valueText: (v) => '${v.round()}',
+                  ),
+                  _slider(
+                    _t('Vertical offset'),
+                    _s.offsetY.toDouble(),
+                    0,
+                    1800,
+                    (v) => setState(() => _s = _s.copyWith(offsetY: v.round())),
+                    valueText: (v) => '${v.round()}',
+                  ),
+                ],
+              ]),
+              _section(_t('Animations'), [
+                _switchRow(
+                  'Equalizer bars',
+                  _s.animEqualizer,
+                  (v) => setState(() => _s = _s.copyWith(animEqualizer: v)),
+                ),
+                _switchRow(
+                  'Audio waveform',
+                  _s.animWaveform,
+                  (v) => setState(() => _s = _s.copyWith(animWaveform: v)),
+                ),
+                _switchRow(
+                  'Pulsing glow',
+                  _s.animPulse,
+                  (v) => setState(() => _s = _s.copyWith(animPulse: v)),
+                ),
+                _switchRow(
+                  'Breathing effect',
+                  _s.animBreathing,
+                  (v) => setState(() => _s = _s.copyWith(animBreathing: v)),
+                ),
+                _switchRow(
+                  'Rotating artwork',
+                  _s.animArtwork,
+                  (v) => setState(() => _s = _s.copyWith(animArtwork: v)),
+                ),
+                _switchRow(
+                  'Smooth color transitions',
+                  _s.animColor,
+                  (v) => setState(() => _s = _s.copyWith(animColor: v)),
+                ),
+                _switchRow(
+                  'Minimal animation',
+                  _s.animMinimal,
+                  (v) => setState(() => _s = _s.copyWith(animMinimal: v)),
+                ),
+              ]),
+              _section(_t('Themes'), [
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    for (final entry in _builtInThemes.entries)
+                      ActionChip(
+                        label: Text(
+                          _t(entry.key),
+                          style: const TextStyle(fontSize: 11),
+                        ),
+                        onPressed: () => _applyTheme(entry.value, entry.key),
+                      ),
+                  ],
+                ),
+                for (final name in _userThemes.keys.toList())
+                  ListTile(
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                    dense: true,
+                    leading: Icon(
+                      Icons.palette_outlined,
+                      size: 16,
+                      color: _activeTheme == name ? _accent : Colors.white54,
+                    ),
+                    title: Text(name, style: const TextStyle(fontSize: 12)),
+                    onTap: () => _applyTheme(
+                      IslandSettings.fromMap(_userThemes[name] as Map),
+                      name,
+                    ),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          icon: const Icon(Icons.edit_outlined, size: 16),
+                          onPressed: () => _renameTheme(name),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.delete_outline, size: 16),
+                          onPressed: () => _deleteTheme(name),
+                        ),
+                      ],
+                    ),
+                  ),
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: TextButton.icon(
+                    onPressed: _saveTheme,
+                    icon: const Icon(Icons.add_rounded, size: 16),
+                    label: Text(
+                      _t('Save current as theme'),
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                  ),
+                ),
+              ]),
+            ],
+          ),
+        ),
+        SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 6, 14, 10),
+            child: Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: Text(_t('Cancel')),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: FilledButton(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: _accent,
+                      foregroundColor: Colors.black,
+                    ),
+                    onPressed: () => Navigator.pop(
+                      context,
+                      _s.copyWith(
+                        themes: jsonEncode(_userThemes),
+                        activeTheme: _activeTheme,
+                      ),
+                    ),
+                    child: Text(_t('Save island')),
+                  ),
+                ),
+              ],
             ),
           ),
         ),
-    ],
+      ],
+    );
+  }
+
+  Widget _preview() => Container(
+    margin: const EdgeInsets.only(bottom: 10),
+    padding: const EdgeInsets.all(12),
+    decoration: BoxDecoration(
+      color: Colors.black.withValues(alpha: _s.opacity),
+      borderRadius: BorderRadius.circular(_s.radius.toDouble()),
+      border: _s.border ? Border.all(color: _accent.withValues(alpha: .6)) : null,
+      boxShadow: [
+        BoxShadow(
+          color: _accent.withValues(alpha: _s.glow * .35),
+          blurRadius: 6 + 18 * _s.glow,
+        ),
+      ],
+    ),
+    child: Row(
+      children: [
+        Container(
+          width: 34,
+          height: 34,
+          decoration: BoxDecoration(
+            color: _accent.withValues(alpha: .3),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Icon(Icons.music_note, size: 18, color: _accent),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                _t('Now playing'),
+                style: TextStyle(
+                  fontSize: _s.textSize.clamp(10, 16),
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 4),
+              LinearProgressIndicator(
+                value: 0.4,
+                color: _accent,
+                backgroundColor: Colors.white12,
+                minHeight: 2,
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 10),
+        Icon(Icons.graphic_eq, size: 16, color: _accent),
+      ],
+    ),
   );
+
+  Widget _section(String title, List<Widget> children) => Container(
+    margin: const EdgeInsets.only(bottom: 10),
+    decoration: BoxDecoration(
+      color: const Color(0xFF151518),
+      borderRadius: BorderRadius.circular(18),
+      border: Border.all(color: Colors.white10),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 2),
+          child: Text(
+            title,
+            style: TextStyle(
+              color: _accent,
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 1,
+            ),
+          ),
+        ),
+        ...children,
+        const SizedBox(height: 8),
+      ],
+    ),
+  );
+
+  Widget _label(String text) => Padding(
+    padding: const EdgeInsets.fromLTRB(14, 6, 14, 4),
+    child: Text(
+      text,
+      style: const TextStyle(fontSize: 11, color: Colors.white54),
+    ),
+  );
+
+  Widget _chips(Map<String, int> options, int selected, ValueChanged<int> onSelected) =>
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        child: Wrap(
+          spacing: 6,
+          runSpacing: 4,
+          children: [
+            for (final entry in options.entries)
+              ChoiceChip(
+                label: Text(
+                  _t(entry.key),
+                  style: const TextStyle(fontSize: 11),
+                ),
+                selected: selected == entry.value,
+                onSelected: (_) => onSelected(entry.value),
+              ),
+          ],
+        ),
+      );
+
+  Widget _switchRow(String label, bool value, ValueChanged<bool> onChanged) =>
+      SwitchListTile(
+        contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+        dense: true,
+        title: Text(_t(label), style: const TextStyle(fontSize: 12)),
+        value: value,
+        onChanged: onChanged,
+      );
+
+  Widget _slider(
+    String label,
+    double value,
+    double min,
+    double max,
+    ValueChanged<double> onChanged, {
+    String Function(double)? valueText,
+  }) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 14),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                label,
+                style: const TextStyle(fontSize: 12, color: Colors.white70),
+              ),
+            ),
+            Text(
+              valueText?.call(value) ?? value.toStringAsFixed(2),
+              style: TextStyle(fontSize: 11, color: _accent),
+            ),
+          ],
+        ),
+        SliderTheme(
+          data: SliderTheme.of(context).copyWith(
+            trackHeight: 2,
+            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+            overlayShape: SliderComponentShape.noOverlay,
+          ),
+          child: Slider(
+            value: value.clamp(min, max),
+            min: min,
+            max: max,
+            onChanged: onChanged,
+          ),
+        ),
+      ],
+    ),
+  );
+
+  Future<void> _pickCustomColor() async {
+    final controller = TextEditingController(text: _s.color);
+    var error = '';
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          backgroundColor: const Color(0xFF17171A),
+          title: Text(_t('Custom color'), style: const TextStyle(fontSize: 16)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                height: 36,
+                decoration: BoxDecoration(
+                  color: _hexColor(controller.text),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: Colors.white24),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: controller,
+                autofocus: true,
+                style: const TextStyle(fontSize: 14),
+                decoration: InputDecoration(
+                  hintText: '#E10600',
+                  errorText: error.isEmpty ? null : error,
+                ),
+                onChanged: (_) => setDialogState(() => error = ''),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text(_t('Cancel')),
+            ),
+            TextButton(
+              onPressed: () {
+                final raw = controller.text.trim().replaceFirst('#', '');
+                if (RegExp(r'^[0-9a-fA-F]{6}$').hasMatch(raw)) {
+                  Navigator.pop(ctx, '#${raw.toUpperCase()}');
+                } else {
+                  setDialogState(() => error = _t('Use six hex digits, e.g. #E10600'));
+                }
+              },
+              child: Text(_t('Save')),
+            ),
+          ],
+        ),
+      ),
+    );
+    controller.dispose();
+    if (result != null) setState(() => _s = _s.copyWith(color: result));
+  }
+
+  Widget _colorRow() => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 14),
+    child: Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        for (final entry in IslandSettings.colorPresets.entries)
+          GestureDetector(
+            onTap: () => setState(() => _s = _s.copyWith(color: entry.value)),
+            child: Container(
+              width: 30,
+              height: 30,
+              decoration: BoxDecoration(
+                color: _hexColor(entry.value),
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: _s.color.toUpperCase() == entry.value.toUpperCase()
+                      ? Colors.white
+                      : Colors.white24,
+                  width: _s.color.toUpperCase() == entry.value.toUpperCase() ? 2.5 : 1,
+                ),
+              ),
+            ),
+          ),
+        GestureDetector(
+          onTap: _pickCustomColor,
+          child: Container(
+            width: 30,
+            height: 30,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              border: Border.all(color: Colors.white24),
+              gradient: const SweepGradient(
+                colors: [
+                  Colors.red,
+                  Colors.yellow,
+                  Colors.green,
+                  Colors.cyan,
+                  Colors.blue,
+                  Colors.purple,
+                  Colors.red,
+                ],
+              ),
+            ),
+            child: const Icon(Icons.add, size: 16, color: Colors.white),
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Local assistant
+// ---------------------------------------------------------------------------
+
+class _AssistantSheet extends StatefulWidget {
+  const _AssistantSheet({
+    required this.accent,
+    required this.tr,
+    required this.run,
+  });
+  final Color accent;
+  final String Function(String) tr;
+  final String Function(String) run;
+
+  @override
+  State<_AssistantSheet> createState() => _AssistantSheetState();
+}
+
+class _AssistantSheetState extends State<_AssistantSheet> {
+  final _controller = TextEditingController();
+  final _focus = FocusNode();
+  final _history = <MapEntry<String, String>>[];
+
+  String _t(String en) => widget.tr(en);
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  void _send([String? value]) {
+    final command = (value ?? _controller.text).trim();
+    if (command.isEmpty) return;
+    final response = widget.run(command);
+    setState(() => _history.insert(0, MapEntry(command, response)));
+    _controller.clear();
+    _focus.requestFocus();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const quick = ['play ', 'shuffle', 'bass up', 'sleep 15', 'find '];
+    return SizedBox(
+      height: 430,
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 14, 10, 4),
+            child: Row(
+              children: [
+                Icon(Icons.auto_awesome_rounded, color: widget.accent, size: 18),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '${_t('A Assistant')} · ${_t('local')}',
+                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                  ),
+                ),
+                IconButton(
+                  onPressed: () => Navigator.pop(context),
+                  icon: const Icon(Icons.close_rounded, size: 20),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: _history.isEmpty
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 28),
+                      child: Text(
+                        _t('Ask me to play something, shuffle, skip, change bass or set a sleep timer. I work fully offline on your library.'),
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: Colors.white54, fontSize: 12, height: 1.5),
+                      ),
+                    ),
+                  )
+                : ListView.builder(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    itemCount: _history.length,
+                    itemBuilder: (_, i) {
+                      final entry = _history[i];
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '› ${entry.key}',
+                              style: TextStyle(
+                                color: widget.accent,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              entry.value,
+                              style: const TextStyle(color: Colors.white70, fontSize: 12),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+          ),
+          SizedBox(
+            height: 34,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              children: [
+                for (final q in quick)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: ActionChip(
+                      label: Text(q.trim(), style: const TextStyle(fontSize: 10)),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => _send(q),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 10, 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _controller,
+                      focusNode: _focus,
+                      autofocus: true,
+                      style: const TextStyle(fontSize: 13),
+                      decoration: InputDecoration(
+                        hintText: _t('Type a command…'),
+                        filled: true,
+                        fillColor: const Color(0xFF17171A),
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          borderSide: BorderSide.none,
+                        ),
+                      ),
+                      onSubmitted: _send,
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: _send,
+                    icon: Icon(Icons.send_rounded, color: widget.accent, size: 20),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }

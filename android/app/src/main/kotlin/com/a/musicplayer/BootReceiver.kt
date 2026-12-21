@@ -12,6 +12,10 @@ class BootReceiver : BroadcastReceiver() {
         ) return
         val prefs = context.getSharedPreferences("a_settings", Context.MODE_PRIVATE)
         if (!prefs.getBoolean("start_on_boot", false)) return
+        // Never start a foreground service with nothing to play: the system
+        // expects startForeground() shortly after startForegroundService().
+        val queue = prefs.getString("queue_json", null)
+        if (queue.isNullOrBlank() || queue == "[]") return
         val service = Intent(context, PlaybackService::class.java)
             .setAction(PlaybackService.ACTION_RESUME_LAST)
         try {

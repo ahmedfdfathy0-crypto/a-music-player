@@ -39,6 +39,8 @@ data class DspConfiguration(
     val stereoWidth: Float = 1f,
     val karaoke: Boolean = false,
     val karaokeAmount: Float = 0.8f,
+    val subBass: Float = 0f,
+    val noiseGate: Float = 0f,
 )
 
 /**
@@ -75,6 +77,8 @@ class AMusicDspProcessor : BaseAudioProcessor() {
             eqPreamp = value.eqPreamp.coerceIn(-12f, 12f),
             stereoWidth = value.stereoWidth.coerceIn(0f, 2f),
             karaokeAmount = value.karaokeAmount.coerceIn(-1f, 1f),
+            subBass = value.subBass.coerceIn(0f, 1f),
+            noiseGate = value.noiseGate.coerceIn(0f, 1f),
         )
     }
 
@@ -122,6 +126,16 @@ class AMusicDspProcessor : BaseAudioProcessor() {
     private var limiterAttack = 0f
     private var limiterRelease = 0f
 
+    // Sub-bass (50 Hz band cascaded from the bass low-pass) and noise gate.
+    private var subLowLeft = 0f
+    private var subLowRight = 0f
+    private var subAlpha = 0f
+    private var subAmount = 0f
+    private var gateEnv = 0f
+    private var gateGain = 1f
+    private var gateThreshold = 0f
+    private var gateSmooth = 0f
+
     // 10-band equalizer.
     private val eqLeft = Array(10) { PeakingEq() }
     private val eqRight = Array(10) { PeakingEq() }
@@ -161,12 +175,21 @@ class AMusicDspProcessor : BaseAudioProcessor() {
     private val fftImag = FloatArray(fftSize)
     private var fftFill = 0
     @Volatile private var spectrum = FloatArray(16)
+    @Volatile private var spectrumEnabled = true
+
+    /** The FFT only runs while the UI actually displays the spectrum. */
+    fun setSpectrumEnabled(enabled: Boolean) {
+        spectrumEnabled = enabled
+        if (!enabled) spectrum = FloatArray(16)
+    }
+
     @Volatile var bassEnergy = 0f
         private set
 
     fun spectrumSnapshot(): FloatArray = spectrum.copyOf()
 
     private fun feedSpectrum(l: Float, r: Float) {
+        if (!spectrumEnabled) return
         fftReal[fftFill] = (l + r) * 0.5f
         fftFill++
         if (fftFill < fftSize) return
@@ -393,6 +416,12 @@ class AMusicDspProcessor : BaseAudioProcessor() {
         presenceRight.configure(sampleRate, 3200.0, 0.8, presenceDb)
         bassAmount = config.bass * 1.2f
         mudAmount = config.clarity * 0.13f + config.bass * 0.06f
+        // 50 Hz one-pole for the sub-bass layer, cascaded from the 105 Hz band.
+        subAlpha = (1.0 - exp(-2.0 * PI * 50.0 / sampleRate)).toFloat()
+        subAmount = config.subBass * 1.5f
+        // Gentle downward gate: threshold -26 dBFS at 100%, 8 ms smoothing.
+        gateThreshold = config.noiseGate * 0.05f
+        gateSmooth = (1.0 - exp(-1.0 / (sampleRate * 0.008))).toFloat()
         val depth = config.orbitDepth
         panWidth = 0.18f + 0.42f * depth
         itdScale = 0.0004f + 0.0006f * depth
@@ -420,6 +449,16 @@ class AMusicDspProcessor : BaseAudioProcessor() {
         var left = leftIn
         var right = if (channelCount == 2) rightIn else leftIn
 
+        // Noise gate first, so boosted lows never amplify hiss between phrases.
+        if (config.noiseGate > 0f) {
+            val level = max(abs(left), abs(right))
+            gateEnv = if (level > gateEnv) level else gateEnv + (level - gateEnv) * gateSmooth
+            val target = if (gateEnv < gateThreshold) 0.15f else 1f
+            gateGain += (target - gateGain) * gateSmooth
+            left *= gateGain
+            right *= gateGain
+        }
+
         // Bass: add a 105 Hz low band on top of the dry signal. Mono bass keeps
         // the low end centered (tighter, no phase smear on headphones).
         bassLowLeft += bassAlpha * (leftIn - bassLowLeft)
@@ -432,6 +471,14 @@ class AMusicDspProcessor : BaseAudioProcessor() {
         } else {
             left += bassLowLeft * bassAmount
             if (channelCount == 2) right += bassLowRight * bassAmount
+        }
+
+        // Sub-bass: a 50 Hz layer under the 105 Hz bass band.
+        if (config.subBass > 0f) {
+            subLowLeft += subAlpha * (bassLowLeft - subLowLeft)
+            if (channelCount == 2) subLowRight += subAlpha * (bassLowRight - subLowRight)
+            left += subLowLeft * subAmount
+            if (channelCount == 2) right += subLowRight * subAmount
         }
 
         // Rumble/DC guard keeps boosted lows from pulling the mix down.

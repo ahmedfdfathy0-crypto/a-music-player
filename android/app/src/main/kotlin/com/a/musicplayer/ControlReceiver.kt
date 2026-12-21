@@ -17,12 +17,13 @@ class ControlReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != "com.a.musicplayer.CONTROL") return
         val service = PlaybackService.instance ?: return
+        val player = service.player
         when (intent.getStringExtra("command")?.lowercase()) {
-            "play" -> if (!service.player.isPlaying) service.togglePlay()
-            "pause" -> if (service.player.isPlaying) service.togglePlay()
+            "play" -> if (!player.isPlaying) service.togglePlay()
+            "pause" -> if (player.isPlaying) service.togglePlay()
             "toggle" -> service.togglePlay()
-            "next" -> service.player.seekToNextMediaItem()
-            "prev" -> service.player.seekToPreviousMediaItem()
+            "next" -> if (player.hasNextMediaItem()) player.seekToNextMediaItem()
+            "prev" -> if (player.hasPreviousMediaItem()) player.seekToPreviousMediaItem()
             "bass_up" -> service.nudgeBass(0.25f)
             "bass_down" -> service.nudgeBass(-0.25f)
             "spatial" -> service.toggleSpatial()

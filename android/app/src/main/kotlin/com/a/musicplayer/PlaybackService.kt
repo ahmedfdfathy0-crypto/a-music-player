@@ -43,6 +43,7 @@ class PlaybackService : MediaSessionService() {
         const val ACTION_FORWARD = "com.a.musicplayer.action.FORWARD"
         const val ACTION_PREVIOUS = "com.a.musicplayer.action.PREVIOUS"
         const val ACTION_OPEN_AUDIO = "com.a.musicplayer.action.OPEN_AUDIO"
+        private const val TASK_REMOVED_GRACE_MS = 120_000L
 
         fun installCrashHandlerStatic(directory: java.io.File) {
             val previous = Thread.getDefaultUncaughtExceptionHandler()
@@ -67,23 +68,23 @@ class PlaybackService : MediaSessionService() {
     private var hapticBass = false
     private val hapticTick = object : Runnable {
         override fun run() {
-            if (hapticBass && ::player.isInitialized && player.isPlaying) {
-                val level = dspProcessor.bassEnergy
-                if (level > 0.08f) {
-                    try {
-                        if (android.os.Build.VERSION.SDK_INT >= 26) {
-                            vibrator?.vibrate(
-                                android.os.VibrationEffect.createOneShot(
-                                    40,
-                                    (level * 255).toInt().coerceIn(1, 255),
-                                ),
-                            )
-                        } else {
-                            @Suppress("DEPRECATION")
-                            vibrator?.vibrate(40)
-                        }
-                    } catch (_: Exception) {
+            // Only runs while haptic bass is on and music is actually playing.
+            if (!hapticBass || !::player.isInitialized || !player.isPlaying) return
+            val level = dspProcessor.bassEnergy
+            if (level > 0.08f) {
+                try {
+                    if (android.os.Build.VERSION.SDK_INT >= 26) {
+                        vibrator?.vibrate(
+                            android.os.VibrationEffect.createOneShot(
+                                40,
+                                (level * 255).toInt().coerceIn(1, 255),
+                            ),
+                        )
+                    } else {
+                        @Suppress("DEPRECATION")
+                        vibrator?.vibrate(40)
                     }
+                } catch (_: Exception) {
                 }
             }
             mainHandler.postDelayed(this, 60L)
@@ -111,9 +112,11 @@ class PlaybackService : MediaSessionService() {
     private fun resumeIfNeeded() {
         if (!::player.isInitialized) return
         val autoPlay = preferences.getBoolean("headset_auto_play", true)
-        val shouldPlay = autoPlay && (player.mediaItemCount > 0 || resumeAfterDisconnect)
+        // Resume only when playback was actually interrupted by a disconnect,
+        // never just because a queue exists (that would surprise a paused user).
+        val shouldPlay = autoPlay && resumeAfterDisconnect
         resumeAfterDisconnect = false
-        if (shouldPlay && !player.isPlaying) player.play()
+        if (shouldPlay && !player.isPlaying && player.mediaItemCount > 0) player.play()
     }
 
     private fun registerDeviceReceiver() {
@@ -182,10 +185,14 @@ class PlaybackService : MediaSessionService() {
     // the user left off instead of opening on a dead session.
     private val saveTick = object : Runnable {
         override fun run() {
-            savePosition()
+            // Persist the position only while playing: no pointless writes when paused.
+            if (::player.isInitialized && player.isPlaying) savePosition()
             mainHandler.postDelayed(this, 5000L)
         }
     }
+
+    /** Paused sessions may linger briefly after the task is removed, then stop. */
+    private val stopAfterTaskRemoved = Runnable { stopSelf() }
 
     override fun onCreate() {
         super.onCreate()
@@ -205,7 +212,13 @@ class PlaybackService : MediaSessionService() {
                 .build()
         }.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF)
         player = ExoPlayer.Builder(this, renderers)
-            .setAudioAttributes(androidx.media3.common.AudioAttributes.DEFAULT, true)
+            .setAudioAttributes(
+                androidx.media3.common.AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                    .build(),
+                true,
+            )
             .setHandleAudioBecomingNoisy(true)
             .setSeekBackIncrementMs(10_000)
             .setSeekForwardIncrementMs(10_000)
@@ -218,6 +231,7 @@ class PlaybackService : MediaSessionService() {
             )
             .build()
         player.setWakeMode(C.WAKE_MODE_LOCAL)
+        applySpectrumGate()
         player.shuffleModeEnabled = savedShuffleEnabled
         player.repeatMode = savedRepeatMode
         player.addListener(object : Player.Listener {
@@ -240,6 +254,14 @@ class PlaybackService : MediaSessionService() {
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 AWidgetProvider.refreshAll(this@PlaybackService)
+                if (isPlaying) {
+                    mainHandler.removeCallbacks(stopAfterTaskRemoved)
+                    MusicIslandService.refresh(this@PlaybackService)
+                }
+                if (isPlaying && hapticBass) {
+                    mainHandler.removeCallbacks(hapticTick)
+                    mainHandler.post(hapticTick)
+                }
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -261,11 +283,13 @@ class PlaybackService : MediaSessionService() {
                     return
                 }
                 lastFailedMediaId = failedId
-                // A broken item should not kill the whole queue: skip ahead once.
+                // A broken item should not kill the whole queue: skip ahead once,
+                // but keep the player's play/pause intention unchanged.
                 if (player.hasNextMediaItem()) {
+                    val wasPlaying = player.playWhenReady
                     player.seekToNextMediaItem()
                     player.prepare()
-                    player.play()
+                    if (wasPlaying) player.play()
                 }
             }
         })
@@ -282,7 +306,7 @@ class PlaybackService : MediaSessionService() {
         registerDeviceReceiver()
         vibrator = getSystemService(android.content.Context.VIBRATOR_SERVICE) as? android.os.Vibrator
         hapticBass = preferences.getBoolean("haptic_bass", false)
-        mainHandler.post(hapticTick)
+        if (hapticBass) mainHandler.post(hapticTick)
         remoteServer = RemoteServer(8737, this).also { it.start() }
         mainHandler.postDelayed(saveTick, 5000L)
     }
@@ -298,7 +322,7 @@ class PlaybackService : MediaSessionService() {
                 player.prepare()
                 player.play()
             }
-            ACTION_NEXT -> player.seekToNextMediaItem()
+            ACTION_NEXT -> if (player.hasNextMediaItem()) player.seekToNextMediaItem()
             ACTION_REWIND -> player.seekBack()
             ACTION_FAVORITE -> toggleFavorite()
             ACTION_CLOSE -> {
@@ -306,7 +330,7 @@ class PlaybackService : MediaSessionService() {
                 stopSelf()
             }
             ACTION_FORWARD -> player.seekForward()
-            ACTION_PREVIOUS -> player.seekToPreviousMediaItem()
+            ACTION_PREVIOUS -> if (player.hasPreviousMediaItem()) player.seekToPreviousMediaItem()
             ACTION_OPEN_AUDIO, Intent.ACTION_VIEW -> intent.data?.let { playSingle(it) }
         }
         return START_STICKY
@@ -360,18 +384,18 @@ class PlaybackService : MediaSessionService() {
                 .putInt("settings_schema", 4)
                 .apply()
         }
-        if (version < 6) {
-            preferences.edit()
-                .putBoolean("dsp_karaoke", false)
-                .putFloat("dsp_karaoke_amount", 0.8f)
-                .putInt("settings_schema", 6)
-                .apply()
-        }
         if (version < 5) {
             preferences.edit()
                 .putBoolean("dsp_bass_mono", false)
                 .putFloat("dsp_stereo_width", 1f)
                 .putInt("settings_schema", 5)
+                .apply()
+        }
+        if (version < 6) {
+            preferences.edit()
+                .putBoolean("dsp_karaoke", false)
+                .putFloat("dsp_karaoke_amount", 0.8f)
+                .putInt("settings_schema", 6)
                 .apply()
         }
     }
@@ -398,6 +422,8 @@ class PlaybackService : MediaSessionService() {
             stereoWidth = preferences.getFloat("dsp_stereo_width", 1f),
             karaoke = preferences.getBoolean("dsp_karaoke", false),
             karaokeAmount = preferences.getFloat("dsp_karaoke_amount", 0.8f),
+            subBass = preferences.getFloat("dsp_sub_bass", 0f),
+            noiseGate = preferences.getFloat("dsp_noise_gate", 0f),
         )
         dspProcessor.setConfiguration(dspConfiguration)
         speed = preferences.getFloat("playback_speed", 1f).coerceIn(0.75f, 1.25f)
@@ -425,6 +451,8 @@ class PlaybackService : MediaSessionService() {
         stereoWidth: Float,
         karaoke: Boolean,
         karaokeAmount: Float,
+        subBass: Float = dspConfiguration.subBass,
+        noiseGate: Float = dspConfiguration.noiseGate,
     ) {
         val formatChanged = resample96k != dspConfiguration.resample96k ||
             upmix71 != dspConfiguration.upmix71
@@ -446,6 +474,8 @@ class PlaybackService : MediaSessionService() {
             stereoWidth = stereoWidth,
             karaoke = karaoke,
             karaokeAmount = karaokeAmount,
+            subBass = subBass,
+            noiseGate = noiseGate,
         )
         dspConfiguration = next
         dspProcessor.setConfiguration(next)
@@ -467,6 +497,8 @@ class PlaybackService : MediaSessionService() {
             .putFloat("dsp_stereo_width", next.stereoWidth)
             .putBoolean("dsp_karaoke", next.karaoke)
             .putFloat("dsp_karaoke_amount", next.karaokeAmount)
+            .putFloat("dsp_sub_bass", next.subBass)
+            .putFloat("dsp_noise_gate", next.noiseGate)
             .apply()
         // The output format is fixed when the audio pipeline is configured,
         // so restart the current item to apply resampler/upmix changes.
@@ -517,11 +549,18 @@ class PlaybackService : MediaSessionService() {
         if (Looper.myLooper() == Looper.getMainLooper()) return block()
         val latch = java.util.concurrent.CountDownLatch(1)
         var result: T? = null
+        var failure: Throwable? = null
         mainHandler.post {
-            result = block()
-            latch.countDown()
+            try {
+                result = block()
+            } catch (t: Throwable) {
+                failure = t
+            } finally {
+                latch.countDown()
+            }
         }
         latch.await(2, java.util.concurrent.TimeUnit.SECONDS)
+        failure?.let { throw it }
         @Suppress("UNCHECKED_CAST")
         return result as T
     }
@@ -529,6 +568,24 @@ class PlaybackService : MediaSessionService() {
     fun remoteUrl(): String? = remoteServer?.url
 
     fun spectrumSnapshot(): List<Float> = dspProcessor.spectrumSnapshot().toList()
+
+    // Two independent consumers share one FFT: the Flutter playing screen and
+    // the floating island. The FFT runs only while at least one needs it.
+    @Volatile private var uiSpectrumEnabled = false
+    @Volatile private var islandSpectrumEnabled = false
+
+    private fun applySpectrumGate() =
+        dspProcessor.setSpectrumEnabled(uiSpectrumEnabled || islandSpectrumEnabled)
+
+    fun setSpectrumEnabled(enabled: Boolean) {
+        uiSpectrumEnabled = enabled
+        applySpectrumGate()
+    }
+
+    fun setIslandSpectrumEnabled(enabled: Boolean) {
+        islandSpectrumEnabled = enabled
+        applySpectrumGate()
+    }
 
     fun nudgeBass(delta: Float) {
         val c = dspConfiguration
@@ -575,7 +632,12 @@ class PlaybackService : MediaSessionService() {
     fun setHapticBass(enabled: Boolean) {
         hapticBass = enabled
         preferences.edit().putBoolean("haptic_bass", enabled).apply()
-        if (!enabled) try { vibrator?.cancel() } catch (_: Exception) {}
+        mainHandler.removeCallbacks(hapticTick)
+        if (enabled) {
+            mainHandler.post(hapticTick)
+        } else {
+            try { vibrator?.cancel() } catch (_: Exception) {}
+        }
     }
 
     fun refreshNotification() {
@@ -665,6 +727,8 @@ class PlaybackService : MediaSessionService() {
         "stereoWidth" to dspConfiguration.stereoWidth.toDouble(),
         "karaoke" to dspConfiguration.karaoke,
         "karaokeAmount" to dspConfiguration.karaokeAmount.toDouble(),
+        "subBass" to dspConfiguration.subBass.toDouble(),
+        "noiseGate" to dspConfiguration.noiseGate.toDouble(),
         "speed" to speed.toDouble(),
         "lockPitch" to lockPitch,
     )
@@ -842,7 +906,24 @@ class PlaybackService : MediaSessionService() {
             "sleepMinutes" to sleepMinutes,
             "sleepEndsAtTrackEnd" to sleepEndsAtTrackEnd,
             "sleepRemainingMs" to sleepRemainingMs(),
+            "powerSaveMode" to (getSystemService(android.os.PowerManager::class.java)?.isPowerSaveMode ?: false),
+            "batteryPct" to batteryPct(),
+            "islandStudioRequest" to consumeIslandStudioRequest(),
         )
+    }
+
+    /** One-shot flag set by the island's long press; the UI opens the studio and clears it. */
+    private fun consumeIslandStudioRequest(): Boolean {
+        if (!preferences.getBoolean("island_studio_request", false)) return false
+        preferences.edit().putBoolean("island_studio_request", false).apply()
+        return true
+    }
+
+    /** Battery percentage, or 100 when the device does not report it. */
+    private fun batteryPct(): Int {
+        val manager = getSystemService(android.os.BatteryManager::class.java) ?: return 100
+        val level = manager.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        return if (level < 0) 100 else level.coerceIn(0, 100)
     }
 
     private fun saveQueue() {
@@ -913,9 +994,16 @@ class PlaybackService : MediaSessionService() {
         // the background and required a restart before tracks could play
         // again. Keeping the session alive makes reopening instant and keeps
         // the notification controls working.
+        //
+        // But keeping the process forever wastes battery: a paused session
+        // expires after a grace period. Playing sessions are not touched.
+        if (::player.isInitialized && (player.isPlaying || player.playWhenReady)) return
+        mainHandler.removeCallbacks(stopAfterTaskRemoved)
+        mainHandler.postDelayed(stopAfterTaskRemoved, TASK_REMOVED_GRACE_MS)
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacks(stopAfterTaskRemoved)
         try { unregisterReceiver(deviceReceiver) } catch (_: Exception) {}
         mainHandler.removeCallbacks(hapticTick)
         try { vibrator?.cancel() } catch (_: Exception) {}

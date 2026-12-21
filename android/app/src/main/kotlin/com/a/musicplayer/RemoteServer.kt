@@ -19,6 +19,8 @@ class RemoteServer(
     private val port: Int,
     private val service: PlaybackService,
 ) {
+    /** Random per-session key: the displayed URL carries it, requests must match. */
+    private val token: String = buildToken()
     @Volatile private var running = false
     private var server: ServerSocket? = null
     private val pool = Executors.newFixedThreadPool(4)
@@ -26,7 +28,7 @@ class RemoteServer(
         service.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
     }
 
-    val url: String? get() = if (running) localIp()?.let { "http://$it:$port/" } else null
+    val url: String? get() = if (running) localIp()?.let { "http://$it:$port/?k=$token" } else null
 
     fun start() {
         if (running) return
@@ -76,6 +78,16 @@ class RemoteServer(
 
     private fun handle(client: Socket) {
         try {
+            // Only local-network clients may control playback: the server
+            // must not be reachable through a public/mobile-data interface.
+            val remote = client.inetAddress
+            if (remote != null &&
+                !remote.isLoopbackAddress &&
+                !remote.isSiteLocalAddress &&
+                !remote.isLinkLocalAddress
+            ) {
+                return
+            }
             client.soTimeout = 4000
             val input = client.getInputStream().bufferedReader()
             val requestLine = input.readLine() ?: return
@@ -102,8 +114,12 @@ class RemoteServer(
     private fun route(path: String): Triple<String, String, String> {
         val uri = URI(path)
         val query = parseQuery(uri.rawQuery)
+        // Everything except the page itself needs the session key.
+        if (uri.path != "/" && query["k"] != token) {
+            return Triple("403 Forbidden", "text/plain", "forbidden")
+        }
         return when (uri.path) {
-            "/" -> Triple("200 OK", "text/html; charset=utf-8", PAGE)
+            "/" -> Triple("200 OK", "text/html; charset=utf-8", PAGE.replace("__TOKEN__", token))
             "/state" -> Triple("200 OK", "application/json", service.onMain { stateJson() })
             "/cmd" -> {
                 val action = query["action"] ?: ""
@@ -161,6 +177,12 @@ class RemoteServer(
     }
 
     companion object {
+        private fun buildToken(): String {
+            val alphabet = "abcdefghjkmnpqrstuvwxyz23456789"
+            val random = java.security.SecureRandom()
+            return (0 until 8).joinToString("") { alphabet[random.nextInt(alphabet.length)].toString() }
+        }
+
         private val PAGE = """
 <!doctype html>
 <html lang="ar" dir="rtl">
@@ -219,10 +241,11 @@ class RemoteServer(
     <button onclick="cmd('sleep_off')">إيقاف</button>
   </div>
 </div>
-<div class="hint">افتح هذا الرابط من أي هاتف على نفس شبكة الواي فاي. يعمل التحكم طالما التطبيق يعمل على الجهاز.</div>
+<div class="hint">افتح هذا الرابط من أي هاتف على نفس شبكة الواي فاي. يعمل التحكم طالما التطبيق يعمل على الجهاز. الرابط يحتوي مفتاحًا خاصًا بهذه الجلسة، لا تشاركه.</div>
 <script>
+const K = '__TOKEN__';
 async function cmd(action) {
-  try { await fetch('/cmd?action=' + action); } catch (e) {}
+  try { await fetch('/cmd?action=' + action + '&k=' + K); } catch (e) {}
   refresh();
 }
 function fmt(ms) {
@@ -231,7 +254,7 @@ function fmt(ms) {
 }
 async function refresh() {
   try {
-    const s = await (await fetch('/state')).json();
+    const s = await (await fetch('/state?k=' + K)).json();
     document.getElementById('title').textContent = s.title || 'لا يوجد تشغيل';
     document.getElementById('artist').textContent = s.artist || '';
     document.getElementById('progress').style.width = (s.durationMs > 0 ? (100*s.positionMs/s.durationMs) : 0) + '%';
