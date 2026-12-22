@@ -885,24 +885,63 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun fromLrclib(title: String, artist: String, durationMs: Long): String? {
-        return try {
-            val query = "artist_name=${java.net.URLEncoder.encode(artist, "UTF-8")}" +
-                "&track_name=${java.net.URLEncoder.encode(title, "UTF-8")}" +
-                if (durationMs > 0) "&duration=${durationMs / 1000}" else ""
-            val conn = java.net.URL("https://lrclib.net/api/get?$query").openConnection() as java.net.HttpURLConnection
-            conn.setRequestProperty("User-Agent", "A-Music-Player (github.com/ahmedfdfathy0-crypto/a-music-player)")
-            conn.connectTimeout = 8000
-            conn.readTimeout = 8000
-            try {
-                if (conn.responseCode != 200) return null
-                val json = JSONObject(conn.inputStream.bufferedReader().readText())
-                val synced = json.optString("syncedLyrics")
-                if (synced.isNotBlank()) synced else json.optString("plainLyrics").ifBlank { null }
-            } finally {
-                conn.disconnect()
+        val encodedArtist = java.net.URLEncoder.encode(artist, "UTF-8")
+        val encodedTitle = java.net.URLEncoder.encode(title, "UTF-8")
+        val direct = "artist_name=$encodedArtist&track_name=$encodedTitle" +
+            if (durationMs > 0) "&duration=${durationMs / 1000}" else ""
+        try {
+            // 1) Exact match.
+            httpText("https://lrclib.net/api/get?$direct")?.let { body ->
+                lyricsFrom(JSONObject(body))?.let { return it }
             }
+            // 2) Exact match often misses (feat., remaster, duration drift):
+            //    search and pick the row with the closest duration.
+            val search = httpText(
+                "https://lrclib.net/api/search?q=" +
+                    java.net.URLEncoder.encode("$artist $title", "UTF-8"),
+            ) ?: return null
+            val array = JSONArray(search)
+            var best: JSONObject? = null
+            var bestDelta = Long.MAX_VALUE
+            for (i in 0 until array.length()) {
+                val row = array.getJSONObject(i)
+                if (lyricsFrom(row) == null) continue
+                val rowDuration = (row.optDouble("duration", 0.0) * 1000).toLong()
+                val delta = if (durationMs > 0 && rowDuration > 0) {
+                    kotlin.math.abs(rowDuration - durationMs)
+                } else {
+                    0L
+                }
+                if (delta < bestDelta) {
+                    bestDelta = delta
+                    best = row
+                }
+            }
+            return best?.let { lyricsFrom(it) }
         } catch (_: Exception) {
-            null
+            return null
+        }
+    }
+
+    private fun lyricsFrom(json: JSONObject): String? {
+        val synced = json.optString("syncedLyrics")
+        if (synced.isNotBlank()) return synced
+        return json.optString("plainLyrics").ifBlank { null }
+    }
+
+    /** Small GET helper with short timeouts so a dead server never blocks the UI. */
+    private fun httpText(url: String): String? {
+        val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+        conn.setRequestProperty(
+            "User-Agent",
+            "A-Music-Player (github.com/ahmedfdfathy0-crypto/a-music-player)",
+        )
+        conn.connectTimeout = 7000
+        conn.readTimeout = 7000
+        return try {
+            if (conn.responseCode != 200) null else conn.inputStream.bufferedReader().readText()
+        } finally {
+            conn.disconnect()
         }
     }
 

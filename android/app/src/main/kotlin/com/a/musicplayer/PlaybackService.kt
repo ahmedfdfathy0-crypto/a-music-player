@@ -804,10 +804,16 @@ class PlaybackService : MediaSessionService() {
     }
 
     fun playQueue(rows: List<Map<String, Any?>>, startIndex: Int) {
+        if (!::player.isInitialized) return
         val items = rows.map { mediaItemFromRow(it) }
         if (items.isEmpty()) return
         // A fresh queue starts at full volume; an active timer keeps running.
         if (player.volume < 1f) player.volume = 1f
+        // Recover from a dead or failed state instead of silently doing nothing
+        // (this is what made "tap any song" stop working after the process died).
+        if (player.playerError != null || player.playbackState == Player.STATE_IDLE) {
+            player.stop()
+        }
         player.setMediaItems(items, startIndex.coerceIn(0, items.lastIndex), 0L)
         player.prepare()
         player.play()

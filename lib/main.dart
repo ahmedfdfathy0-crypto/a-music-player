@@ -1572,8 +1572,8 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
       });
       await _refreshState();
     } on PlatformException catch (e) {
-      if (e.code == 'PLAYER_NOT_READY' && attempt < 3) {
-        await Future<void>.delayed(Duration(milliseconds: 350 * (attempt + 1)));
+      if (e.code == 'PLAYER_NOT_READY' && attempt < 5) {
+        await Future<void>.delayed(Duration(milliseconds: 400 * (attempt + 1)));
         return _play(track, attempt: attempt + 1);
       }
       _reportError(e.message ?? _t('Could not start playback.'));
@@ -1985,11 +1985,13 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
       try {
         final existing = await _settingsChannel.invokeMethod<String>('getLyrics', track.uri);
         if (existing == null || existing.trim().isEmpty) {
-          final text = await _settingsChannel.invokeMethod<String>('fetchLyrics', {
-            'title': track.title,
-            'artist': track.artist,
-            'durationMs': track.durationMs,
-          });
+          final text = await _settingsChannel
+              .invokeMethod<String>('fetchLyrics', {
+                'title': track.title,
+                'artist': track.artist,
+                'durationMs': track.durationMs,
+              })
+              .timeout(const Duration(seconds: 25), onTimeout: () => null);
           if (text != null && text.trim().isNotEmpty) {
             await _settingsChannel.invokeMethod('saveLyrics', {
               'uri': track.uri,
@@ -6658,11 +6660,13 @@ class _LyricsSheetState extends State<_LyricsSheet> {
       _triedOnline = true;
     });
     try {
-      final text = await _settingsChannel.invokeMethod<String>('fetchLyrics', {
-        'title': widget.track.title,
-        'artist': widget.track.artist,
-        'durationMs': widget.track.durationMs,
-      });
+      final text = await _settingsChannel
+          .invokeMethod<String>('fetchLyrics', {
+            'title': widget.track.title,
+            'artist': widget.track.artist,
+            'durationMs': widget.track.durationMs,
+          })
+          .timeout(const Duration(seconds: 25), onTimeout: () => null);
       if (!mounted) return;
       if (text == null || text.trim().isEmpty) {
         setState(() => _fetching = false);
@@ -8264,11 +8268,13 @@ class _ArtLyricsState extends State<_ArtLyrics> {
     if (_fetching) return;
     setState(() => _fetching = true);
     try {
-      final text = await _settingsChannel.invokeMethod<String>('fetchLyrics', {
-        'title': widget.track.title,
-        'artist': widget.track.artist,
-        'durationMs': widget.track.durationMs,
-      });
+      final text = await _settingsChannel
+          .invokeMethod<String>('fetchLyrics', {
+            'title': widget.track.title,
+            'artist': widget.track.artist,
+            'durationMs': widget.track.durationMs,
+          })
+          .timeout(const Duration(seconds: 25), onTimeout: () => null);
       if (!mounted) return;
       if (text != null && text.trim().isNotEmpty) {
         setState(() => _lines = _spread(_parseLyricsText(text)));
