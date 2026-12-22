@@ -37,6 +37,10 @@ class AMusicNotificationProvider(
             0xFF00C853.toInt(), 0xFFAEEA00.toInt(), 0xFFFFD600.toInt(), 0xFFFF9100.toInt(),
             0xFF1DE9B6.toInt(), 0xFF2979FF.toInt(), 0xFF536DFE.toInt(), 0xFFAA00FF.toInt(),
             0xFFFF4081.toInt(), 0xFFB0BEC5.toInt(), 0xFFFFFFFF.toInt(), 0xFFFF7043.toInt(),
+            // Must mirror AppSettings.accents in lib/main.dart.
+            0xFFFF5252.toInt(), 0xFFFF80AB.toInt(), 0xFFB2FF59.toInt(), 0xFF64FFDA.toInt(),
+            0xFF40C4FF.toInt(), 0xFF82B1FF.toInt(), 0xFFE040FB.toInt(), 0xFFEA80FC.toInt(),
+            0xFFFFAB40.toInt(), 0xFF90A4AE.toInt(),
         )
 
         fun accentColor(context: Context): Int {

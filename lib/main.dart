@@ -14,6 +14,9 @@ const _playerChannel = MethodChannel('com.a.musicplayer/player');
 const _dspChannel = MethodChannel('com.a.musicplayer/dsp');
 const _settingsChannel = MethodChannel('com.a.musicplayer/settings');
 String _appVersion = '0.0.0';
+
+/// Visualizer styles; index is persisted in settings.vizStyle.
+const _vizStyleNames = ['Bars', 'Mirrored', 'Dots', 'Wave', 'Blocks', 'Glow'];
 const _repoUrl = 'https://github.com/ahmedfdfathy0-crypto/a-music-player';
 const _instagramUrl = 'https://www.instagram.com/ahm._x8?fqnt=Z2gwZHdpMXloaThj';
 
@@ -47,6 +50,11 @@ class AppSettings {
     this.themePresets = '{}',
     this.skippedUpdate = '',
     this.autoDownloadUpdates = false,
+    this.lyricsArtStyle = '{}',
+    this.autoLyrics = false,
+    this.lyricsKnown = '',
+    this.deviceProfile = 'Automatic',
+    this.updateInbox = '[]',
     this.favorites = const <String>{},
   });
 
@@ -90,6 +98,21 @@ class AppSettings {
 
   /// Downloads a found update without waiting for the user to tap.
   final bool autoDownloadUpdates;
+
+  /// Lyrics-on-artwork look as JSON: shape, color and font size.
+  final String lyricsArtStyle;
+
+  /// Downloads lyrics for newly scanned tracks in the background.
+  final bool autoLyrics;
+
+  /// Comma-separated track ids already attempted by the auto downloader.
+  final String lyricsKnown;
+
+  /// Output profile: 'Automatic' or a headphone/speaker model name.
+  final String deviceProfile;
+
+  /// Notification-center history of updates as a JSON list.
+  final String updateInbox;
   final Set<String> favorites;
 
   static const accents = <Color>[
@@ -113,11 +136,22 @@ class AppSettings {
     Color(0xFFB0BEC5), // ice
     Color(0xFFFFFFFF), // snow
     Color(0xFFFF7043), // sunset
+    Color(0xFFFF5252), // coral
+    Color(0xFFFF80AB), // blush
+    Color(0xFFB2FF59), // lime
+    Color(0xFF64FFDA), // mint
+    Color(0xFF40C4FF), // sky
+    Color(0xFF82B1FF), // periwinkle
+    Color(0xFFE040FB), // orchid
+    Color(0xFFEA80FC), // lavender
+    Color(0xFFFFAB40), // copper
+    Color(0xFF90A4AE), // steel
   ];
   static const accentNames = <String>[
     'A Red', 'Scarlet', 'Ember', 'Rose', 'Magenta', 'Violet', 'Cyan', 'Amber',
     'Emerald', 'Lime', 'Gold', 'Tangerine', 'Teal', 'Ocean', 'Indigo', 'Purple',
-    'Pink', 'Ice', 'Snow', 'Sunset',
+    'Pink', 'Ice', 'Snow', 'Sunset', 'Coral', 'Blush', 'Lime green', 'Mint',
+    'Sky', 'Periwinkle', 'Orchid', 'Lavender', 'Copper', 'Steel',
   ];
 
   Color get accent => accents[accentIndex.clamp(0, accents.length - 1)];
@@ -145,6 +179,11 @@ class AppSettings {
     String? themePresets,
     String? skippedUpdate,
     bool? autoDownloadUpdates,
+    String? lyricsArtStyle,
+    bool? autoLyrics,
+    String? lyricsKnown,
+    String? deviceProfile,
+    String? updateInbox,
     Set<String>? favorites,
   }) => AppSettings(
     accentIndex: accentIndex ?? this.accentIndex,
@@ -170,6 +209,11 @@ class AppSettings {
     themePresets: themePresets ?? this.themePresets,
     skippedUpdate: skippedUpdate ?? this.skippedUpdate,
     autoDownloadUpdates: autoDownloadUpdates ?? this.autoDownloadUpdates,
+    lyricsArtStyle: lyricsArtStyle ?? this.lyricsArtStyle,
+    autoLyrics: autoLyrics ?? this.autoLyrics,
+    lyricsKnown: lyricsKnown ?? this.lyricsKnown,
+    deviceProfile: deviceProfile ?? this.deviceProfile,
+    updateInbox: updateInbox ?? this.updateInbox,
     favorites: favorites ?? this.favorites,
   );
 
@@ -192,10 +236,15 @@ class AppSettings {
     overlayPermission: map['overlayPermission'] == true,
     soundProfiles: '${map['soundProfiles'] ?? '{}'}',
     moodTheme: map['moodTheme'] == true,
-    vizStyle: ((map['vizStyle'] as num?)?.toInt() ?? 0).clamp(0, 2),
+    vizStyle: ((map['vizStyle'] as num?)?.toInt() ?? 0).clamp(0, 5),
     themePresets: '${map['themePresets'] ?? '{}'}',
     skippedUpdate: '${map['skippedUpdate'] ?? ''}',
     autoDownloadUpdates: map['autoDownloadUpdates'] == true,
+    lyricsArtStyle: '${map['lyricsArtStyle'] ?? '{}'}',
+    autoLyrics: map['autoLyrics'] == true,
+    lyricsKnown: '${map['lyricsKnown'] ?? ''}',
+    deviceProfile: '${map['deviceProfile'] ?? 'Automatic'}',
+    updateInbox: '${map['updateInbox'] ?? '[]'}',
     favorites: ((map['favorites'] as List?) ?? const [])
         .map((e) => '$e')
         .toSet(),
@@ -221,6 +270,11 @@ class AppSettings {
     'themePresets': themePresets,
     'skippedUpdate': skippedUpdate,
     'autoDownloadUpdates': autoDownloadUpdates,
+    'lyricsArtStyle': lyricsArtStyle,
+    'autoLyrics': autoLyrics,
+    'lyricsKnown': lyricsKnown,
+    'deviceProfile': deviceProfile,
+    'updateInbox': updateInbox,
     'favorites': favorites.toList(),
   };
 }
@@ -705,6 +759,14 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
   bool _islandStudioOpen = false;
   bool _islandPressed = false;
   bool _welcomeShown = false;
+  bool _focusMode = false;
+  bool _lyricsOnArt = false;
+  bool _downloadingAllLyrics = false;
+  bool _lyricsCancel = false;
+  int _lyricsDone = 0;
+  int _lyricsTotal = 0;
+  Map<String, dynamic> _output = {};
+  String? _lastAutoOutput;
   Color? _moodColor;
   Map<String, dynamic> _dsp = {
     'processed': false,
@@ -753,12 +815,19 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     _refreshState();
     _refreshDsp();
     _loadIsland();
+    _detectOutput();
     WidgetsBinding.instance.addObserver(this);
     _startTicker();
     _loadTvMode();
     _updateTimer = Timer(const Duration(seconds: 4), _maybeAutoUpdateCheck);
     _updateInterval = Timer.periodic(const Duration(hours: 6), (_) => _maybeAutoUpdateCheck());
     _loadAppVersion();
+    // Settings load asynchronously: check the auto-lyrics flag a bit later.
+    Future<void>.delayed(const Duration(seconds: 8), () {
+      if (mounted && _settings.autoLyrics && _tracks.isNotEmpty) {
+        _downloadAllLyrics(auto: true);
+      }
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) => _maybeShowWelcome());
   }
 
@@ -790,6 +859,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
       _refreshState();
       _startTicker();
       _maybeAutoUpdateCheck();
+      _detectOutput();
       // Re-read system statuses (battery exemption, notifications, overlay)
       // and island settings, which the overlay may have changed by dragging.
       widget.settings.load();
@@ -927,7 +997,10 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
       return;
     }
     final hasNew = _isNewer(latest, _appVersion);
-    if (hasNew) setState(() => _availableUpdate = info);
+    if (hasNew) {
+      setState(() => _availableUpdate = info);
+      _rememberUpdate(info);
+    }
     await showDialog<void>(
       context: context,
       builder: (dialog) => AlertDialog(
@@ -1059,6 +1132,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     final skipped = _settings.skippedUpdate.replaceFirst(RegExp(r'^v'), '');
     if (skipped.isNotEmpty && latest == skipped) return;
     setState(() => _availableUpdate = info);
+    _rememberUpdate(info);
     _showUpdateBanner(info);
     _showUpdateNotification(info);
     if (_settings.autoDownloadUpdates) _downloadUpdate();
@@ -1123,6 +1197,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     _lastDownloadedBytes = 0;
     _lastDownloadAt = null;
     _etaSeconds = null;
+    _setInboxStatus('${info?['latest'] ?? ''}', 'downloading');
     try {
       final state = await _settingsChannel.invokeMapMethod<String, dynamic>(
         'downloadUpdate',
@@ -1150,7 +1225,10 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
         _updatePoll?.cancel();
         _etaSeconds = null;
         // Hand over to the system installer as soon as the APK is complete.
-        if (status == 'ready') _installUpdate();
+        if (status == 'ready') {
+          _setInboxStatus('${_availableUpdate?['latest'] ?? ''}', 'ready');
+          _installUpdate();
+        }
       }
     } catch (_) {}
   }
@@ -1238,6 +1316,103 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
   }
 
   /// Persistent in-app notification for a pending update.
+  // -- update inbox --------------------------------------------------------
+
+  List<Map<String, dynamic>> _inbox() {
+    try {
+      final decoded = jsonDecode(_settings.updateInbox);
+      if (decoded is List) {
+        return decoded
+            .whereType<Map>()
+            .map((e) => e.map((k, v) => MapEntry('$k', v)))
+            .toList();
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  int get _unreadUpdates => _inbox().where((e) => e['read'] != true).length;
+
+  void _saveInbox(List<Map<String, dynamic>> entries) {
+    _updateSettings(
+      _settings.copyWith(updateInbox: jsonEncode(entries.take(30).toList())),
+    );
+  }
+
+  /// Records an update in the bell center; stays even when it auto-downloads.
+  void _rememberUpdate(Map<String, dynamic> info, {String status = 'available'}) {
+    final version = '${info['latest'] ?? ''}'.replaceFirst(RegExp(r'^v'), '');
+    if (version.isEmpty) return;
+    final entries = _inbox();
+    final index = entries.indexWhere((e) => '${e['version']}' == version);
+    final entry = <String, dynamic>{
+      'version': version,
+      'summary': _updateSummary(info),
+      'notes': '${info['notes'] ?? ''}',
+      'url': '${info['url'] ?? ''}',
+      'apkUrl': '${info['apkUrl'] ?? ''}',
+      'at': DateTime.now().millisecondsSinceEpoch,
+      'status': status,
+      'read': false,
+    };
+    if (index >= 0) {
+      entries[index] = {...entries[index], ...entry};
+    } else {
+      entries.insert(0, entry);
+    }
+    _saveInbox(entries);
+  }
+
+  void _setInboxStatus(String version, String status) {
+    final clean = version.replaceFirst(RegExp(r'^v'), '');
+    if (clean.isEmpty) return;
+    final entries = _inbox();
+    final index = entries.indexWhere((e) => '${e['version']}' == clean);
+    if (index < 0) return;
+    entries[index] = {...entries[index], 'status': status};
+    _saveInbox(entries);
+  }
+
+  void _markInboxRead() {
+    final entries = _inbox();
+    if (entries.every((e) => e['read'] == true)) return;
+    _saveInbox(entries.map((e) => {...e, 'read': true}).toList());
+  }
+
+  Future<void> _openUpdateInbox() async {
+    _markInboxRead();
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF0B0B0D),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheet) => SizedBox(
+        height: MediaQuery.of(context).size.height * 0.72,
+        child: _UpdateInbox(
+          entries: _inbox(),
+          accent: _settings.accent,
+          tr: _t,
+          onDownload: (entry) {
+            Navigator.pop(sheet);
+            setState(() => _availableUpdate = {
+              'latest': entry['version'],
+              'apkUrl': entry['apkUrl'],
+              'notes': entry['notes'],
+              'url': entry['url'],
+            });
+            _downloadUpdate();
+          },
+          onInstall: () {
+            Navigator.pop(sheet);
+            _installUpdate();
+          },
+        ),
+      ),
+    );
+  }
+
   Widget _updateStrip() {
     final info = _availableUpdate;
     if (info == null) return const SizedBox.shrink();
@@ -1690,6 +1865,152 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     _updateSettings(_settings.copyWith(soundProfiles: jsonEncode(profiles)));
   }
 
+  // -- output / headphone profiles ----------------------------------------
+
+  static const _deviceProfiles = <String, Map<String, dynamic>>{
+    'Phone speaker': {
+      'bass': .10,
+      'clarity': .60,
+      'spatial': false,
+      'eqEnabled': true,
+      'eqGains': <double>[-2, -1, 0, 1, 2, 2, 1, 0, -1, -2],
+      'stereoWidth': 1.0,
+    },
+    'In-ear': {
+      'bass': .35,
+      'clarity': .45,
+      'spatial': false,
+      'eqEnabled': true,
+      'eqGains': <double>[3, 2, 1, 0, 0, 1, 1, 0, -1, -2],
+      'stereoWidth': 1.05,
+    },
+    'Over-ear': {
+      'bass': .30,
+      'clarity': .50,
+      'spatial': true,
+      'orbitDepth': .5,
+      'eqEnabled': true,
+      'eqGains': <double>[2, 1, 0, 0, 0, 0, 1, 1, 1, 0],
+      'stereoWidth': 1.10,
+    },
+    'AirPods / TWS': {
+      'bass': .28,
+      'clarity': .50,
+      'spatial': false,
+      'eqEnabled': true,
+      'eqGains': <double>[1, 1, 0, 0, 1, 1, 0, 0, 0, 0],
+      'stereoWidth': 1.0,
+    },
+    'Galaxy Buds': {
+      'bass': .40,
+      'clarity': .50,
+      'eqEnabled': true,
+      'eqGains': <double>[2, 2, 1, 0, -1, 1, 2, 1, 0, -1],
+      'stereoWidth': 1.05,
+    },
+    'Sony WH / XM': {
+      'bass': .45,
+      'clarity': .40,
+      'eqEnabled': true,
+      'eqGains': <double>[1, 1, 0, -1, 0, 1, 2, 2, 1, 0],
+      'stereoWidth': 1.15,
+    },
+    'Car / Bluetooth': {
+      'bass': .30,
+      'clarity': .60,
+      'spatial': true,
+      'eqEnabled': true,
+      'eqGains': <double>[2, 1, 0, 1, 2, 1, 0, -1, 0, 1],
+      'stereoWidth': 1.0,
+    },
+  };
+
+  Future<void> _detectOutput() async {
+    try {
+      final map = await _playerChannel.invokeMapMethod<String, dynamic>('getAudioOutput');
+      if (!mounted || map == null) return;
+      setState(() => _output = map);
+      _maybeAutoProfile();
+    } catch (_) {}
+  }
+
+  void _maybeAutoProfile() {
+    if (_settings.deviceProfile != 'Automatic') return;
+    final key = _matchDeviceProfile(
+      '${_output['type'] ?? ''}',
+      '${_output['name'] ?? ''}'.toLowerCase(),
+    );
+    if (key == _lastAutoOutput) return;
+    _lastAutoOutput = key;
+    _applyDeviceProfile(key);
+  }
+
+  String _matchDeviceProfile(String type, String name) {
+    if (type == 'speaker' || type == 'unknown') return 'Phone speaker';
+    if (name.contains('airpod') || name.contains('buds') || name.contains('tws')) {
+      return name.contains('galaxy') || name.contains('samsung') ? 'Galaxy Buds' : 'AirPods / TWS';
+    }
+    if (name.contains('sony') || name.contains('wh-') || name.contains('xm')) return 'Sony WH / XM';
+    if (type == 'bluetooth' || type == 'usb') return 'Over-ear';
+    return 'In-ear';
+  }
+
+  void _applyDeviceProfile(String name) {
+    final profile = _deviceProfiles[name];
+    if (profile == null) return;
+    _setDsp({...profile, 'processed': true});
+  }
+
+  // -- bulk lyrics download -----------------------------------------------
+
+  /// Downloads lyrics for every track (manual) or only for tracks never
+  /// attempted before (auto). Skips tracks that already have lyrics saved.
+  Future<void> _downloadAllLyrics({bool auto = false}) async {
+    if (_downloadingAllLyrics || _tracks.isEmpty) return;
+    final known = _settings.lyricsKnown.split(',').where((e) => e.isNotEmpty).toSet();
+    final queue = _tracks.where((t) => !auto || !known.contains(t.id)).toList();
+    if (queue.isEmpty) {
+      if (!auto) _reportError(_t('No new tracks for lyrics.'));
+      return;
+    }
+    setState(() {
+      _downloadingAllLyrics = true;
+      _lyricsCancel = false;
+      _lyricsDone = 0;
+      _lyricsTotal = queue.length;
+    });
+    var found = 0;
+    for (final track in queue) {
+      if (_lyricsCancel) break;
+      try {
+        final existing = await _settingsChannel.invokeMethod<String>('getLyrics', track.uri);
+        if (existing == null || existing.trim().isEmpty) {
+          final text = await _settingsChannel.invokeMethod<String>('fetchLyrics', {
+            'title': track.title,
+            'artist': track.artist,
+            'durationMs': track.durationMs,
+          });
+          if (text != null && text.trim().isNotEmpty) {
+            await _settingsChannel.invokeMethod('saveLyrics', {
+              'uri': track.uri,
+              'text': text,
+            });
+            found++;
+          }
+        }
+      } catch (_) {}
+      known.add(track.id);
+      if (mounted) setState(() => _lyricsDone++);
+      // Be gentle with the public lyrics APIs.
+      await Future<void>.delayed(const Duration(milliseconds: 350));
+    }
+    _updateSettings(_settings.copyWith(lyricsKnown: known.join(',')));
+    if (mounted) {
+      setState(() => _downloadingAllLyrics = false);
+      if (!auto) _reportError('${_t('Downloaded lyrics')}: $found / ${queue.length}');
+    }
+  }
+
   // -- named themes --------------------------------------------------------
 
   Map<String, dynamic> _themePresetMap() {
@@ -1771,7 +2092,17 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     await _control('seekTo', target);
   }
 
-  Future<void> _control(String method, [dynamic args]) async {    try {
+  Future<void> _control(String method, [dynamic args]) async {
+    // Optimistic feedback: the UI reacts before the next poll.
+    if (mounted) {
+      if (method == 'seekTo' && args is num) {
+        setState(() => _state = {..._state, 'positionMs': args.toInt()});
+      } else if (method == 'togglePlay') {
+        final playing = _state['isPlaying'] == true;
+        setState(() => _state = {..._state, 'isPlaying': !playing});
+      }
+    }
+    try {
       await _playerChannel.invokeMethod(method, args);
       await _refreshState();
     } on PlatformException catch (e) {
@@ -1877,6 +2208,34 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     _saveIsland();
   }
 
+  // -- lyrics on the artwork ----------------------------------------------
+
+  Map<String, dynamic> _lyricsArtStyleMap() {
+    try {
+      final decoded = jsonDecode(_settings.lyricsArtStyle);
+      if (decoded is Map) return decoded.map((k, v) => MapEntry('$k', v));
+    } catch (_) {}
+    return {'shape': 0, 'color': 0, 'font': 20.0};
+  }
+
+  Future<void> _openLyricsArtStyle() async {
+    final result = await showModalBottomSheet<Map<String, dynamic>>(
+      context: context,
+      backgroundColor: const Color(0xFF0B0B0D),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (_) => _LyricsArtStyleSheet(
+        initial: _lyricsArtStyleMap(),
+        accent: _settings.accent,
+        tr: _t,
+      ),
+    );
+    if (result != null) {
+      _updateSettings(_settings.copyWith(lyricsArtStyle: jsonEncode(result)));
+    }
+  }
+
   Future<void> _openIslandStudio() async {
     if (_islandStudioOpen) return;
     _islandStudioOpen = true;
@@ -1940,10 +2299,23 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
 
   Track? get _current {
     final id = '${_state['trackId'] ?? ''}';
+    if (id.isEmpty) return null;
     for (final t in _tracks) {
       if (t.id == id) return t;
     }
-    return null;
+    // Restored queue or a file opened from outside: the library may not
+    // contain it yet. Show what the playback service reports instead of
+    // pretending nothing is playing.
+    final title = '${_state['title'] ?? ''}';
+    final artist = '${_state['artist'] ?? ''}';
+    if (title.isEmpty && artist.isEmpty) return null;
+    return Track(
+      id: id,
+      title: title,
+      artist: artist,
+      uri: id,
+      durationMs: (_state['durationMs'] as num?)?.toInt() ?? 0,
+    );
   }
 
   Set<String> get _recentIds => _recent.map((e) => '${e['id']}').toSet();
@@ -2087,7 +2459,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
           ),
           ),
         ),
-        bottomNavigationBar: ((_tvOverride ?? _isTv) || MediaQuery.sizeOf(context).width >= 720) ? null : NavigationBar(
+        bottomNavigationBar: (_focusMode || (_tvOverride ?? _isTv) || MediaQuery.sizeOf(context).width >= 720) ? null : NavigationBar(
           height: 66,
           backgroundColor: Colors.black,
           indicatorColor: accent.withValues(alpha: .16),
@@ -2095,7 +2467,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
           onDestinationSelected: (i) {
             HapticFeedback.selectionClick();
             setState(() => _tab = i);
-            if (i == 2) _refreshDsp();
+            if (i == 2) { _refreshDsp(); _detectOutput(); }
           },
           destinations: [
             NavigationDestination(
@@ -2127,6 +2499,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
   // -- TV shell ------------------------------------------------------------
 
   Widget _withTvShell(Widget content) {
+    if (_focusMode) return content;
     // Wide screens (tablets) get the same side rail as TV, keeping the list clear.
     final isTv = (_tvOverride ?? _isTv) || MediaQuery.sizeOf(context).width >= 720;
     if (!isTv) return content;
@@ -2184,7 +2557,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                 onDestinationSelected: (i) {
                   HapticFeedback.selectionClick();
                   setState(() => _tab = i);
-                  if (i == 2) _refreshDsp();
+                  if (i == 2) { _refreshDsp(); _detectOutput(); }
                 },
                 destinations: [
                   NavigationRailDestination(
@@ -2250,44 +2623,68 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               ),
               const Spacer(),
               IconButton(
-                tooltip: _t('Assistant'),
+                tooltip: _focusMode ? _t('Show controls') : _t('Focus mode'),
                 visualDensity: VisualDensity.compact,
-                onPressed: _openAssistant,
-                icon: Icon(Icons.auto_awesome_rounded, size: 19, color: accent),
+                onPressed: () => setState(() => _focusMode = !_focusMode),
+                icon: Icon(
+                  _focusMode ? Icons.visibility_outlined : Icons.visibility_off_outlined,
+                  size: 19,
+                  color: _focusMode ? accent : Colors.white,
+                ),
               ),
-              IconButton(
-                tooltip: _t('Shuffle all'),
-                visualDensity: VisualDensity.compact,
-                onPressed: () => _playAll(shuffle: true),
-                icon: Icon(Icons.shuffle_rounded, size: 19, color: accent),
-              ),
-              IconButton(
-                tooltip: _t('Play all'),
-                visualDensity: VisualDensity.compact,
-                onPressed: _playAll,
-                icon: Icon(Icons.play_circle_outline_rounded, size: 21, color: accent),
-              ),
-              PopupMenuButton<int>(
-                tooltip: _t('Sort'),
-                icon: const Icon(Icons.sort_rounded, size: 19, color: Colors.white),
-                color: _panelHigh,
-                onSelected: (v) => _updateSettings(_settings.copyWith(sortMode: v)),
-                itemBuilder: (_) => [
-                  for (var i = 0; i < _sortNames.length; i++)
-                    PopupMenuItem(
-                      value: i,
-                      child: Row(
-                        children: [
-                          if (_settings.sortMode == i)
-                            Icon(Icons.check, size: 16, color: accent)
-                          else
-                            const SizedBox(width: 16),
-                          const SizedBox(width: 8),
-                          Text(_t(_sortNames[i])),
-                        ],
+              if (!_focusMode) ...[
+                IconButton(
+                  tooltip: _t('Assistant'),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: _openAssistant,
+                  icon: Icon(Icons.auto_awesome_rounded, size: 19, color: accent),
+                ),
+                IconButton(
+                  tooltip: _t('Shuffle all'),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => _playAll(shuffle: true),
+                  icon: Icon(Icons.shuffle_rounded, size: 19, color: accent),
+                ),
+                IconButton(
+                  tooltip: _t('Play all'),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: _playAll,
+                  icon: Icon(Icons.play_circle_outline_rounded, size: 21, color: accent),
+                ),
+                PopupMenuButton<int>(
+                  tooltip: _t('Sort'),
+                  icon: const Icon(Icons.sort_rounded, size: 19, color: Colors.white),
+                  color: _panelHigh,
+                  onSelected: (v) => _updateSettings(_settings.copyWith(sortMode: v)),
+                  itemBuilder: (_) => [
+                    for (var i = 0; i < _sortNames.length; i++)
+                      PopupMenuItem(
+                        value: i,
+                        child: Row(
+                          children: [
+                            if (_settings.sortMode == i)
+                              Icon(Icons.check, size: 16, color: accent)
+                            else
+                              const SizedBox(width: 16),
+                            const SizedBox(width: 8),
+                            Text(_t(_sortNames[i])),
+                          ],
+                        ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
+              ],
+              IconButton(
+                tooltip: _t('Updates'),
+                visualDensity: VisualDensity.compact,
+                onPressed: _openUpdateInbox,
+                icon: Badge(
+                  isLabelVisible: _unreadUpdates > 0,
+                  label: Text('$_unreadUpdates'),
+                  backgroundColor: accent,
+                  textColor: Colors.black,
+                  child: const Icon(Icons.notifications_none_rounded, size: 20),
+                ),
               ),
             ],
           ),
@@ -2319,13 +2716,15 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
             ),
           ),
         ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
-          child: _dashboard(compact: !wide),
-        ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
-          child: Row(
+        if (!_focusMode)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+            child: _dashboard(compact: !wide),
+          ),
+        if (!_focusMode)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+            child: Row(
             children: [
               Expanded(
                 child: SingleChildScrollView(
@@ -2404,7 +2803,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
           ),
         ),
         const SizedBox(height: 2),
-        if (wide) _smartRow(),
+        if (wide && !_focusMode) _smartRow(),
         Expanded(
           child: _loading
               ? _librarySkeleton()
@@ -2700,6 +3099,16 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               ),
               const Spacer(),
               IconButton(
+                tooltip: _lyricsOnArt ? _t('Hide lyrics on cover') : _t('Show lyrics on cover'),
+                visualDensity: VisualDensity.compact,
+                onPressed: () => setState(() => _lyricsOnArt = !_lyricsOnArt),
+                icon: Icon(
+                  _lyricsOnArt ? Icons.album_outlined : Icons.subtitles_rounded,
+                  size: 19,
+                  color: _lyricsOnArt ? accent : Colors.white,
+                ),
+              ),
+              IconButton(
                 tooltip: _t('Lyrics'),
                 visualDensity: VisualDensity.compact,
                 onPressed: () => _openLyrics(current),
@@ -2762,7 +3171,15 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               ],
             ),
             clipBehavior: Clip.antiAlias,
-            child: _vinyl
+            child: _lyricsOnArt
+                ? _ArtLyrics(
+                    track: current,
+                    accent: accent,
+                    style: _lyricsArtStyleMap(),
+                    tr: _t,
+                    onCustomize: _openLyricsArtStyle,
+                  )
+                : _vinyl
                 ? ClipOval(child: _SpinningArt(spinning: playing, child: artwork))
                 : artwork,
           ),
@@ -2961,7 +3378,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
           ),
           const SizedBox(height: 10),
           SizedBox(
-            height: 52,
+            height: 84,
             child: _SpectrumBars(
               accent: accent,
               profile: _effectiveProfile,
@@ -3767,23 +4184,63 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
         _card(
           children: [
             _cardHeader(
+              Icons.headphones_rounded,
+              _t('DEVICES'),
+              _t('${_output['type'] ?? 'unknown'}'),
+            ),
+            Text(
+              _t('The sound profile follows the connected output; pick a model or keep Automatic.'),
+              style: const TextStyle(height: 1.4, color: Colors.white, fontSize: 12),
+            ),
+            if ('${_output['name'] ?? ''}'.isNotEmpty)
+              Text(
+                '${_t('Connected')}: ${_output['name']}',
+                style: TextStyle(color: accent, fontSize: 11),
+              ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                for (final name in ['Automatic', ..._deviceProfiles.keys])
+                  ChoiceChip(
+                    label: Text(_t(name), style: const TextStyle(fontSize: 11)),
+                    selected: _settings.deviceProfile == name,
+                    selectedColor: accent.withValues(alpha: .22),
+                    onSelected: (_) {
+                      _updateSettings(_settings.copyWith(deviceProfile: name));
+                      if (name == 'Automatic') {
+                        _lastAutoOutput = null;
+                        _maybeAutoProfile();
+                      } else {
+                        _applyDeviceProfile(name);
+                      }
+                    },
+                  ),
+              ],
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        _card(
+          children: [
+            _cardHeader(
               Icons.bar_chart_rounded,
               _t('VISUALIZER'),
-              _t(const ['Bars', 'Mirrored', 'Dots'][_settings.vizStyle]),
+              _t(_vizStyleNames[_settings.vizStyle.clamp(0, _vizStyleNames.length - 1)]),
             ),
-            SegmentedButton<int>(
-              segments: [
-                ButtonSegment(value: 0, label: Text(_t('Bars'))),
-                ButtonSegment(value: 1, label: Text(_t('Mirrored'))),
-                ButtonSegment(value: 2, label: Text(_t('Dots'))),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                for (var i = 0; i < _vizStyleNames.length; i++)
+                  ChoiceChip(
+                    label: Text(_t(_vizStyleNames[i]), style: const TextStyle(fontSize: 11)),
+                    selected: _settings.vizStyle == i,
+                    selectedColor: accent.withValues(alpha: .22),
+                    onSelected: (_) => _updateSettings(_settings.copyWith(vizStyle: i)),
+                  ),
               ],
-              selected: {_settings.vizStyle},
-              style: SegmentedButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-                selectedBackgroundColor: accent.withValues(alpha: .22),
-              ),
-              onSelectionChanged: (v) =>
-                  _updateSettings(_settings.copyWith(vizStyle: v.first)),
             ),
           ],
         ),
@@ -4607,6 +5064,52 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               },
               icon: const Icon(Icons.settings_rounded, size: 16),
               label: Text(_t('Open battery settings')),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        _card(
+          children: [
+            _cardHeader(Icons.lyrics_outlined, _t('LYRICS'), '${_tracks.length}'),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(_t('Auto-download lyrics'), style: const TextStyle(fontSize: 13)),
+              subtitle: Text(
+                _t('For newly added tracks only, in the background'),
+                style: const TextStyle(fontSize: 11, color: Colors.white),
+              ),
+              value: _settings.autoLyrics,
+              onChanged: (v) => _updateSettings(_settings.copyWith(autoLyrics: v)),
+            ),
+            if (_downloadingAllLyrics) ...[
+              LinearProgressIndicator(
+                value: _lyricsTotal > 0 ? _lyricsDone / _lyricsTotal : null,
+                minHeight: 4,
+                color: accent,
+                backgroundColor: Colors.white10,
+              ),
+              Row(
+                children: [
+                  Text('$_lyricsDone / $_lyricsTotal', style: const TextStyle(fontSize: 11)),
+                  const Spacer(),
+                  TextButton(
+                    onPressed: () => setState(() => _lyricsCancel = true),
+                    child: Text(_t('Cancel')),
+                  ),
+                ],
+              ),
+            ] else
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: OutlinedButton.icon(
+                  onPressed: () => _downloadAllLyrics(),
+                  icon: const Icon(Icons.cloud_download_outlined, size: 16),
+                  label: Text(_t('Download all lyrics')),
+                ),
+              ),
+            Text(
+              _t('Lyrics are fetched from the internet, saved on the device and work offline afterwards.'),
+              style: const TextStyle(fontSize: 11, color: Colors.white, height: 1.4),
             ),
           ],
         ),
@@ -5503,8 +6006,70 @@ const _arabic = <String, String>{
   'Smart lists': 'القوائم الذكية',
   'Media card layout': 'تصميم بطاقة الموسيقى',
   'Clear filters': 'مسح الفلاتر',
+  // Focus mode & lyrics on artwork (2.0.9)
+  'Focus mode': 'وضع التركيز',
+  'Show controls': 'إظهار الأدوات',
+  'Show lyrics on cover': 'إظهار الكلمات على الغلاف',
+  'Hide lyrics on cover': 'إخفاء الكلمات عن الغلاف',
+  'No lyrics': 'لا توجد كلمات',
+  'Lyrics style': 'نمط الكلمات',
+  'Shape': 'الشكل',
+  'Rounded': 'حواف دائرية',
+  'Circle': 'دائرة',
+  'Square': 'مربع',
+  'Pill': 'كبسولة',
+  'Text color': 'لون النص',
+  'Font size': 'حجم الخط',
+  'Apply': 'تطبيق',
+  // Visualizer styles, extra accents & device profiles (2.0.7)
+  'Wave': 'موجة',
+  'Blocks': 'مكعبات',
+  'Coral': 'مرجاني',
+  'Blush': 'وردي فاتح',
+  'Lime green': 'ليموني',
+  'Mint': 'نعناعي',
+  'Sky': 'سماوي',
+  'Periwinkle': 'بنفسجي فاتح',
+  'Orchid': 'أوركيد',
+  'Lavender': 'لافندر',
+  'Copper': 'نحاسي',
+  'Steel': 'فولاذي',
+  'DEVICES': 'الأجهزة',
+  'Automatic': 'تلقائي',
+  'Phone speaker': 'سماعة الهاتف',
+  'In-ear': 'داخل الأذن',
+  'Over-ear': 'فوق الأذن',
+  'AirPods / TWS': 'AirPods / لاسلكية',
+  'Galaxy Buds': 'Galaxy Buds',
+  'Sony WH / XM': 'Sony WH / XM',
+  'Car / Bluetooth': 'السيارة / بلوتوث',
+  'The sound profile follows the connected output; pick a model or keep Automatic.':
+      'يتبع ملف الصوت الإخراج المتصل؛ اختر الموديل أو ابدأ بالتلقائي.',
+  'Connected': 'المتصل',
+  'bluetooth': 'بلوتوث',
+  'wired': 'سلكي',
+  'usb': 'USB',
+  'speaker': 'السماعة الداخلية',
+  'unknown': 'غير معروف',
+  // Update inbox (bell)
+  'Updates': 'التحديثات',
+  'Update inbox': 'صندوق التحديثات',
+  'No updates yet.': 'لا توجد تحديثات بعد.',
+  'available': 'متاح',
+  'downloading': 'جاري التنزيل',
+  'ready': 'جاهز للتثبيت',
+  // Bulk lyrics (2.0.7)
+  'LYRICS': 'الكلمات',
+  'Auto-download lyrics': 'تنزيل الكلمات تلقائيًا',
+  'For newly added tracks only, in the background': 'للمقاطع الجديدة فقط، في الخلفية',
+  'Download all lyrics': 'تنزيل كلمات كل الأغاني',
+  'Downloaded lyrics': 'الكلمات المنزّلة',
+  'No new tracks for lyrics.': 'لا توجد مقاطع جديدة لتنزيل كلماتها.',
+  'Lyrics are fetched from the internet, saved on the device and work offline afterwards.':
+      'تُجلب الكلمات من الإنترنت وتُحفظ على الجهاز وتعمل دون اتصال بعد ذلك.',
   'Back 10 seconds': 'ارجع 10 ثوانٍ',
   'Forward 10 seconds': 'قدّم 10 ثوانٍ',
+  'No lyrics found for this track.': 'لم تُوجد كلمات لهذا المقطع.',
   // Crash diagnostics (2.0.5)
   'Crash log': 'سجل الانهيار',
   'No crash was recorded.': 'لا يوجد انهيار مسجّل.',
@@ -5955,6 +6520,32 @@ class _LyricLine {
   final String text;
 }
 
+final _lyricTimestamp = RegExp(r'\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]');
+
+/// Parses LRC (or plain) lyrics into timestamped lines, sorted when timed.
+List<_LyricLine> _parseLyricsText(String text) {
+  final result = <_LyricLine>[];
+  for (final raw in text.split('\n')) {
+    final matches = _lyricTimestamp.allMatches(raw);
+    final content = raw.replaceAll(_lyricTimestamp, '').trim();
+    if (matches.isEmpty) {
+      if (raw.trim().isNotEmpty) result.add(_LyricLine(null, raw.trim()));
+      continue;
+    }
+    for (final match in matches) {
+      final minutes = int.parse(match.group(1)!);
+      final seconds = int.parse(match.group(2)!);
+      final fraction = match.group(3) == null
+          ? 0
+          : int.parse(match.group(3)!.padRight(3, '0').substring(0, 3));
+      result.add(_LyricLine(minutes * 60000 + seconds * 1000 + fraction, content));
+    }
+  }
+  if (result.every((line) => line.ms == null)) return result;
+  result.sort((a, b) => (a.ms ?? 0).compareTo(b.ms ?? 0));
+  return result;
+}
+
 class _LyricsSheet extends StatefulWidget {
   const _LyricsSheet({required this.track, required this.accent, required this.tr});
   final Track track;
@@ -5966,24 +6557,25 @@ class _LyricsSheet extends StatefulWidget {
 }
 
 class _LyricsSheetState extends State<_LyricsSheet> {
-  static final _timestamp = RegExp(r'\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]');
-
   final ScrollController _scroll = ScrollController();
   List<_LyricLine> _lines = [];
   String? _raw;
   bool _loading = true;
   bool _online = false;
   bool _triedOnline = false;
+  bool _fetching = false;
   double _fontSize = 22;
   bool _centered = true;
   int _current = -1;
+  final GlobalKey _activeKey = GlobalKey();
   Timer? _ticker;
 
   @override
   void initState() {
     super.initState();
     _loadLocal();
-    _ticker = Timer.periodic(const Duration(milliseconds: 500), (_) => _sync());
+    // 250 ms keeps the highlighted line tight with the audio.
+    _ticker = Timer.periodic(const Duration(milliseconds: 250), (_) => _sync());
   }
 
   @override
@@ -5995,7 +6587,7 @@ class _LyricsSheetState extends State<_LyricsSheet> {
 
   Future<void> _loadLocal() async {
     try {
-      final text = await _playerChannel.invokeMethod<String>('getLyrics', widget.track.uri);
+      final text = await _settingsChannel.invokeMethod<String>('getLyrics', widget.track.uri);
       if (!mounted) return;
       setState(() {
         _raw = text;
@@ -6016,75 +6608,87 @@ class _LyricsSheetState extends State<_LyricsSheet> {
     } catch (_) {}
   }
 
+  Future<void> _seekTo(int ms) async {
+    try {
+      await _playerChannel.invokeMethod('seekTo', ms);
+      setState(() => _current = -1);
+    } catch (_) {}
+  }
+
   Future<void> _pasteLyrics() async {
     try {
       final data = await Clipboard.getData(Clipboard.kTextPlain);
       final text = data?.text;
       if (text == null || text.trim().isEmpty || !mounted) return;
-      var lines = _parse(text);
-      if (lines.isNotEmpty && lines.every((line) => line.ms == null)) {
-        // No timestamps: spread the lines across the track so the highlight
-        // still follows the audio.
-        final duration = widget.track.durationMs > 0 ? widget.track.durationMs : 180000;
-        lines = [
-          for (var i = 0; i < lines.length; i++)
-            _LyricLine(i * duration ~/ lines.length, lines[i].text),
-        ];
-      }
+      final lines = _spreadIfPlain(_parse(text));
       setState(() {
         _raw = text;
         _online = false;
         _lines = lines;
         _current = -1;
       });
+      _saveLyrics(text);
+    } catch (_) {}
+  }
+
+  /// Plain lyrics (no timestamps) are spread across the track so the
+  /// highlight still follows the audio.
+  List<_LyricLine> _spreadIfPlain(List<_LyricLine> lines) {
+    if (lines.isEmpty || lines.any((line) => line.ms != null)) return lines;
+    final duration = widget.track.durationMs > 0 ? widget.track.durationMs : 180000;
+    return [
+      for (var i = 0; i < lines.length; i++)
+        _LyricLine(i * duration ~/ lines.length, lines[i].text),
+    ];
+  }
+
+  Future<void> _saveLyrics(String text) async {
+    try {
+      await _settingsChannel.invokeMethod('saveLyrics', {
+        'uri': widget.track.uri,
+        'text': text,
+      });
     } catch (_) {}
   }
 
   Future<void> _fetchOnline() async {
+    if (_fetching) return;
     setState(() {
-      _loading = true;
+      _fetching = true;
       _triedOnline = true;
     });
     try {
-      final text = await _playerChannel.invokeMethod<String>('fetchLyrics', {
+      final text = await _settingsChannel.invokeMethod<String>('fetchLyrics', {
         'title': widget.track.title,
         'artist': widget.track.artist,
         'durationMs': widget.track.durationMs,
       });
       if (!mounted) return;
+      if (text == null || text.trim().isEmpty) {
+        setState(() => _fetching = false);
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(
+            content: Text(widget.tr('No lyrics found for this track.')),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+        return;
+      }
+      final lines = _spreadIfPlain(_parse(text));
       setState(() {
         _raw = text;
-        _online = text != null;
-        _lines = _parse(text ?? '');
-        _loading = false;
+        _online = true;
+        _lines = lines;
+        _current = -1;
+        _fetching = false;
       });
+      _saveLyrics(text);
     } catch (_) {
-      if (mounted) setState(() => _loading = false);
+      if (mounted) setState(() => _fetching = false);
     }
   }
 
-  List<_LyricLine> _parse(String text) {
-    final result = <_LyricLine>[];
-    for (final raw in text.split('\n')) {
-      final matches = _timestamp.allMatches(raw);
-      final content = raw.replaceAll(_timestamp, '').trim();
-      if (matches.isEmpty) {
-        if (raw.trim().isNotEmpty) result.add(_LyricLine(null, raw.trim()));
-        continue;
-      }
-      for (final match in matches) {
-        final minutes = int.parse(match.group(1)!);
-        final seconds = int.parse(match.group(2)!);
-        final fraction = match.group(3) == null
-            ? 0
-            : int.parse(match.group(3)!.padRight(3, '0').substring(0, 3));
-        result.add(_LyricLine(minutes * 60000 + seconds * 1000 + fraction, content));
-      }
-    }
-    if (result.every((line) => line.ms == null)) return result;
-    result.sort((a, b) => (a.ms ?? 0).compareTo(b.ms ?? 0));
-    return result;
-  }
+  List<_LyricLine> _parse(String text) => _parseLyricsText(text);
 
   Future<void> _sync() async {
     if (_lines.isEmpty || !_lines.any((line) => line.ms != null)) return;
@@ -6098,15 +6702,16 @@ class _LyricsSheetState extends State<_LyricsSheet> {
       }
       if (index != _current && mounted) {
         setState(() => _current = index);
-        if (_scroll.hasClients && index >= 0) {
-          final target = (index * _fontSize * 1.9 - 160)
-              .clamp(0.0, _scroll.position.maxScrollExtent);
-          _scroll.animateTo(
-            target,
-            duration: const Duration(milliseconds: 350),
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          final ctx = _activeKey.currentContext;
+          if (ctx == null) return;
+          Scrollable.ensureVisible(
+            ctx,
+            alignment: .4,
+            duration: const Duration(milliseconds: 320),
             curve: Curves.easeOut,
           );
-        }
+        });
       }
     } catch (_) {}
   }
@@ -6131,23 +6736,40 @@ class _LyricsSheetState extends State<_LyricsSheet> {
                 ),
               ),
               IconButton(
+                visualDensity: VisualDensity.compact,
+                tooltip: widget.tr('Download lyrics from the internet'),
+                onPressed: _fetching ? null : _fetchOnline,
+                icon: _fetching
+                    ? SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: accent),
+                      )
+                    : Icon(Icons.cloud_download_outlined, size: 19, color: accent),
+              ),
+              IconButton(
+                visualDensity: VisualDensity.compact,
                 onPressed: () => setState(() => _fontSize = (_fontSize - 2).clamp(14, 40)),
                 icon: const Icon(Icons.text_decrease_rounded, size: 19),
               ),
               IconButton(
+                visualDensity: VisualDensity.compact,
                 onPressed: () => setState(() => _fontSize = (_fontSize + 2).clamp(14, 40)),
                 icon: const Icon(Icons.text_increase_rounded, size: 19),
               ),
               IconButton(
+                visualDensity: VisualDensity.compact,
                 onPressed: () => setState(() => _centered = !_centered),
                 icon: Icon(_centered ? Icons.format_align_center : Icons.format_align_left, size: 19),
               ),
               IconButton(
+                visualDensity: VisualDensity.compact,
                 tooltip: widget.tr('Paste lyrics'),
                 onPressed: _pasteLyrics,
                 icon: const Icon(Icons.content_paste_rounded, size: 19),
               ),
               IconButton(
+                visualDensity: VisualDensity.compact,
                 tooltip: widget.tr('Search lyrics on Google'),
                 onPressed: _searchOnline,
                 icon: Icon(Icons.travel_explore_rounded, size: 19, color: accent),
@@ -6191,20 +6813,24 @@ class _LyricsSheetState extends State<_LyricsSheet> {
                   itemBuilder: (_, i) {
                     final line = _lines[i];
                     final active = i == _current;
-                    return Padding(
-                      padding: EdgeInsets.symmetric(vertical: _fontSize * .22),
-                      child: AnimatedDefaultTextStyle(
-                        duration: const Duration(milliseconds: 220),
-                        textAlign: _centered ? TextAlign.center : TextAlign.start,
-                        style: TextStyle(
-                          fontSize: active ? _fontSize * 1.12 : _fontSize,
-                          height: 1.35,
-                          fontWeight: active ? FontWeight.w800 : FontWeight.w500,
-                          color: active ? accent : Colors.white,
-                        ),
-                        child: Text(
-                          line.text.isEmpty ? '♪' : line.text,
+                    return InkWell(
+                      key: active ? _activeKey : null,
+                      onTap: line.ms == null ? null : () => _seekTo(line.ms!),
+                      child: Padding(
+                        padding: EdgeInsets.symmetric(vertical: _fontSize * .22),
+                        child: AnimatedDefaultTextStyle(
+                          duration: const Duration(milliseconds: 220),
                           textAlign: _centered ? TextAlign.center : TextAlign.start,
+                          style: TextStyle(
+                            fontSize: active ? _fontSize * 1.12 : _fontSize,
+                            height: 1.35,
+                            fontWeight: active ? FontWeight.w800 : FontWeight.w500,
+                            color: active ? accent : Colors.white,
+                          ),
+                          child: Text(
+                            line.text.isEmpty ? '♪' : line.text,
+                            textAlign: _centered ? TextAlign.center : TextAlign.start,
+                          ),
                         ),
                       ),
                     );
@@ -6215,7 +6841,7 @@ class _LyricsSheetState extends State<_LyricsSheet> {
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
             child: Text(
-              _online ? t('Lyrics from the internet') : t('Lyrics from the file'),
+              '${_online ? t('Lyrics from the internet') : t('Lyrics from the file')} · ${t('Saved')}',
               style: const TextStyle(color: Colors.white, fontSize: 11),
             ),
           ),
@@ -6296,47 +6922,141 @@ class _SpectrumBarsState extends State<_SpectrumBars> {
     super.dispose();
   }
 
+  Color get _secondary {
+    final hsl = HSLColor.fromColor(widget.accent);
+    return hsl.withHue((hsl.hue + 42) % 360).toColor();
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (widget.style == 3) {
+      return CustomPaint(
+        painter: _WavePainter(levels: _bands, color: widget.accent, secondary: _secondary),
+        size: Size.infinite,
+      );
+    }
     final levels = widget.style == 1 ? [..._bands, ..._bands.reversed] : _bands;
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         for (var i = 0; i < levels.length; i++)
           Expanded(
-            child: widget.style == 2
-                ? Center(
-                    child: Container(
-                      width: 6,
-                      height: 6,
-                      margin: const EdgeInsets.symmetric(horizontal: 1),
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: widget.accent.withValues(alpha: .25 + .75 * levels[i]),
-                      ),
-                    ),
-                  )
-                : Container(
+            child: switch (widget.style) {
+              2 => Center(
+                  child: Container(
+                    width: 8,
+                    height: 8,
                     margin: const EdgeInsets.symmetric(horizontal: 1),
-                    height: widget.style == 1 ? 4 + 20 * levels[i] : 6 + 44 * levels[i],
                     decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.bottomCenter,
-                        end: Alignment.topCenter,
-                        colors: [widget.accent, widget.accent.withValues(alpha: .25)],
-                      ),
-                      borderRadius: BorderRadius.circular(3),
+                      shape: BoxShape.circle,
+                      color: widget.accent.withValues(alpha: .25 + .75 * levels[i]),
                     ),
                   ),
+                ),
+              4 => _blocks(levels[i]),
+              5 => _bar(levels[i], glow: true),
+              _ => _bar(levels[i], mirrored: widget.style == 1),
+            },
           ),
       ],
     );
   }
+
+  Widget _bar(double level, {bool mirrored = false, bool glow = false}) {
+    final maxHeight = mirrored ? 40.0 : 72.0;
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 1),
+      height: 8 + maxHeight * level,
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.bottomCenter,
+          end: Alignment.topCenter,
+          colors: [widget.accent, _secondary.withValues(alpha: .3)],
+        ),
+        borderRadius: BorderRadius.circular(4),
+        boxShadow: glow
+            ? [
+                BoxShadow(
+                  color: widget.accent.withValues(alpha: .5 * level),
+                  blurRadius: 8,
+                  spreadRadius: 1,
+                ),
+              ]
+            : null,
+      ),
+    );
+  }
+
+  Widget _blocks(double level) => Column(
+    mainAxisAlignment: MainAxisAlignment.center,
+    children: [
+      for (var b = 5; b >= 0; b--)
+        Container(
+          width: 6,
+          height: 7,
+          margin: const EdgeInsets.symmetric(vertical: 2),
+          decoration: BoxDecoration(
+            color: (b / 6) < level ? widget.accent : widget.accent.withValues(alpha: .12),
+            borderRadius: BorderRadius.circular(2),
+          ),
+        ),
+    ],
+  );
 }
 
 // ---------------------------------------------------------------------------
 // Music island studio
 // ---------------------------------------------------------------------------
+
+/// Filled, mirrored waveform for the "Wave" visualizer style.
+class _WavePainter extends CustomPainter {
+  _WavePainter({required this.levels, required this.color, required this.secondary});
+  final List<double> levels;
+  final Color color;
+  final Color secondary;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (levels.isEmpty || size.width <= 0 || size.height <= 0) return;
+    final count = levels.length;
+    final step = size.width / (count > 1 ? count - 1 : 1);
+    final path = Path();
+    for (var i = 0; i < count; i++) {
+      final x = i * step;
+      final y = size.height * (0.5 - 0.45 * levels[i].clamp(0.0, 1.0));
+      if (i == 0) {
+        path.moveTo(x, y);
+      } else {
+        path.lineTo(x, y);
+      }
+    }
+    final fill = Path.from(path)
+      ..lineTo(size.width, size.height)
+      ..lineTo(0, size.height)
+      ..close();
+    canvas.drawPath(
+      fill,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [color.withValues(alpha: .75), secondary.withValues(alpha: .12)],
+        ).createShader(Offset.zero & size),
+    );
+    canvas.drawPath(
+      path,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2
+        ..strokeCap = StrokeCap.round
+        ..color = color,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _WavePainter old) =>
+      old.levels != levels || old.color != color;
+}
 
 Color _hexColor(String hex) {
   final value = int.tryParse(hex.replaceFirst('#', ''), radix: 16) ?? 0xE10600;
@@ -7440,4 +8160,505 @@ class _SkeletonListState extends State<_SkeletonList>
       ),
     ),
   );
+}
+
+// ---------------------------------------------------------------------------
+// Lyrics over the artwork
+// ---------------------------------------------------------------------------
+
+class _ArtLyrics extends StatefulWidget {
+  const _ArtLyrics({
+    required this.track,
+    required this.accent,
+    required this.style,
+    required this.tr,
+    required this.onCustomize,
+  });
+  final Track track;
+  final Color accent;
+  final Map<String, dynamic> style;
+  final String Function(String) tr;
+  final VoidCallback onCustomize;
+
+  @override
+  State<_ArtLyrics> createState() => _ArtLyricsState();
+}
+
+class _ArtLyricsState extends State<_ArtLyrics> {
+  static const _palette = <Color>[
+    Color(0xFFE10600),
+    Colors.white,
+    Color(0xFFFFD600),
+    Color(0xFF00E5FF),
+    Color(0xFF69F0AE),
+  ];
+
+  List<_LyricLine> _lines = [];
+  int _current = -1;
+  bool _loading = true;
+  bool _fetching = false;
+  Timer? _ticker;
+
+  Map<String, dynamic> get _style => widget.style;
+  int get _shape => (_style['shape'] as num?)?.toInt() ?? 0;
+  int get _colorIndex => (_style['color'] as num?)?.toInt() ?? 0;
+  double get _font => ((_style['font'] as num?)?.toDouble() ?? 20).clamp(13.0, 30.0);
+
+  Color get _activeColor =>
+      _colorIndex == 0 ? widget.accent : _palette[_colorIndex.clamp(0, _palette.length - 1)];
+
+  BorderRadius get _radius => switch (_shape) {
+    1 => BorderRadius.circular(130),
+    2 => BorderRadius.circular(10),
+    3 => BorderRadius.circular(60),
+    _ => BorderRadius.circular(28),
+  };
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+    _ticker = Timer.periodic(const Duration(milliseconds: 250), (_) => _sync());
+  }
+
+  @override
+  void didUpdateWidget(covariant _ArtLyrics old) {
+    super.didUpdateWidget(old);
+    if (old.track.id != widget.track.id) {
+      _lines = [];
+      _current = -1;
+      _loading = true;
+      _load();
+    }
+  }
+
+  @override
+  void dispose() {
+    _ticker?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    try {
+      final text = await _settingsChannel.invokeMethod<String>('getLyrics', widget.track.uri);
+      if (!mounted) return;
+      setState(() {
+        _lines = _spread(_parseLyricsText(text ?? ''));
+        _loading = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  List<_LyricLine> _spread(List<_LyricLine> lines) {
+    if (lines.isEmpty || lines.any((line) => line.ms != null)) return lines;
+    final duration = widget.track.durationMs > 0 ? widget.track.durationMs : 180000;
+    return [
+      for (var i = 0; i < lines.length; i++)
+        _LyricLine(i * duration ~/ lines.length, lines[i].text),
+    ];
+  }
+
+  Future<void> _fetch() async {
+    if (_fetching) return;
+    setState(() => _fetching = true);
+    try {
+      final text = await _settingsChannel.invokeMethod<String>('fetchLyrics', {
+        'title': widget.track.title,
+        'artist': widget.track.artist,
+        'durationMs': widget.track.durationMs,
+      });
+      if (!mounted) return;
+      if (text != null && text.trim().isNotEmpty) {
+        setState(() => _lines = _spread(_parseLyricsText(text)));
+        try {
+          await _settingsChannel.invokeMethod('saveLyrics', {
+            'uri': widget.track.uri,
+            'text': text,
+          });
+        } catch (_) {}
+      }
+    } catch (_) {
+    } finally {
+      if (mounted) setState(() => _fetching = false);
+    }
+  }
+
+  Future<void> _sync() async {
+    if (_lines.isEmpty || !_lines.any((line) => line.ms != null)) return;
+    try {
+      final state = await _playerChannel.invokeMapMethod<dynamic, dynamic>('getState');
+      final position = (state?['positionMs'] as num?)?.toInt() ?? 0;
+      var index = -1;
+      for (var i = 0; i < _lines.length; i++) {
+        final ms = _lines[i].ms;
+        if (ms != null && ms <= position + 150) index = i;
+      }
+      if (index != _current && mounted) setState(() => _current = index);
+    } catch (_) {}
+  }
+
+  List<({String text, bool active, int distance})> _window() {
+    if (_lines.isEmpty) return const [];
+    if (_current < 0) {
+      return [
+        for (final line in _lines.take(5))
+          (text: line.text.isEmpty ? '♪' : line.text, active: false, distance: 9),
+      ];
+    }
+    final result = <({String text, bool active, int distance})>[];
+    for (var d = -2; d <= 2; d++) {
+      final i = _current + d;
+      if (i < 0 || i >= _lines.length) continue;
+      result.add((
+        text: _lines[i].text.isEmpty ? '♪' : _lines[i].text,
+        active: d == 0,
+        distance: d.abs(),
+      ));
+    }
+    return result;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final window = _window();
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: _radius,
+        gradient: RadialGradient(
+          center: Alignment.topCenter,
+          radius: 1.25,
+          colors: [_activeColor.withValues(alpha: .22), Colors.black],
+        ),
+        border: Border.all(color: _activeColor.withValues(alpha: .40)),
+      ),
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 30),
+              child: _loading
+                  ? Center(child: CircularProgressIndicator(color: _activeColor, strokeWidth: 2))
+                  : _lines.isEmpty
+                  ? Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            widget.tr('No lyrics'),
+                            style: const TextStyle(fontSize: 13, color: Colors.white),
+                          ),
+                          const SizedBox(height: 8),
+                          IconButton(
+                            onPressed: _fetching ? null : _fetch,
+                            icon: _fetching
+                                ? SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(strokeWidth: 2, color: _activeColor),
+                                  )
+                                : Icon(Icons.cloud_download_outlined, color: _activeColor),
+                          ),
+                        ],
+                      ),
+                    )
+                  : Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        for (final line in window)
+                          AnimatedDefaultTextStyle(
+                            duration: const Duration(milliseconds: 220),
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: line.active ? _font * 1.12 : _font * .82,
+                              height: 1.3,
+                              fontWeight: line.active ? FontWeight.w800 : FontWeight.w500,
+                              color: line.active
+                                  ? _activeColor
+                                  : Colors.white.withValues(
+                                      alpha: line.distance >= 9
+                                          ? .35
+                                          : (line.distance == 1 ? .55 : .3),
+                                    ),
+                            ),
+                            child: Text(
+                              line.text,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              textAlign: TextAlign.center,
+                            ),
+                          ),
+                      ],
+                    ),
+            ),
+          ),
+          Positioned(
+            top: 2,
+            right: 2,
+            child: IconButton(
+              visualDensity: VisualDensity.compact,
+              tooltip: widget.tr('Lyrics style'),
+              onPressed: widget.onCustomize,
+              icon: Icon(Icons.tune_rounded, size: 15, color: _activeColor),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _LyricsArtStyleSheet extends StatefulWidget {
+  const _LyricsArtStyleSheet({
+    required this.initial,
+    required this.accent,
+    required this.tr,
+  });
+  final Map<String, dynamic> initial;
+  final Color accent;
+  final String Function(String) tr;
+
+  @override
+  State<_LyricsArtStyleSheet> createState() => _LyricsArtStyleSheetState();
+}
+
+class _LyricsArtStyleSheetState extends State<_LyricsArtStyleSheet> {
+  static const _shapeNames = ['Rounded', 'Circle', 'Square', 'Pill'];
+  static const _palette = <Color>[
+    Color(0xFFE10600),
+    Colors.white,
+    Color(0xFFFFD600),
+    Color(0xFF00E5FF),
+    Color(0xFF69F0AE),
+  ];
+
+  late int _shape;
+  late int _color;
+  late double _font;
+
+  String _t(String en) => widget.tr(en);
+  Color get _active =>
+      _color == 0 ? widget.accent : _palette[_color.clamp(0, _palette.length - 1)];
+
+  @override
+  void initState() {
+    super.initState();
+    _shape = (widget.initial['shape'] as num?)?.toInt() ?? 0;
+    _color = (widget.initial['color'] as num?)?.toInt() ?? 0;
+    _font = ((widget.initial['font'] as num?)?.toDouble() ?? 20).clamp(13.0, 30.0);
+  }
+
+  Map<String, dynamic> get _result => {'shape': _shape, 'color': _color, 'font': _font};
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.subtitles_rounded, size: 18, color: _active),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    _t('Lyrics style'),
+                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                  ),
+                ),
+                TextButton(
+                  onPressed: () => Navigator.pop(context, _result),
+                  child: Text(_t('Apply')),
+                ),
+              ],
+            ),
+            _label(_t('Shape')),
+            Wrap(
+              spacing: 6,
+              children: [
+                for (var i = 0; i < _shapeNames.length; i++)
+                  ChoiceChip(
+                    label: Text(_t(_shapeNames[i]), style: const TextStyle(fontSize: 11)),
+                    selected: _shape == i,
+                    selectedColor: _active.withValues(alpha: .22),
+                    onSelected: (_) => setState(() => _shape = i),
+                  ),
+              ],
+            ),
+            _label(_t('Text color')),
+            Wrap(
+              spacing: 8,
+              children: [
+                for (var i = 0; i < _palette.length; i++)
+                  GestureDetector(
+                    onTap: () => setState(() => _color = i),
+                    child: Container(
+                      width: 30,
+                      height: 30,
+                      decoration: BoxDecoration(
+                        color: i == 0 ? widget.accent : _palette[i],
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: _color == i ? Colors.white : Colors.white24,
+                          width: _color == i ? 2.5 : 1,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            _label('${_t('Font size')} · ${_font.round()}'),
+            Slider(
+              value: _font,
+              min: 13,
+              max: 30,
+              onChanged: (v) => setState(() => _font = v),
+            ),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: _active,
+                  foregroundColor: Colors.black,
+                ),
+                onPressed: () => Navigator.pop(context, _result),
+                child: Text(_t('Apply')),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _label(String text) => Padding(
+    padding: const EdgeInsets.only(top: 12, bottom: 6),
+    child: Text(text, style: const TextStyle(fontSize: 11, color: Colors.white70)),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Update inbox (bell)
+// ---------------------------------------------------------------------------
+
+class _UpdateInbox extends StatelessWidget {
+  const _UpdateInbox({
+    required this.entries,
+    required this.accent,
+    required this.tr,
+    required this.onDownload,
+    required this.onInstall,
+  });
+  final List<Map<String, dynamic>> entries;
+  final Color accent;
+  final String Function(String) tr;
+  final void Function(Map<String, dynamic> entry) onDownload;
+  final VoidCallback onInstall;
+
+  String _t(String en) => tr(en);
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(18, 14, 8, 4),
+          child: Row(
+            children: [
+              Icon(Icons.notifications_none_rounded, color: accent, size: 18),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  _t('Update inbox'),
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                ),
+              ),
+              IconButton(
+                onPressed: () => Navigator.pop(context),
+                icon: const Icon(Icons.close_rounded, size: 20),
+              ),
+            ],
+          ),
+        ),
+        const Divider(height: 1, color: Colors.white12),
+        Expanded(
+          child: entries.isEmpty
+              ? Center(
+                  child: Text(
+                    _t('No updates yet.'),
+                    style: const TextStyle(color: Colors.white),
+                  ),
+                )
+              : ListView.separated(
+                  itemCount: entries.length,
+                  separatorBuilder: (_, __) => const Divider(height: 1, color: Colors.white10),
+                  itemBuilder: (_, i) {
+                    final entry = entries[i];
+                    final status = '${entry['status'] ?? 'available'}';
+                    return ListTile(
+                      leading: Icon(
+                        status == 'ready'
+                            ? Icons.install_mobile_rounded
+                            : status == 'downloading'
+                            ? Icons.downloading_rounded
+                            : Icons.system_update_alt_rounded,
+                        color: accent,
+                      ),
+                      title: Text(
+                        'v${entry['version']} · ${_t(status)}',
+                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                      ),
+                      subtitle: Text(
+                        '${entry['summary'] ?? ''}',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 11, color: Colors.white),
+                      ),
+                      trailing: status == 'ready'
+                          ? TextButton(onPressed: onInstall, child: Text(_t('Install')))
+                          : status == 'downloading'
+                          ? null
+                          : TextButton(
+                              onPressed: () => onDownload(entry),
+                              child: Text(_t('Download')),
+                            ),
+                      onTap: () => _showDetails(context, entry),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+
+  void _showDetails(BuildContext context, Map<String, dynamic> entry) {
+    final notes = '${entry['notes'] ?? ''}'.trim();
+    showDialog<void>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        backgroundColor: const Color(0xFF17171A),
+        title: Text('v${entry['version']}', style: const TextStyle(fontSize: 16)),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: SingleChildScrollView(
+            child: Text(
+              notes.isEmpty ? _t('No notes for this release.') : notes,
+              style: const TextStyle(fontSize: 12, height: 1.5),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog),
+            child: Text(_t('Close')),
+          ),
+        ],
+      ),
+    );
+  }
 }

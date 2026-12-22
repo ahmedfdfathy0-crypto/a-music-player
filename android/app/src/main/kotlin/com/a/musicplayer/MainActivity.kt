@@ -148,6 +148,7 @@ class MainActivity : FlutterActivity() {
                         runOnUiThread { result.success(color) }
                     }.start()
                 }
+                "getAudioOutput" -> result.success(audioOutput())
                 "getSpectrum" -> result.success(PlaybackService.instance?.spectrumSnapshot() ?: emptyList<Float>())
                 "setSpectrumEnabled" -> {
                     PlaybackService.instance?.setSpectrumEnabled(call.arguments == true)
@@ -362,10 +363,25 @@ class MainActivity : FlutterActivity() {
                         editor.putBoolean("mood_theme", it)
                     }
                     (args["vizStyle"] as? Number)?.let {
-                        editor.putInt("viz_style", it.toInt().coerceIn(0, 2))
+                        editor.putInt("viz_style", it.toInt().coerceIn(0, 5))
                     }
                     (args["themePresets"] as? String)?.let {
                         editor.putString("theme_presets", it)
+                    }
+                    (args["lyricsArtStyle"] as? String)?.let {
+                        editor.putString("lyrics_art_style", it)
+                    }
+                    (args["autoLyrics"] as? Boolean)?.let {
+                        editor.putBoolean("auto_lyrics", it)
+                    }
+                    (args["lyricsKnown"] as? String)?.let {
+                        editor.putString("lyrics_known", it)
+                    }
+                    (args["deviceProfile"] as? String)?.let {
+                        editor.putString("device_profile", it)
+                    }
+                    (args["updateInbox"] as? String)?.let {
+                        editor.putString("update_inbox", it)
                     }
                     (args["skippedUpdate"] as? String)?.let {
                         editor.putString("skipped_update", it)
@@ -425,9 +441,26 @@ class MainActivity : FlutterActivity() {
                 "getLyrics" -> {
                     val uri = call.arguments as? String
                     Thread {
-                        val text = uri?.let { readLyrics(it) }
+                        val text = uri?.let {
+                            lyricsCacheFile(it).takeIf { f -> f.isFile && f.length() in 1..1_000_000 }?.readText()
+                                ?: readLyrics(it)
+                        }
                         runOnUiThread { result.success(text) }
                     }.start()
+                }
+                "saveLyrics" -> {
+                    val args = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
+                    val uri = args["uri"] as? String
+                    val text = args["text"] as? String
+                    if (uri != null && text != null) {
+                        Thread {
+                            try {
+                                lyricsCacheFile(uri).writeText(text.take(1_000_000))
+                            } catch (_: Exception) {
+                            }
+                        }.start()
+                    }
+                    result.success(null)
                 }
                 "fetchLyrics" -> {
                     val args = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
@@ -562,6 +595,11 @@ class MainActivity : FlutterActivity() {
         "moodTheme" to prefs.getBoolean("mood_theme", false),
         "vizStyle" to prefs.getInt("viz_style", 0),
         "themePresets" to (prefs.getString("theme_presets", "{}") ?: "{}"),
+        "lyricsArtStyle" to (prefs.getString("lyrics_art_style", "{}") ?: "{}"),
+        "autoLyrics" to prefs.getBoolean("auto_lyrics", false),
+        "lyricsKnown" to (prefs.getString("lyrics_known", "") ?: ""),
+        "deviceProfile" to (prefs.getString("device_profile", "Automatic") ?: "Automatic"),
+        "updateInbox" to (prefs.getString("update_inbox", "[]") ?: "[]"),
         "skippedUpdate" to (prefs.getString("skipped_update", "") ?: ""),
         "autoDownloadUpdates" to prefs.getBoolean("auto_download_updates", false),
         "performanceProfile" to prefs.getInt("performance_profile", 1).coerceIn(0, 2),
@@ -813,6 +851,14 @@ class MainActivity : FlutterActivity() {
         return rows
     }
 
+    /** Cached lyrics live in filesDir/lyrics/<mediaId>.lrc across app restarts. */
+    private fun lyricsCacheFile(uriString: String): File {
+        val id = Uri.parse(uriString).lastPathSegment
+            ?.replace(Regex("[^0-9A-Za-z_-]"), "_") ?: "unknown"
+        val dir = File(filesDir, "lyrics").apply { mkdirs() }
+        return File(dir, "$id.lrc")
+    }
+
     private fun readLyrics(uriString: String): String? {
         val audioPath = try {
             contentResolver.query(
@@ -831,8 +877,14 @@ class MainActivity : FlutterActivity() {
         return null
     }
 
+    /** lrclib first (synced LRC), then lyrics.ovh as a plain-text fallback. */
     private fun fetchOnlineLyrics(title: String, artist: String, durationMs: Long): String? {
         if (title.isBlank()) return null
+        fromLrclib(title, artist, durationMs)?.let { return it }
+        return fromLyricsOvh(title, artist)
+    }
+
+    private fun fromLrclib(title: String, artist: String, durationMs: Long): String? {
         return try {
             val query = "artist_name=${java.net.URLEncoder.encode(artist, "UTF-8")}" +
                 "&track_name=${java.net.URLEncoder.encode(title, "UTF-8")}" +
@@ -841,10 +893,36 @@ class MainActivity : FlutterActivity() {
             conn.setRequestProperty("User-Agent", "A-Music-Player (github.com/ahmedfdfathy0-crypto/a-music-player)")
             conn.connectTimeout = 8000
             conn.readTimeout = 8000
-            if (conn.responseCode != 200) return null
-            val json = JSONObject(conn.inputStream.bufferedReader().readText())
-            val synced = json.optString("syncedLyrics")
-            if (synced.isNotBlank()) synced else json.optString("plainLyrics").ifBlank { null }
+            try {
+                if (conn.responseCode != 200) return null
+                val json = JSONObject(conn.inputStream.bufferedReader().readText())
+                val synced = json.optString("syncedLyrics")
+                if (synced.isNotBlank()) synced else json.optString("plainLyrics").ifBlank { null }
+            } finally {
+                conn.disconnect()
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun fromLyricsOvh(title: String, artist: String): String? {
+        return try {
+            val url = "https://api.lyrics.ovh/v1/" +
+                java.net.URLEncoder.encode(artist, "UTF-8") + "/" +
+                java.net.URLEncoder.encode(title, "UTF-8")
+            val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+            conn.setRequestProperty("User-Agent", "A-Music-Player")
+            conn.connectTimeout = 8000
+            conn.readTimeout = 8000
+            try {
+                if (conn.responseCode != 200) return null
+                JSONObject(conn.inputStream.bufferedReader().readText())
+                    .optString("lyrics")
+                    .ifBlank { null }
+            } finally {
+                conn.disconnect()
+            }
         } catch (_: Exception) {
             null
         }
@@ -858,6 +936,29 @@ class MainActivity : FlutterActivity() {
             contentResolver.openInputStream(uri)?.use { it.readBytes() }
         } catch (_: Exception) {
             null
+        }
+    }
+
+    /** Currently connected output: type and product name when the system exposes it. */
+    private fun audioOutput(): Map<String, Any?> {
+        return try {
+            val am = getSystemService(android.media.AudioManager::class.java)
+                ?: return mapOf("type" to "unknown", "name" to "")
+            val devices = am.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS)
+            fun info(type: String, name: String) = mapOf("type" to type, "name" to name)
+            devices.firstOrNull {
+                it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                    it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+            }?.let { return info("bluetooth", it.productName?.toString() ?: "") }
+            devices.firstOrNull { it.type == android.media.AudioDeviceInfo.TYPE_USB_HEADSET }
+                ?.let { return info("usb", it.productName?.toString() ?: "") }
+            devices.firstOrNull {
+                it.type == android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                    it.type == android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET
+            }?.let { return info("wired", it.productName?.toString() ?: "") }
+            info("speaker", "")
+        } catch (_: Exception) {
+            mapOf("type" to "unknown", "name" to "")
         }
     }
 
