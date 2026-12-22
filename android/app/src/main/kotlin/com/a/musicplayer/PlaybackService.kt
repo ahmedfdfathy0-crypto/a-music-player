@@ -43,7 +43,17 @@ class PlaybackService : MediaSessionService() {
         const val ACTION_FORWARD = "com.a.musicplayer.action.FORWARD"
         const val ACTION_PREVIOUS = "com.a.musicplayer.action.PREVIOUS"
         const val ACTION_OPEN_AUDIO = "com.a.musicplayer.action.OPEN_AUDIO"
-        private const val TASK_REMOVED_GRACE_MS = 120_000L
+
+        /** Packages allowed to open a controller besides our own app and the system. */
+        private val TRUSTED_CONTROLLER_PACKAGES = setOf(
+            "android",
+            "com.android.systemui",
+            "com.android.bluetooth",
+            "com.android.settings",
+            "com.google.android.googlequicksearchbox", // Assistant
+            "com.google.android.projection.gearhead", // Android Auto
+            "com.google.android.wearable.app", // Wear OS companion
+        )
 
         fun installCrashHandlerStatic(directory: java.io.File) {
             val previous = Thread.getDefaultUncaughtExceptionHandler()
@@ -184,15 +194,35 @@ class PlaybackService : MediaSessionService() {
     // Periodically persist the queue position so a process restart resumes where
     // the user left off instead of opening on a dead session.
     private val saveTick = object : Runnable {
+        private var ticks = 0
+
         override fun run() {
             // Persist the position only while playing: no pointless writes when paused.
-            if (::player.isInitialized && player.isPlaying) savePosition()
+            if (::player.isInitialized && player.isPlaying) {
+                savePosition()
+                ticks++
+                // Re-assert the island every minute: the system may stop a
+                // non-foreground service, and it should come back on its own.
+                if (ticks % 12 == 0) MusicIslandService.refresh(this@PlaybackService)
+            }
             mainHandler.postDelayed(this, 5000L)
         }
     }
 
-    /** Paused sessions may linger briefly after the task is removed, then stop. */
-    private val stopAfterTaskRemoved = Runnable { stopSelf() }
+    private val sessionCallback = object : MediaSession.Callback {
+        /** Only well-known system media controllers may inspect or control playback. */
+        override fun onConnect(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+        ): MediaSession.ConnectionResult {
+            val ownApp = controller.packageName == packageName
+            val allowed = ownApp || controller.isTrusted ||
+                controller.packageName in TRUSTED_CONTROLLER_PACKAGES
+            if (!allowed) return MediaSession.ConnectionResult.reject()
+            // Let Media3 apply its own per-controller command limits.
+            return super.onConnect(session, controller)
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -254,10 +284,7 @@ class PlaybackService : MediaSessionService() {
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 AWidgetProvider.refreshAll(this@PlaybackService)
-                if (isPlaying) {
-                    mainHandler.removeCallbacks(stopAfterTaskRemoved)
-                    MusicIslandService.refresh(this@PlaybackService)
-                }
+                if (isPlaying) MusicIslandService.refresh(this@PlaybackService)
                 if (isPlaying && hapticBass) {
                     mainHandler.removeCallbacks(hapticTick)
                     mainHandler.post(hapticTick)
@@ -301,6 +328,7 @@ class PlaybackService : MediaSessionService() {
         setMediaNotificationProvider(AMusicNotificationProvider(this, player))
         mediaSession = MediaSession.Builder(this, player)
             .apply { if (sessionActivity != null) setSessionActivity(sessionActivity) }
+            .setCallback(sessionCallback)
             .build()
         restoreQueue()
         registerDeviceReceiver()
@@ -994,16 +1022,9 @@ class PlaybackService : MediaSessionService() {
         // the background and required a restart before tracks could play
         // again. Keeping the session alive makes reopening instant and keeps
         // the notification controls working.
-        //
-        // But keeping the process forever wastes battery: a paused session
-        // expires after a grace period. Playing sessions are not touched.
-        if (::player.isInitialized && (player.isPlaying || player.playWhenReady)) return
-        mainHandler.removeCallbacks(stopAfterTaskRemoved)
-        mainHandler.postDelayed(stopAfterTaskRemoved, TASK_REMOVED_GRACE_MS)
     }
 
     override fun onDestroy() {
-        mainHandler.removeCallbacks(stopAfterTaskRemoved)
         try { unregisterReceiver(deviceReceiver) } catch (_: Exception) {}
         mainHandler.removeCallbacks(hapticTick)
         try { vibrator?.cancel() } catch (_: Exception) {}

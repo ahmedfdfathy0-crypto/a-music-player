@@ -142,6 +142,10 @@ class MusicIslandService : Service() {
     private var lastActiveAt = 0L
     private var hiddenSince = 0L
     private var lastPlaying: Boolean? = null
+    private var pendingTrackFade = false
+    private var nextText: TextView? = null
+    private var arabicUi = false
+    private var wasPlaying = false
 
     private lateinit var root: LinearLayout
     private lateinit var artwork: ImageView
@@ -183,12 +187,13 @@ class MusicIslandService : Service() {
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         settings = IslandSettings.load(prefs)
+        arabicUi = prefs.getString("ui_language", "en") == "ar"
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         settings = IslandSettings.load(prefs)
         // Apply live changes from the studio while the island is visible.
-        if (overlayView != null) {
+        if (overlayView != null) runCatching {
             applyMode()
             applyStyle()
         }
@@ -233,8 +238,13 @@ class MusicIslandService : Service() {
         if (currentId != lastMediaId) {
             lastMediaId = currentId
             dismissed = false
+            pendingTrackFade = true
         }
         val playing = player.isPlaying
+        // A swipe-dismissed island comes back when playback resumes,
+        // not only when the track changes.
+        if (playing && !wasPlaying) dismissed = false
+        wasPlaying = playing
         // Buffering and track changes briefly report isPlaying=false while
         // playWhenReady stays true: the island must not disappear for that.
         val active = playing || player.playWhenReady
@@ -251,7 +261,10 @@ class MusicIslandService : Service() {
         if (!visible) {
             removeOverlay()
             if (hiddenSince == 0L) hiddenSince = now
-            else if (now - hiddenSince > HIDDEN_TIMEOUT_MS) stopSelf()
+            // Never stop while playback is active: the island may be hidden
+            // only because the app is visible ("background only" mode) and
+            // must come back as soon as the user leaves it.
+            else if (now - hiddenSince > HIDDEN_TIMEOUT_MS && !active) stopSelf()
             return
         }
         hiddenSince = 0L
@@ -276,6 +289,17 @@ class MusicIslandService : Service() {
         PlaybackService.instance?.setIslandSpectrumEnabled(true)
         applyMode()
         applyStyle()
+        // Soft entrance instead of a hard pop.
+        view.alpha = 0f
+        view.scaleX = 0.9f
+        view.scaleY = 0.9f
+        view.animate()
+            .alpha(1f)
+            .scaleX(1f)
+            .scaleY(1f)
+            .setDuration(260L)
+            .setInterpolator(android.view.animation.OvershootInterpolator(0.8f))
+            .start()
         root.post {
             clamp(lp, root)
             runCatching { windowManager.updateViewLayout(root, lp) }
@@ -308,7 +332,13 @@ class MusicIslandService : Service() {
         }
         artwork = ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
-            setBackgroundColor(Color.TRANSPARENT)
+            clipToOutline = true
+            outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dpF(12f)
+                setColor(Color.argb(30, 255, 255, 255))
+            }
         }
         val info = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -324,8 +354,16 @@ class MusicIslandService : Service() {
             isSelected = true
         }
         artist = TextView(this).apply {
-            setTextColor(Color.argb(170, 255, 255, 255))
+            setTextColor(Color.WHITE)
             maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        nextText = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            textSize = 10f
+            visibility = View.GONE
         }
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 1000
@@ -339,12 +377,13 @@ class MusicIslandService : Service() {
         }
         val timeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         timeText = TextView(this).apply {
-            setTextColor(Color.argb(150, 255, 255, 255))
+            setTextColor(Color.WHITE)
             textSize = 10f
         }
         timeRow.addView(timeText)
         info.addView(title)
         info.addView(artist)
+        info.addView(nextText)
         info.addView(progress)
         info.addView(timeRow)
         bars = IslandBars(this)
@@ -361,8 +400,8 @@ class MusicIslandService : Service() {
         )
         row.addView(info, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         row.addView(bars, LinearLayout.LayoutParams(dp(30), dp(24)))
-        row.addView(playButton, LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginStart = dp(6) })
-        row.addView(closeButton, LinearLayout.LayoutParams(dp(26), dp(26)).apply { marginStart = dp(2) })
+        row.addView(playButton, LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginStart = dp(6) })
+        row.addView(closeButton, LinearLayout.LayoutParams(dp(30), dp(30)).apply { marginStart = dp(2) })
         controls = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -372,15 +411,15 @@ class MusicIslandService : Service() {
             PlaybackService.instance?.player?.let { p ->
                 if (p.hasPreviousMediaItem()) p.seekToPreviousMediaItem()
             }
-        })
+        }, LinearLayout.LayoutParams(dp(44), dp(40)))
         controls.addView(iconButton(R.drawable.ic_shortcut_play) {
             PlaybackService.instance?.togglePlay()
-        })
+        }, LinearLayout.LayoutParams(dp(44), dp(40)))
         controls.addView(iconButton(R.drawable.ic_shortcut_next) {
             PlaybackService.instance?.player?.let { p ->
                 if (p.hasNextMediaItem()) p.seekToNextMediaItem()
             }
-        })
+        }, LinearLayout.LayoutParams(dp(44), dp(40)))
         root.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         root.addView(controls, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         root.setOnTouchListener(touchListener)
@@ -405,7 +444,24 @@ class MusicIslandService : Service() {
         root.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dpF(settings.radius.toFloat())
-            setColor(Color.argb((settings.opacity.coerceIn(0.2f, 1f) * 255).toInt(), 8, 8, 10))
+            val alpha = (settings.opacity.coerceIn(0.2f, 1f) * 255).toInt()
+            if (settings.animColor) {
+                // Deep black base with a subtle tint of the accent on the right.
+                orientation = GradientDrawable.Orientation.LEFT_RIGHT
+                setColors(
+                    intArrayOf(
+                        Color.argb(alpha, 8, 8, 10),
+                        Color.argb(
+                            alpha,
+                            (Color.red(accent) / 4 + 6),
+                            (Color.green(accent) / 4 + 6),
+                            (Color.blue(accent) / 4 + 6),
+                        ),
+                    ),
+                )
+            } else {
+                setColor(Color.argb(alpha, 8, 8, 10))
+            }
             val strokeWidth = (1 + settings.glow * 3).toInt().coerceAtLeast(1)
             if (settings.border || settings.glow > 0f) {
                 setStroke(
@@ -564,6 +620,31 @@ class MusicIslandService : Service() {
             artwork.rotation = (t * 360f) % 360f
         } else {
             artwork.rotation = 0f
+        }
+        // "Up next" line in expanded mode.
+        val nextView = nextText
+        if (nextView != null) {
+            val nextIndex = player.currentMediaItemIndex + 1
+            val nextTitle = if (player.hasNextMediaItem() && nextIndex in 0 until player.mediaItemCount) {
+                player.getMediaItemAt(nextIndex).mediaMetadata.title?.toString() ?: ""
+            } else {
+                ""
+            }
+            if (settings.mode == 2 && nextTitle.isNotEmpty()) {
+                val line = (if (arabicUi) "التالي: " else "Next: ") + nextTitle
+                if (nextView.text != line) nextView.text = line
+                nextView.visibility = View.VISIBLE
+            } else {
+                nextView.visibility = View.GONE
+            }
+        }
+        // Soft cross-fade of the texts when the track changes.
+        if (pendingTrackFade) {
+            pendingTrackFade = false
+            title.alpha = 0f
+            artist.alpha = 0f
+            title.animate().alpha(1f).setDuration(360L).start()
+            artist.animate().alpha(1f).setDuration(420L).start()
         }
     }
 

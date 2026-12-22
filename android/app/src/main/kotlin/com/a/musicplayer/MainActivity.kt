@@ -42,6 +42,8 @@ class MainActivity : FlutterActivity() {
 
     override fun onStop() {
         MusicIslandService.setAppVisible(false)
+        // Make the background-only island appear immediately when leaving.
+        MusicIslandService.refresh(this)
         super.onStop()
     }
 
@@ -190,9 +192,23 @@ class MainActivity : FlutterActivity() {
                     result.success(null)
                 }
                 "checkForUpdates" -> Thread {
-                    val info = fetchLatestRelease()
+                    val info = UpdateManager.checkForUpdate(this)
                     runOnUiThread { result.success(info) }
                 }.start()
+                "downloadUpdate" -> {
+                    val args = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
+                    val url = args["url"] as? String
+                    val version = args["version"] as? String ?: ""
+                    if (url.isNullOrBlank()) {
+                        result.error("BAD_ARGUMENT", "Missing APK URL.", null)
+                    } else {
+                        UpdateManager.startDownload(this, url, version)
+                        result.success(UpdateManager.currentState())
+                    }
+                }
+                "getUpdateState" -> result.success(UpdateManager.currentState())
+                "installUpdate" -> result.success(UpdateManager.install(this))
+                "getAppVersion" -> result.success(UpdateManager.appVersion(this))
                 "getCrashLog" -> result.success(
                     try { File(filesDir, "crash.log").takeIf { it.exists() }?.readText() } catch (e: Exception) { null },
                 )
@@ -264,6 +280,11 @@ class MainActivity : FlutterActivity() {
             val prefs = getSharedPreferences("a_settings", MODE_PRIVATE)
             when (call.method) {
                 "getSettings" -> result.success(settingsSnapshot(prefs))
+                "isWelcomeSeen" -> result.success(prefs.getBoolean("welcome_seen", false))
+                "setWelcomeSeen" -> {
+                    prefs.edit().putBoolean("welcome_seen", true).apply()
+                    result.success(null)
+                }
                 "getIslandSettings" -> result.success(MusicIslandService.snapshot(prefs))
                 "setIslandSettings" -> {
                     val args = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
@@ -445,27 +466,7 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    /** Latest GitHub release (the repository is public, no token needed). */
-    private fun fetchLatestRelease(): Map<String, Any?> {
-        return try {
-            val conn = java.net.URL(
-                "https://api.github.com/repos/ahmedfdfathy0-crypto/a-music-player/releases/latest",
-            ).openConnection() as java.net.HttpURLConnection
-            conn.setRequestProperty("Accept", "application/vnd.github+json")
-            conn.setRequestProperty("User-Agent", "A-Music-Player")
-            conn.connectTimeout = 8000
-            conn.readTimeout = 8000
-            if (conn.responseCode != 200) return mapOf("error" to "HTTP ${conn.responseCode}")
-            val json = JSONObject(conn.inputStream.bufferedReader().readText())
-            mapOf(
-                "latest" to json.optString("tag_name"),
-                "url" to json.optString("html_url"),
-                "notes" to json.optString("body"),
-            )
-        } catch (e: Exception) {
-            mapOf("error" to (e.message ?: "network"))
-        }
-    }
+    // Update checks live in UpdateManager (network, download and install).
 
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {

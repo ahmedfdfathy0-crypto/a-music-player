@@ -13,7 +13,7 @@ const _panelHigh = Color(0xFF181818);
 const _playerChannel = MethodChannel('com.a.musicplayer/player');
 const _dspChannel = MethodChannel('com.a.musicplayer/dsp');
 const _settingsChannel = MethodChannel('com.a.musicplayer/settings');
-const _appVersion = '0.38.0';
+String _appVersion = '0.0.0';
 const _repoUrl = 'https://github.com/ahmedfdfathy0-crypto/a-music-player';
 const _instagramUrl = 'https://www.instagram.com/ahm._x8?fqnt=Z2gwZHdpMXloaThj';
 
@@ -440,7 +440,7 @@ ThemeData _appTheme(AppSettings settings) {
     ),
     chipTheme: const ChipThemeData(
       side: BorderSide(color: Colors.white12),
-      labelStyle: TextStyle(fontSize: 12, color: Colors.white70),
+      labelStyle: TextStyle(fontSize: 12, color: Colors.white),
     ),
   );
 }
@@ -483,7 +483,9 @@ class _AMusicAppState extends State<AMusicApp> {
           : TextDirection.ltr,
       child: MediaQuery(
         data: MediaQuery.of(context).copyWith(
-          textScaler: TextScaler.linear(_settings.value.fontScale),
+          textScaler: TextScaler.linear(
+            (_settings.value.fontScale * 1.08).clamp(0.9, 1.45),
+          ),
           disableAnimations: _settings.value.performanceProfile == 0,
         ),
         child: child ?? const SizedBox.shrink(),
@@ -617,10 +619,15 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
   Map<String, int> _playCounts = {};
   Timer? _ticker;
   Timer? _updateTimer;
+  Map<String, dynamic>? _availableUpdate;
+  Map<String, dynamic> _updateState = {};
+  Timer? _updatePoll;
+  DateTime? _lastUpdateCheck;
   double? _seekDrag;
   IslandSettings _islandSettings = const IslandSettings();
   bool _islandStudioOpen = false;
   bool _islandPressed = false;
+  bool _welcomeShown = false;
   Color? _moodColor;
   Map<String, dynamic> _dsp = {
     'processed': false,
@@ -672,7 +679,9 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _startTicker();
     _loadTvMode();
-    _updateTimer = Timer(const Duration(seconds: 4), _silentUpdateCheck);
+    _updateTimer = Timer(const Duration(seconds: 4), _maybeAutoUpdateCheck);
+    _loadAppVersion();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _maybeShowWelcome());
   }
 
   Future<void> _loadTvMode() async {
@@ -702,6 +711,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) {
       _refreshState();
       _startTicker();
+      _maybeAutoUpdateCheck();
       // Re-read system statuses (battery exemption, notifications, overlay)
       // and island settings, which the overlay may have changed by dragging.
       widget.settings.load();
@@ -720,6 +730,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _ticker?.cancel();
     _updateTimer?.cancel();
+    _updatePoll?.cancel();
     _search.dispose();
     super.dispose();
   }
@@ -846,7 +857,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
         title: Text(hasNew ? _t('Update available') : _t('Up to date')),
         content: Text(
           hasNew ? 'v$_appVersion → v$latest' : 'v$_appVersion',
-          style: const TextStyle(color: Colors.white70),
+          style: const TextStyle(color: Colors.white),
         ),
         actions: [
           TextButton(
@@ -857,7 +868,8 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
             TextButton(
               onPressed: () {
                 Navigator.of(dialog).pop();
-                _settingsChannel.invokeMethod('openUrl', '${info['url']}').catchError((_) => null);
+                setState(() => _availableUpdate = info);
+                _downloadUpdate();
               },
               child: Text(_t('Download')),
             ),
@@ -866,22 +878,193 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     );
   }
 
+  /// One-time thank-you screen on the first app open.
+  Future<void> _maybeShowWelcome() async {
+    if (_welcomeShown) return;
+    try {
+      final seen = await _settingsChannel.invokeMethod<bool>('isWelcomeSeen');
+      if (seen == true || !mounted) return;
+      _welcomeShown = true;
+      await showGeneralDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        barrierLabel: 'welcome',
+        barrierColor: Colors.black.withValues(alpha: .82),
+        transitionDuration: const Duration(milliseconds: 450),
+        pageBuilder: (dialogContext, _, __) => _WelcomeOverlay(
+          accent: _settings.accent,
+          tr: _t,
+          onDone: () => Navigator.of(dialogContext).pop(),
+        ),
+      );
+      try {
+        await _settingsChannel.invokeMethod('setWelcomeSeen');
+      } catch (_) {}
+    } catch (_) {}
+  }
+
+  Future<void> _loadAppVersion() async {
+    try {
+      final v = await _settingsChannel.invokeMapMethod<String, dynamic>('getAppVersion');
+      final name = '${v?['versionName'] ?? ''}';
+      if (mounted && name.isNotEmpty) setState(() => _appVersion = name);
+    } catch (_) {}
+  }
+
+  /// Auto-check at most every 30 minutes, on start and on resume.
+  void _maybeAutoUpdateCheck() {
+    final last = _lastUpdateCheck;
+    if (last != null && DateTime.now().difference(last) < const Duration(minutes: 30)) {
+      return;
+    }
+    _silentUpdateCheck();
+  }
+
   Future<void> _silentUpdateCheck() async {
     if (!mounted) return;
+    _lastUpdateCheck = DateTime.now();
     final info = await _checkForUpdates();
     if (!mounted || info == null || info['error'] != null) return;
     final latest = '${info['latest'] ?? ''}'.replaceFirst(RegExp(r'^v'), '');
-    if (latest.isEmpty || !_isNewer(latest, _appVersion)) return;
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      SnackBar(
-        content: Text('${_t('Update available')}: v$latest'),
-        behavior: SnackBarBehavior.floating,
-        action: SnackBarAction(
-          label: _t('Download'),
-          onPressed: () {
-            _settingsChannel.invokeMethod('openUrl', '${info['url']}').catchError((_) => null);
-          },
-        ),
+    final current = '${info['currentVersion'] ?? _appVersion}'.replaceFirst(RegExp(r'^v'), '');
+    if (latest.isEmpty || !_isNewer(latest, current)) return;
+    setState(() => _availableUpdate = info);
+    _showUpdateBanner(info);
+  }
+
+  void _showUpdateBanner(Map<String, dynamic> info) {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return;
+    messenger.hideCurrentMaterialBanner();
+    messenger.showMaterialBanner(
+      MaterialBanner(
+        backgroundColor: _panelHigh,
+        leading: Icon(Icons.system_update_alt_rounded, color: _settings.accent),
+        content: Text('${_t('Update available')}: v${info['latest']}'),
+        actions: [
+          TextButton(
+            onPressed: () {
+              messenger.hideCurrentMaterialBanner();
+              _downloadUpdate();
+            },
+            child: Text(_t('Download')),
+          ),
+          TextButton(
+            onPressed: () => messenger.hideCurrentMaterialBanner(),
+            child: Text(_t('Later')),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _downloadUpdate() async {
+    final info = _availableUpdate;
+    final url = '${info?['apkUrl'] ?? ''}';
+    if (url.isEmpty) {
+      _reportError(_t('No APK is attached to this release.'));
+      return;
+    }
+    try {
+      final state = await _settingsChannel.invokeMapMethod<String, dynamic>(
+        'downloadUpdate',
+        {'url': url, 'version': '${info?['latest'] ?? ''}'},
+      );
+      if (mounted && state != null) setState(() => _updateState = state);
+      _updatePoll?.cancel();
+      _updatePoll = Timer.periodic(
+        const Duration(milliseconds: 600),
+        (_) => _pollUpdateState(),
+      );
+    } catch (e) {
+      _reportError('$e');
+    }
+  }
+
+  Future<void> _pollUpdateState() async {
+    try {
+      final state = await _settingsChannel.invokeMapMethod<String, dynamic>('getUpdateState');
+      if (!mounted || state == null) return;
+      setState(() => _updateState = state);
+      final status = '${state['status'] ?? ''}';
+      if (status == 'ready' || status == 'error') {
+        _updatePoll?.cancel();
+        // Hand over to the system installer as soon as the APK is complete.
+        if (status == 'ready') _installUpdate();
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _installUpdate() async {
+    try {
+      final res = await _settingsChannel.invokeMapMethod<String, dynamic>('installUpdate');
+      if (res?['needsPermission'] == true) {
+        _reportError(_t('Allow "Install unknown apps" for A, then tap Install again.'));
+      } else if (res?['error'] != null) {
+        _reportError('${res?['error']}');
+      }
+    } catch (e) {
+      _reportError('$e');
+    }
+  }
+
+  /// Persistent in-app notification for a pending update.
+  Widget _updateStrip() {
+    final info = _availableUpdate;
+    if (info == null) return const SizedBox.shrink();
+    final accent = _settings.accent;
+    final status = '${_updateState['status'] ?? 'available'}';
+    final progress = (_updateState['progress'] as num?)?.toInt() ?? 0;
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 6, 16, 2),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        color: _panel,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: accent.withValues(alpha: .35)),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.system_update_alt_rounded, color: accent, size: 18),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${_t('Update available')} · v${info['latest']}',
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                ),
+                if (status == 'downloading')
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4, right: 8),
+                    child: LinearProgressIndicator(
+                      value: progress > 0 ? progress / 100 : null,
+                      minHeight: 3,
+                      color: accent,
+                      backgroundColor: Colors.white10,
+                    ),
+                  ),
+                if (status == 'error')
+                  Text(
+                    '${_updateState['error'] ?? ''}',
+                    style: const TextStyle(fontSize: 11, color: Colors.redAccent),
+                  ),
+              ],
+            ),
+          ),
+          if (status == 'downloading')
+            Text('$progress%', style: TextStyle(fontSize: 11, color: accent))
+          else if (status == 'ready')
+            TextButton(onPressed: _installUpdate, child: Text(_t('Install')))
+          else
+            TextButton(onPressed: _downloadUpdate, child: Text(_t('Download'))),
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            onPressed: () => setState(() => _availableUpdate = null),
+            icon: const Icon(Icons.close_rounded, size: 16, color: Colors.white),
+          ),
+        ],
       ),
     );
   }
@@ -1044,7 +1227,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                   ? Center(
                       child: Text(
                         _t('Nothing here yet.'),
-                        style: const TextStyle(color: Colors.white54),
+                        style: const TextStyle(color: Colors.white),
                       ),
                     )
                   : ListView.builder(
@@ -1581,6 +1764,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
             Column(
             children: [
               if (current != null && _tab != 1) _island(current, playing),
+              _updateStrip(),
               Expanded(
                 // Only the visible tab is built: less RAM and no offstage
                 // rebuilds on every player tick.
@@ -1770,7 +1954,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               Text(
                 _t('YOUR MUSIC'),
                 style: TextStyle(
-                  color: Colors.white54,
+                  color: Colors.white,
                   fontSize: 11,
                   fontWeight: FontWeight.w700,
                   letterSpacing: 2,
@@ -1797,7 +1981,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               ),
               PopupMenuButton<int>(
                 tooltip: _t('Sort'),
-                icon: const Icon(Icons.sort_rounded, size: 19, color: Colors.white54),
+                icon: const Icon(Icons.sort_rounded, size: 19, color: Colors.white),
                 color: _panelHigh,
                 onSelected: (v) => _updateSettings(_settings.copyWith(sortMode: v)),
                 itemBuilder: (_) => [
@@ -1826,7 +2010,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
             controller: _search,
             onChanged: (_) => setState(() {}),
             decoration: InputDecoration(
-              prefixIcon: const Icon(Icons.search, color: Colors.white54),
+              prefixIcon: const Icon(Icons.search, color: Colors.white),
               suffixIcon: _search.text.isEmpty
                   ? null
                   : IconButton(
@@ -1873,7 +2057,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                         avatar: Icon(
                           _filter == 1 ? Icons.favorite : Icons.favorite_border,
                           size: 15,
-                          color: _filter == 1 ? accent : Colors.white60,
+                          color: _filter == 1 ? accent : Colors.white,
                         ),
                         label: Text('${_favorites.length}'),
                         selected: _filter == 1,
@@ -1887,7 +2071,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                         avatar: Icon(
                           Icons.history_rounded,
                           size: 15,
-                          color: _filter == 2 ? accent : Colors.white60,
+                          color: _filter == 2 ? accent : Colors.white,
                         ),
                         label: Text('${_t('Recent')} · ${_recent.length}'),
                         selected: _filter == 2,
@@ -1901,7 +2085,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                         avatar: Icon(
                           Icons.local_fire_department_rounded,
                           size: 15,
-                          color: _filter == 3 ? accent : Colors.white60,
+                          color: _filter == 3 ? accent : Colors.white,
                         ),
                         label: Text(_t('Top')),
                         selected: _filter == 3,
@@ -1980,15 +2164,15 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                               t.artist,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(color: Colors.white54, fontSize: 12),
+                              style: const TextStyle(color: Colors.white, fontSize: 12),
                             ),
                             if (t.qualityLabel.isNotEmpty)
                               Text(
                                 t.qualityLabel,
                                 maxLines: 1,
                                 style: TextStyle(
-                                  color: t.isHighQuality ? accent.withValues(alpha: .8) : Colors.white38,
-                                  fontSize: 10,
+                                  color: t.isHighQuality ? accent.withValues(alpha: .8) : Colors.white,
+                                  fontSize: 11,
                                   fontWeight: t.isHighQuality ? FontWeight.w700 : null,
                                 ),
                               ),
@@ -1999,7 +2183,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                           children: [
                             Text(
                               _time(t.durationMs),
-                              style: const TextStyle(color: Colors.white38, fontSize: 11),
+                              style: const TextStyle(color: Colors.white, fontSize: 11),
                             ),
                             IconButton(
                               visualDensity: VisualDensity.compact,
@@ -2008,7 +2192,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                               icon: Icon(
                                 fav ? Icons.favorite : Icons.favorite_border,
                                 size: 17,
-                                color: fav ? accent : Colors.white30,
+                                color: fav ? accent : Colors.white,
                               ),
                             ),
                           ],
@@ -2038,7 +2222,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(value, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
-          Text(label, style: const TextStyle(fontSize: 10, color: Colors.white54)),
+          Text(label, style: const TextStyle(fontSize: 11, color: Colors.white)),
         ],
       ),
     );
@@ -2070,7 +2254,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                     '${_t('Most played')}: $topTitle',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 11, color: Colors.white60),
+                    style: const TextStyle(fontSize: 11, color: Colors.white),
                   ),
                 ),
               ],
@@ -2097,7 +2281,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                 avatar: Icon(
                   _smartIcon(entry.key),
                   size: 14,
-                  color: entry.value.isEmpty ? Colors.white38 : accent,
+                  color: entry.value.isEmpty ? Colors.white : accent,
                 ),
                 label: Text(
                   '${entry.key} · ${entry.value.length}',
@@ -2167,7 +2351,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               Text(
                 _t('NOW PLAYING'),
                 style: TextStyle(
-                  color: Colors.white54,
+                  color: Colors.white,
                   fontSize: 11,
                   fontWeight: FontWeight.w700,
                   letterSpacing: 2,
@@ -2187,7 +2371,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                 icon: Icon(
                   Icons.album_rounded,
                   size: 19,
-                  color: _vinyl ? accent : Colors.white54,
+                  color: _vinyl ? accent : Colors.white,
                 ),
               ),
               IconButton(
@@ -2261,7 +2445,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                       current.artist,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: Colors.white60, fontSize: 14),
+                      style: const TextStyle(color: Colors.white, fontSize: 14),
                     ),
                   ],
                 ),
@@ -2271,7 +2455,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                 onPressed: () => _toggleFavorite(current),
                 icon: Icon(
                   favorite ? Icons.favorite : Icons.favorite_border,
-                  color: favorite ? accent : Colors.white54,
+                  color: favorite ? accent : Colors.white,
                 ),
               ),
             ],
@@ -2290,7 +2474,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                   child: Text(
                     current.qualityLabel,
                     style: TextStyle(
-                      color: current.isHighQuality ? accent : Colors.white54,
+                      color: current.isHighQuality ? accent : Colors.white,
                       fontSize: 11,
                       fontWeight: FontWeight.w600,
                     ),
@@ -2308,7 +2492,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                       'HQ',
                       style: TextStyle(
                         color: accent,
-                        fontSize: 10,
+                        fontSize: 11,
                         fontWeight: FontWeight.w800,
                         letterSpacing: 1,
                       ),
@@ -2335,9 +2519,9 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
             padding: const EdgeInsets.symmetric(horizontal: 8),
             child: Row(
               children: [
-                Text(_time(shown.toInt()), style: const TextStyle(color: Colors.white54, fontSize: 12)),
+                Text(_time(shown.toInt()), style: const TextStyle(color: Colors.white, fontSize: 12)),
                 const Spacer(),
-                Text(_time(duration), style: const TextStyle(color: Colors.white54, fontSize: 12)),
+                Text(_time(duration), style: const TextStyle(color: Colors.white, fontSize: 12)),
               ],
             ),
           ),
@@ -2353,7 +2537,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                 onPressed: () => _control('toggleShuffle'),
                 icon: Icon(
                   Icons.shuffle_rounded,
-                  color: shuffleEnabled ? accent : Colors.white60,
+                  color: shuffleEnabled ? accent : Colors.white,
                 ),
               ),
               IconButton(
@@ -2386,7 +2570,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                 onPressed: () => _control('cycleRepeat'),
                 icon: Icon(
                   repeatMode == 1 ? Icons.repeat_one_rounded : Icons.repeat_rounded,
-                  color: repeatMode == 0 ? Colors.white60 : accent,
+                  color: repeatMode == 0 ? Colors.white : accent,
                 ),
               ),
             ],
@@ -2443,7 +2627,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
 
   Widget _quickAction(IconData icon, String label, VoidCallback? onTap) => ActionChip(
     avatar: Icon(icon, size: 14),
-    label: Text(_t(label), style: const TextStyle(fontSize: 10)),
+    label: Text(_t(label), style: const TextStyle(fontSize: 11)),
     visualDensity: VisualDensity.compact,
     onPressed: onTap,
   );
@@ -2466,16 +2650,16 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
         children: [
           Row(
             children: [
-              const Icon(Icons.repeat_rounded, size: 16, color: Colors.white54),
+              const Icon(Icons.repeat_rounded, size: 16, color: Colors.white),
               const SizedBox(width: 7),
               Text(
                 _t('A-B LOOP'),
-                style: const TextStyle(color: Colors.white54, fontSize: 10, letterSpacing: 1.5, fontWeight: FontWeight.w700),
+                style: const TextStyle(color: Colors.white, fontSize: 11, letterSpacing: 1.5, fontWeight: FontWeight.w700),
               ),
               const Spacer(),
               Text(
                 active ? '${_time(a)} → ${_time(b)}' : _t('Off'),
-                style: TextStyle(color: active ? accent : Colors.white54, fontSize: 11, fontWeight: FontWeight.w700),
+                style: TextStyle(color: active ? accent : Colors.white, fontSize: 11, fontWeight: FontWeight.w700),
               ),
             ],
           ),
@@ -2603,7 +2787,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
       children: [
         SizedBox(
           width: 74,
-          child: Text(label, style: const TextStyle(color: Colors.white54, fontSize: 12)),
+          child: Text(label, style: const TextStyle(color: Colors.white, fontSize: 12)),
         ),
         Expanded(
           child: Text(value.isEmpty ? '—' : value, style: const TextStyle(fontSize: 12)),
@@ -2755,14 +2939,14 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     if (title.isEmpty) return const SizedBox.shrink();
     return Row(
       children: [
-        const Icon(Icons.skip_next_rounded, size: 14, color: Colors.white38),
+        const Icon(Icons.skip_next_rounded, size: 14, color: Colors.white),
         const SizedBox(width: 5),
         Expanded(
           child: Text(
             '${_t('Next')}: $title${artist.isEmpty ? '' : ' · $artist'}',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(color: Colors.white38, fontSize: 11),
+            style: const TextStyle(color: Colors.white, fontSize: 11),
           ),
         ),
       ],
@@ -2786,14 +2970,14 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
         children: [
           Row(
             children: [
-              const Icon(Icons.tune_rounded, size: 16, color: Colors.white54),
+              const Icon(Icons.tune_rounded, size: 16, color: Colors.white),
               const SizedBox(width: 7),
               Expanded(
                 child: Text(
                   _t('LOW END · 8D'),
                   style: TextStyle(
-                    color: Colors.white54,
-                    fontSize: 10,
+                    color: Colors.white,
+                    fontSize: 11,
                     letterSpacing: 1.5,
                     fontWeight: FontWeight.w700,
                   ),
@@ -2825,7 +3009,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                 avatar: Icon(
                   Icons.threed_rotation,
                   size: 15,
-                  color: spatial ? accent : Colors.white54,
+                  color: spatial ? accent : Colors.white,
                 ),
                 label: Text('8D'),
                 selected: spatial,
@@ -2838,7 +3022,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
           const SizedBox(height: 2),
           Text(
             _t('Bass and 8D run together; each keeps its own level.'),
-            style: TextStyle(color: Colors.white38, fontSize: 10),
+            style: TextStyle(color: Colors.white, fontSize: 11),
           ),
         ],
       ),
@@ -2877,14 +3061,14 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
         children: [
           Row(
             children: [
-              const Icon(Icons.bedtime_outlined, size: 16, color: Colors.white54),
+              const Icon(Icons.bedtime_outlined, size: 16, color: Colors.white),
               const SizedBox(width: 7),
               const Expanded(
                 child: Text(
                   'SLEEP TIMER',
                   style: TextStyle(
-                    color: Colors.white54,
-                    fontSize: 10,
+                    color: Colors.white,
+                    fontSize: 11,
                     letterSpacing: 1.5,
                     fontWeight: FontWeight.w700,
                   ),
@@ -2893,7 +3077,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               Text(
                 status,
                 style: TextStyle(
-                  color: active ? accent : Colors.white54,
+                  color: active ? accent : Colors.white,
                   fontSize: 11,
                   fontWeight: FontWeight.w700,
                 ),
@@ -2932,7 +3116,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
           const SizedBox(height: 4),
           Text(
             _t('Fades out over the last 10 seconds, then pauses.'),
-            style: TextStyle(color: Colors.white38, fontSize: 10),
+            style: TextStyle(color: Colors.white, fontSize: 11),
           ),
         ],
       ),
@@ -2978,7 +3162,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               _t('SOUND STUDIO'),
               style: TextStyle(
                 fontSize: 11,
-                color: Colors.white54,
+                color: Colors.white,
                 fontWeight: FontWeight.w700,
                 letterSpacing: 2,
               ),
@@ -2986,7 +3170,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
             const Spacer(),
             Text(
               'BASS ${(bass * 100).round()}% · ${spatial ? '8D ON' : '8D OFF'}',
-              style: TextStyle(color: accent, fontSize: 10, fontWeight: FontWeight.w700),
+              style: TextStyle(color: accent, fontSize: 11, fontWeight: FontWeight.w700),
             ),
           ],
         ),
@@ -3040,7 +3224,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                 Text(
                   processed ? 'B · ON' : 'A · RAW',
                   style: TextStyle(
-                    color: processed ? accent : Colors.white54,
+                    color: processed ? accent : Colors.white,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
@@ -3052,7 +3236,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
             ),
             Text(
               'A bypasses effects; B crossfades to native PCM processing.',
-              style: TextStyle(height: 1.4, color: Colors.white60, fontSize: 12),
+              style: TextStyle(height: 1.4, color: Colors.white, fontSize: 12),
             ),
           ],
         ),
@@ -3068,7 +3252,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
             ),
             Text(
               _t('Adds a 105 Hz low band with mud compensation and a matching presence lift, so the low end grows without swallowing vocals.'),
-              style: TextStyle(height: 1.4, color: Colors.white60, fontSize: 12),
+              style: TextStyle(height: 1.4, color: Colors.white, fontSize: 12),
             ),
             const SizedBox(height: 8),
             Slider(
@@ -3092,7 +3276,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               title: Text(_t('Mono bass')),
               subtitle: Text(
                 _t('Center the low end for tighter, cleaner bass'),
-                style: const TextStyle(fontSize: 11, color: Colors.white54),
+                style: const TextStyle(fontSize: 11, color: Colors.white),
               ),
               value: bassMono,
               onChanged: (v) => _setDsp({'bassMono': v, 'processed': true}),
@@ -3115,14 +3299,14 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
             ),
             Text(
               _t('Sub-bass adds a 50 Hz layer; the noise gate fades hiss between phrases. Neither changes the file.'),
-              style: TextStyle(height: 1.4, color: Colors.white60, fontSize: 12),
+              style: TextStyle(height: 1.4, color: Colors.white, fontSize: 12),
             ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: Text(_t('Karaoke · reduce vocals')),
               subtitle: Text(
                 _t('Cancels the centered voice while keeping the bass'),
-                style: const TextStyle(fontSize: 11, color: Colors.white54),
+                style: const TextStyle(fontSize: 11, color: Colors.white),
               ),
               value: karaoke,
               onChanged: (v) => _setDsp({'karaoke': v, 'processed': v || processed}),
@@ -3150,7 +3334,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
             ),
             Text(
               _t('Rotates the stereo image around the head with micro-delay, level panning and a short room reflection. Works together with bass.'),
-              style: TextStyle(height: 1.4, color: Colors.white60, fontSize: 12),
+              style: TextStyle(height: 1.4, color: Colors.white, fontSize: 12),
             ),
             const SizedBox(height: 10),
             _labeledSlider(_t('SPEED'), '${orbitSpeed.toStringAsFixed(2)}×', orbitSpeed, 0.25, 3, (v) => _setDsp({'orbitSpeed': v}), enabled: spatial),
@@ -3158,7 +3342,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
             const SizedBox(height: 4),
             Row(
               children: [
-                Text(_t('DIRECTION'), style: TextStyle(color: Colors.white54, fontSize: 10, letterSpacing: 1.4, fontWeight: FontWeight.w700)),
+                Text(_t('DIRECTION'), style: TextStyle(color: Colors.white, fontSize: 11, letterSpacing: 1.4, fontWeight: FontWeight.w700)),
                 const Spacer(),
                 SegmentedButton<int>(
                   segments: [
@@ -3191,14 +3375,14 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
             _cardHeader(Icons.auto_awesome_outlined, _t('CLARITY'), '${(clarity * 100).round()}%'),
             Text(
               _t('Vocal presence around 3.2 kHz plus a gentle mud cut under 260 Hz.'),
-              style: TextStyle(height: 1.4, color: Colors.white60, fontSize: 12),
+              style: TextStyle(height: 1.4, color: Colors.white, fontSize: 12),
             ),
             Slider(
               value: clarity,
               onChanged: (v) => _setDsp({'clarity': v}),
             ),
             const SizedBox(height: 4),
-            Text(_t('OUTPUT PROFILE'), style: TextStyle(color: Colors.white54, fontSize: 10, letterSpacing: 1.5, fontWeight: FontWeight.w700)),
+            Text(_t('OUTPUT PROFILE'), style: TextStyle(color: Colors.white, fontSize: 11, letterSpacing: 1.5, fontWeight: FontWeight.w700)),
             const SizedBox(height: 8),
             Wrap(
               spacing: 8,
@@ -3220,7 +3404,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
             const SizedBox(height: 4),
             Text(
               _t('The profile changes tone and room depth only; Android still picks the real output device.'),
-              style: TextStyle(color: Colors.white38, fontSize: 10, height: 1.4),
+              style: TextStyle(color: Colors.white, fontSize: 11, height: 1.4),
             ),
           ],
         ),
@@ -3259,7 +3443,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               title: Text(_t('96 kHz resampler')),
               subtitle: Text(
                 _t('SoX-style polyphase resampling for high-rate output'),
-                style: const TextStyle(fontSize: 11, color: Colors.white54),
+                style: const TextStyle(fontSize: 11, color: Colors.white),
               ),
               value: resample96k,
               onChanged: (v) => _setDsp({'resample96k': v}),
@@ -3269,14 +3453,14 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               title: Text(_t('Upmix to 7.1')),
               subtitle: Text(
                 _t('Matrix upmix: center, LFE, rear and side channels'),
-                style: const TextStyle(fontSize: 11, color: Colors.white54),
+                style: const TextStyle(fontSize: 11, color: Colors.white),
               ),
               value: upmix71,
               onChanged: (v) => _setDsp({'upmix71': v}),
             ),
             Text(
               _t('Format options apply when the next track starts.'),
-              style: const TextStyle(color: Colors.white38, fontSize: 10),
+              style: const TextStyle(color: Colors.white, fontSize: 11),
             ),
           ],
         ),
@@ -3288,7 +3472,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                 Expanded(
                   child: Text(
                     _t('PLAYBACK SPEED'),
-                    style: TextStyle(fontSize: 11, color: Colors.white54, letterSpacing: 1.4, fontWeight: FontWeight.w700),
+                    style: TextStyle(fontSize: 11, color: Colors.white, letterSpacing: 1.4, fontWeight: FontWeight.w700),
                   ),
                 ),
                 Text(
@@ -3308,7 +3492,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               title: Text(_t('Lock pitch'), style: TextStyle(fontSize: 13)),
               subtitle: Text(
                 _t('Preserve pitch while changing speed'),
-                style: TextStyle(fontSize: 11, color: Colors.white54),
+                style: TextStyle(fontSize: 11, color: Colors.white),
               ),
               value: lockPitch,
               onChanged: (v) => _setPlayback({'lockPitch': v}),
@@ -3329,7 +3513,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
           icon: const Icon(Icons.restart_alt_rounded, size: 18),
           label: Text(_t('Reset sound settings')),
           style: OutlinedButton.styleFrom(
-            foregroundColor: Colors.white70,
+            foregroundColor: Colors.white,
             side: const BorderSide(color: Colors.white24),
             padding: const EdgeInsets.symmetric(vertical: 12),
           ),
@@ -3363,7 +3547,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
       ),
       Text(
         _t('10-band graphic EQ with preamp, applied before the limiter.'),
-        style: const TextStyle(height: 1.4, color: Colors.white60, fontSize: 12),
+        style: const TextStyle(height: 1.4, color: Colors.white, fontSize: 12),
       ),
       const SizedBox(height: 6),
       Wrap(
@@ -3387,9 +3571,9 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
       const SizedBox(height: 4),
       Row(
         children: [
-          Text(_t('PREAMP'), style: const TextStyle(color: Colors.white54, fontSize: 10, letterSpacing: 1.4, fontWeight: FontWeight.w700)),
+          Text(_t('PREAMP'), style: const TextStyle(color: Colors.white, fontSize: 11, letterSpacing: 1.4, fontWeight: FontWeight.w700)),
           const Spacer(),
-          Text('${preamp.toStringAsFixed(1)} dB', style: const TextStyle(color: Colors.white60, fontSize: 11)),
+          Text('${preamp.toStringAsFixed(1)} dB', style: const TextStyle(color: Colors.white, fontSize: 11)),
         ],
       ),
       Slider(
@@ -3414,8 +3598,8 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                             ? '+${gains[i].round()}'
                             : '${gains[i].round()}',
                         style: TextStyle(
-                          color: gains[i] == 0 ? Colors.white38 : accent,
-                          fontSize: 10,
+                          color: gains[i] == 0 ? Colors.white : accent,
+                          fontSize: 11,
                           fontWeight: FontWeight.w700,
                         ),
                       ),
@@ -3438,7 +3622,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                           ),
                         ),
                       ),
-                      Text(_eqFrequencies[i], style: const TextStyle(color: Colors.white54, fontSize: 9)),
+                      Text(_eqFrequencies[i], style: const TextStyle(color: Colors.white, fontSize: 9)),
                     ],
                   ),
                 ),
@@ -3516,9 +3700,9 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     children: [
       Row(
         children: [
-          Text(label, style: const TextStyle(color: Colors.white54, fontSize: 10, letterSpacing: 1.4, fontWeight: FontWeight.w700)),
+          Text(label, style: const TextStyle(color: Colors.white, fontSize: 11, letterSpacing: 1.4, fontWeight: FontWeight.w700)),
           const Spacer(),
-          Text(value, style: const TextStyle(color: Colors.white60, fontSize: 11)),
+          Text(value, style: const TextStyle(color: Colors.white, fontSize: 11)),
         ],
       ),
       Slider(
@@ -3554,7 +3738,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
           _t('SETTINGS'),
           style: TextStyle(
             fontSize: 11,
-            color: Colors.white54,
+            color: Colors.white,
             fontWeight: FontWeight.w700,
             letterSpacing: 2,
           ),
@@ -3565,7 +3749,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
             _cardHeader(Icons.palette_outlined, _t('THEME'), AppSettings.accentNames[_settings.accentIndex.clamp(0, AppSettings.accentNames.length - 1)]),
             Text(
               _t('Black base with an accent blend. Pick a color and how strongly it tints the background.'),
-              style: TextStyle(height: 1.4, color: Colors.white60, fontSize: 12),
+              style: TextStyle(height: 1.4, color: Colors.white, fontSize: 12),
             ),
             const SizedBox(height: 12),
             Wrap(
@@ -3623,7 +3807,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
             const SizedBox(height: 6),
             Row(
               children: [
-                Text(_t('TEXT SIZE'), style: const TextStyle(color: Colors.white54, fontSize: 10, letterSpacing: 1.4, fontWeight: FontWeight.w700)),
+                Text(_t('TEXT SIZE'), style: const TextStyle(color: Colors.white, fontSize: 11, letterSpacing: 1.4, fontWeight: FontWeight.w700)),
                 const Spacer(),
                 SegmentedButton<double>(
                   segments: const [
@@ -3646,7 +3830,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               title: Text(_t('TV layout'), style: const TextStyle(fontSize: 13)),
               subtitle: Text(
                 _t('Big buttons and remote-friendly navigation'),
-                style: const TextStyle(fontSize: 11, color: Colors.white54),
+                style: const TextStyle(fontSize: 11, color: Colors.white),
               ),
               value: _tvOverride ?? _isTv,
               onChanged: (v) => setState(() => _tvOverride = v),
@@ -3656,7 +3840,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               title: Text(_t('Pure OLED black'), style: TextStyle(fontSize: 13)),
               subtitle: Text(
                 _t('No gradient tint; saves power on OLED screens'),
-                style: TextStyle(fontSize: 11, color: Colors.white54),
+                style: TextStyle(fontSize: 11, color: Colors.white),
               ),
               value: _settings.pureBlack,
               onChanged: (v) => _updateSettings(_settings.copyWith(pureBlack: v)),
@@ -3666,7 +3850,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               title: Text(_t('Mood theme'), style: const TextStyle(fontSize: 13)),
               subtitle: Text(
                 _t('Colors the playing screen from the album art'),
-                style: const TextStyle(fontSize: 11, color: Colors.white54),
+                style: const TextStyle(fontSize: 11, color: Colors.white),
               ),
               value: _settings.moodTheme,
               onChanged: (v) => _updateSettings(_settings.copyWith(moodTheme: v)),
@@ -3725,7 +3909,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               title: Text(_t('Include videos (audio only)'), style: const TextStyle(fontSize: 13)),
               subtitle: Text(
                 _t('Lists video files and plays only their audio'),
-                style: const TextStyle(fontSize: 11, color: Colors.white54),
+                style: const TextStyle(fontSize: 11, color: Colors.white),
               ),
               value: _settings.includeVideos,
               onChanged: (v) {
@@ -3737,8 +3921,8 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               contentPadding: EdgeInsets.zero,
               dense: true,
               title: Text(_t('Default sort'), style: TextStyle(fontSize: 13)),
-              subtitle: Text(_sortNames[_settings.sortMode], style: const TextStyle(fontSize: 11, color: Colors.white54)),
-              trailing: const Icon(Icons.sort_rounded, size: 18, color: Colors.white54),
+              subtitle: Text(_sortNames[_settings.sortMode], style: const TextStyle(fontSize: 11, color: Colors.white)),
+              trailing: const Icon(Icons.sort_rounded, size: 18, color: Colors.white),
               onTap: () => _updateSettings(
                 _settings.copyWith(sortMode: (_settings.sortMode + 1) % _sortNames.length),
               ),
@@ -3747,8 +3931,8 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               contentPadding: EdgeInsets.zero,
               dense: true,
               title: Text(_t('Favorites'), style: TextStyle(fontSize: 13)),
-              subtitle: Text('${_favorites.length} ${_t('saved')}', style: const TextStyle(fontSize: 11, color: Colors.white54)),
-              trailing: const Icon(Icons.favorite_border, size: 18, color: Colors.white54),
+              subtitle: Text('${_favorites.length} ${_t('saved')}', style: const TextStyle(fontSize: 11, color: Colors.white)),
+              trailing: const Icon(Icons.favorite_border, size: 18, color: Colors.white),
               onTap: () => setState(() {
                 _filter = 1;
                 _tab = 0;
@@ -3762,7 +3946,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                     onPressed: () => _loadLibrary(force: true),
                     icon: const Icon(Icons.refresh_rounded, size: 17),
                     label: Text(_t('Rescan')),
-                    style: OutlinedButton.styleFrom(foregroundColor: Colors.white70, side: const BorderSide(color: Colors.white24)),
+                    style: OutlinedButton.styleFrom(foregroundColor: Colors.white, side: const BorderSide(color: Colors.white24)),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -3771,7 +3955,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                     onPressed: () => _exportM3u(),
                     icon: const Icon(Icons.playlist_add_check_rounded, size: 17),
                     label: Text(_t('Export M3U')),
-                    style: OutlinedButton.styleFrom(foregroundColor: Colors.white70, side: const BorderSide(color: Colors.white24)),
+                    style: OutlinedButton.styleFrom(foregroundColor: Colors.white, side: const BorderSide(color: Colors.white24)),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -3782,7 +3966,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                         : () => _updateSettings(_settings.copyWith(favorites: <String>{})),
                     icon: const Icon(Icons.favorite_border, size: 17),
                     label: Text(_t('Clear favorites')),
-                    style: OutlinedButton.styleFrom(foregroundColor: Colors.white70, side: const BorderSide(color: Colors.white24)),
+                    style: OutlinedButton.styleFrom(foregroundColor: Colors.white, side: const BorderSide(color: Colors.white24)),
                   ),
                 ),
               ],
@@ -3809,7 +3993,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
             if (_streams.isEmpty)
               Text(
                 _t('Add a stream URL to play online radio.'),
-                style: const TextStyle(color: Colors.white54, fontSize: 12, height: 1.4),
+                style: const TextStyle(color: Colors.white, fontSize: 12, height: 1.4),
               ),
             for (var i = 0; i < _streams.length; i++)
               ListTile(
@@ -3844,7 +4028,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               title: Text(_t('Floating music island'), style: const TextStyle(fontSize: 13)),
               subtitle: Text(
                 _t('Floating player over other apps while music plays'),
-                style: const TextStyle(fontSize: 11, color: Colors.white54),
+                style: const TextStyle(fontSize: 11, color: Colors.white),
               ),
               value: _islandSettings.enabled,
               onChanged: _setIslandEnabled,
@@ -3852,20 +4036,20 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
             ListTile(
               contentPadding: EdgeInsets.zero,
               dense: true,
-              leading: const Icon(Icons.tune_rounded, size: 18, color: Colors.white54),
+              leading: const Icon(Icons.tune_rounded, size: 18, color: Colors.white),
               title: Text(_t('Customize island'), style: const TextStyle(fontSize: 13)),
               subtitle: Text(
                 _islandSettings.activeTheme.isEmpty
                     ? _t('Colors, size, position and animations')
                     : _islandSettings.activeTheme,
-                style: const TextStyle(fontSize: 11, color: Colors.white54),
+                style: const TextStyle(fontSize: 11, color: Colors.white),
               ),
-              trailing: const Icon(Icons.chevron_right_rounded, size: 18, color: Colors.white54),
+              trailing: const Icon(Icons.chevron_right_rounded, size: 18, color: Colors.white),
               onTap: _openIslandStudio,
             ),
             Text(
               _t('The island is a view layer over the same playback session; it never creates a second player.'),
-              style: const TextStyle(fontSize: 11, color: Colors.white54, height: 1.4),
+              style: const TextStyle(fontSize: 11, color: Colors.white, height: 1.4),
             ),
           ],
         ),
@@ -3898,14 +4082,14 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               title: Text(_t('Adaptive performance'), style: const TextStyle(fontSize: 13)),
               subtitle: Text(
                 _t('Falls back to battery saver on system power save or low battery'),
-                style: const TextStyle(fontSize: 11, color: Colors.white54),
+                style: const TextStyle(fontSize: 11, color: Colors.white),
               ),
               value: _settings.adaptivePerformance,
               onChanged: (v) => _updateSettings(_settings.copyWith(adaptivePerformance: v)),
             ),
             Text(
               _t('Battery saver slows UI polling and stops spectrum analysis; audio quality is unchanged.'),
-              style: const TextStyle(color: Colors.white54, fontSize: 11, height: 1.4),
+              style: const TextStyle(color: Colors.white, fontSize: 11, height: 1.4),
             ),
           ],
         ),
@@ -3928,7 +4112,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               title: Text(_t('Auto play on headset connect'), style: const TextStyle(fontSize: 13)),
               subtitle: Text(
                 _t('Starts music when Bluetooth or wired headphones connect'),
-                style: const TextStyle(fontSize: 11, color: Colors.white54),
+                style: const TextStyle(fontSize: 11, color: Colors.white),
               ),
               value: _settings.headsetAutoPlay,
               onChanged: (v) => _updateSettings(_settings.copyWith(headsetAutoPlay: v)),
@@ -3938,7 +4122,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               title: Text(_t('Start on boot'), style: const TextStyle(fontSize: 13)),
               subtitle: Text(
                 _t('Resume the last queue when the device boots'),
-                style: const TextStyle(fontSize: 11, color: Colors.white54),
+                style: const TextStyle(fontSize: 11, color: Colors.white),
               ),
               value: _settings.startOnBoot,
               onChanged: (v) => _updateSettings(_settings.copyWith(startOnBoot: v)),
@@ -3948,7 +4132,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               title: Text(_t('Haptic bass'), style: const TextStyle(fontSize: 13)),
               subtitle: Text(
                 _t('Vibration follows the bass line'),
-                style: const TextStyle(fontSize: 11, color: Colors.white54),
+                style: const TextStyle(fontSize: 11, color: Colors.white),
               ),
               value: _settings.hapticBass,
               onChanged: (v) => _updateSettings(_settings.copyWith(hapticBass: v)),
@@ -3956,11 +4140,11 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
             ListTile(
               contentPadding: EdgeInsets.zero,
               dense: true,
-              leading: const Icon(Icons.wifi_tethering_rounded, size: 18, color: Colors.white54),
+              leading: const Icon(Icons.wifi_tethering_rounded, size: 18, color: Colors.white),
               title: Text(_t('Wi-Fi remote'), style: const TextStyle(fontSize: 13)),
               subtitle: Text(
                 '${_state['remoteUrl'] ?? _t('Starts with the app on the same Wi-Fi')}',
-                style: const TextStyle(fontSize: 11, color: Colors.white54),
+                style: const TextStyle(fontSize: 11, color: Colors.white),
               ),
               trailing: _state['remoteUrl'] == null
                   ? null
@@ -3969,19 +4153,19 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                       onPressed: () => Clipboard.setData(
                         ClipboardData(text: '${_state['remoteUrl']}'),
                       ),
-                      icon: const Icon(Icons.copy_rounded, size: 16, color: Colors.white54),
+                      icon: const Icon(Icons.copy_rounded, size: 16, color: Colors.white),
                     ),
             ),
             ListTile(
               contentPadding: EdgeInsets.zero,
               dense: true,
-              leading: const Icon(Icons.battery_saver_outlined, size: 18, color: Colors.white54),
+              leading: const Icon(Icons.battery_saver_outlined, size: 18, color: Colors.white),
               title: Text(_t('Battery optimization'), style: const TextStyle(fontSize: 13)),
               subtitle: Text(
                 _settings.ignoringBatteryOptimizations
                     ? _t('Exempt: Android is not restricting background playback')
                     : _t('Optimized: Android may pause playback in the background'),
-                style: const TextStyle(fontSize: 11, color: Colors.white54),
+                style: const TextStyle(fontSize: 11, color: Colors.white),
               ),
               trailing: TextButton(
                 onPressed: () async {
@@ -4006,13 +4190,13 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
             ListTile(
               contentPadding: EdgeInsets.zero,
               dense: true,
-              leading: const Icon(Icons.notifications_active_outlined, size: 18, color: Colors.white54),
+              leading: const Icon(Icons.notifications_active_outlined, size: 18, color: Colors.white),
               title: Text(_t('Playback notifications'), style: const TextStyle(fontSize: 13)),
               subtitle: Text(
                 _settings.notificationsEnabled
                     ? _t('Allowed: lock-screen and notification controls are visible')
                     : _t('Blocked: allow notifications to control playback from the shade'),
-                style: const TextStyle(fontSize: 11, color: Colors.white54),
+                style: const TextStyle(fontSize: 11, color: Colors.white),
               ),
               trailing: TextButton(
                 onPressed: () async {
@@ -4026,13 +4210,13 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
             ListTile(
               contentPadding: EdgeInsets.zero,
               dense: true,
-              leading: const Icon(Icons.picture_in_picture_alt_outlined, size: 18, color: Colors.white54),
+              leading: const Icon(Icons.picture_in_picture_alt_outlined, size: 18, color: Colors.white),
               title: Text(_t('Floating controls (overlay)'), style: const TextStyle(fontSize: 13)),
               subtitle: Text(
                 _settings.overlayPermission
                     ? _t('Allowed: the floating music island can be shown')
                     : _t('Not allowed: enable it only if you want floating controls'),
-                style: const TextStyle(fontSize: 11, color: Colors.white54),
+                style: const TextStyle(fontSize: 11, color: Colors.white),
               ),
               trailing: TextButton(
                 onPressed: () async {
@@ -4046,19 +4230,19 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
             ListTile(
               contentPadding: EdgeInsets.zero,
               dense: true,
-              leading: const Icon(Icons.graphic_eq_rounded, size: 18, color: Colors.white54),
+              leading: const Icon(Icons.graphic_eq_rounded, size: 18, color: Colors.white),
               title: Text(_t('Media service'), style: const TextStyle(fontSize: 13)),
               subtitle: Text(
                 _state['isReady'] == true || _state['hasQueue'] == true
                     ? _t('Active: playback can continue in the background')
                     : _t('Idle: start a song to keep the session in the background'),
-                style: const TextStyle(fontSize: 11, color: Colors.white54),
+                style: const TextStyle(fontSize: 11, color: Colors.white),
               ),
             ),
             const SizedBox(height: 6),
             Text(
               _t('On Xiaomi/Redmi (MIUI/HyperOS): enable Autostart and set Battery saver to "No restrictions" for A.'),
-              style: const TextStyle(fontSize: 11, color: Colors.white54, height: 1.4),
+              style: const TextStyle(fontSize: 11, color: Colors.white, height: 1.4),
             ),
             TextButton.icon(
               onPressed: () async {
@@ -4074,21 +4258,79 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
         const SizedBox(height: 12),
         _card(
           children: [
+            _cardHeader(Icons.system_update_alt_rounded, _t('UPDATES'), 'v$_appVersion'),
+            Text(
+              '${_t('Current version')}: v$_appVersion',
+              style: const TextStyle(fontSize: 12, color: Colors.white),
+            ),
+            if (_availableUpdate != null)
+              Text(
+                '${_t('Latest version')}: v${_availableUpdate!['latest']}',
+                style: TextStyle(fontSize: 12, color: accent),
+              ),
+            if ('${_updateState['status'] ?? ''}' == 'downloading')
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: LinearProgressIndicator(
+                  value: ((_updateState['progress'] as num?)?.toInt() ?? 0) > 0
+                      ? ((_updateState['progress'] as num).toInt() / 100)
+                      : null,
+                  minHeight: 4,
+                  color: accent,
+                  backgroundColor: Colors.white10,
+                ),
+              ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: _showUpdateCheck,
+                  icon: const Icon(Icons.refresh_rounded, size: 16),
+                  label: Text(_t('Check for updates')),
+                ),
+                if (_availableUpdate != null)
+                  if ('${_updateState['status'] ?? ''}' == 'ready')
+                    FilledButton.icon(
+                      onPressed: _installUpdate,
+                      icon: const Icon(Icons.install_mobile_rounded, size: 16),
+                      label: Text(_t('Install')),
+                    )
+                  else
+                    FilledButton.icon(
+                      onPressed: '${_updateState['status'] ?? ''}' == 'downloading'
+                          ? null
+                          : _downloadUpdate,
+                      icon: const Icon(Icons.download_rounded, size: 16),
+                      label: Text(_t('Download')),
+                    ),
+              ],
+            ),
+            Text(
+              _t('Updates download inside the app and open the system installer; Android asks for your confirmation.'),
+              style: const TextStyle(fontSize: 11, color: Colors.white, height: 1.4),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        _card(
+          children: [
             _cardHeader(Icons.info_outline, _t('ABOUT'), 'v$_appVersion'),
             Text(
               'A · offline music player with native Media3 playback and real-time DSP.',
-              style: TextStyle(height: 1.4, color: Colors.white60, fontSize: 12),
+              style: TextStyle(height: 1.4, color: Colors.white, fontSize: 12),
             ),
             ListTile(
               contentPadding: EdgeInsets.zero,
               dense: true,
-              leading: const Icon(Icons.system_update_alt_rounded, size: 18, color: Colors.white54),
+              leading: const Icon(Icons.system_update_alt_rounded, size: 18, color: Colors.white),
               title: Text(_t('Check updates'), style: const TextStyle(fontSize: 13)),
               subtitle: Text(
                 'v$_appVersion · ${_t('Latest release on GitHub')}',
-                style: const TextStyle(fontSize: 11, color: Colors.white54),
+                style: const TextStyle(fontSize: 11, color: Colors.white),
               ),
-              trailing: const Icon(Icons.open_in_new_rounded, size: 15, color: Colors.white54),
+              trailing: const Icon(Icons.open_in_new_rounded, size: 15, color: Colors.white),
               onTap: _showUpdateCheck,
             ),
             const SizedBox(height: 10),
@@ -4103,7 +4345,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                     },
                     icon: const Icon(Icons.code_rounded, size: 17),
                     label: Text(_t('GitHub')),
-                    style: OutlinedButton.styleFrom(foregroundColor: Colors.white70, side: const BorderSide(color: Colors.white24)),
+                    style: OutlinedButton.styleFrom(foregroundColor: Colors.white, side: const BorderSide(color: Colors.white24)),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -4119,7 +4361,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                     },
                     icon: const Icon(Icons.share_rounded, size: 17),
                     label: Text(_t('Share')),
-                    style: OutlinedButton.styleFrom(foregroundColor: Colors.white70, side: const BorderSide(color: Colors.white24)),
+                    style: OutlinedButton.styleFrom(foregroundColor: Colors.white, side: const BorderSide(color: Colors.white24)),
                   ),
                 ),
               ],
@@ -4132,7 +4374,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                     onPressed: _exportBackup,
                     icon: const Icon(Icons.backup_outlined, size: 17),
                     label: Text(_t('Backup')),
-                    style: OutlinedButton.styleFrom(foregroundColor: Colors.white70, side: const BorderSide(color: Colors.white24)),
+                    style: OutlinedButton.styleFrom(foregroundColor: Colors.white, side: const BorderSide(color: Colors.white24)),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -4141,7 +4383,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                     onPressed: _importBackup,
                     icon: const Icon(Icons.restore_rounded, size: 17),
                     label: Text(_t('Restore')),
-                    style: OutlinedButton.styleFrom(foregroundColor: Colors.white70, side: const BorderSide(color: Colors.white24)),
+                    style: OutlinedButton.styleFrom(foregroundColor: Colors.white, side: const BorderSide(color: Colors.white24)),
                   ),
                 ),
               ],
@@ -4163,7 +4405,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(_t('Developer'), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
-                      const Text('AhmedFathy', style: TextStyle(fontSize: 11, color: Colors.white54)),
+                      const Text('AhmedFathy', style: TextStyle(fontSize: 11, color: Colors.white)),
                     ],
                   ),
                 ),
@@ -4182,7 +4424,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
             const SizedBox(height: 6),
             Text(
               'Package com.a.musicplayer · signed with the same release key across updates.',
-              style: TextStyle(color: Colors.white38, fontSize: 10, height: 1.4),
+              style: TextStyle(color: Colors.white, fontSize: 11, height: 1.4),
             ),
           ],
         ),
@@ -4287,7 +4529,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                           t.artist,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 11, color: Colors.white54),
+                          style: const TextStyle(fontSize: 11, color: Colors.white),
                         ),
                       ],
                     ),
@@ -4322,12 +4564,12 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 46, color: Colors.white24),
+          Icon(icon, size: 46, color: Colors.white),
           const SizedBox(height: 15),
           Text(
             message,
             textAlign: TextAlign.center,
-            style: const TextStyle(color: Colors.white54, height: 1.45),
+            style: const TextStyle(color: Colors.white, height: 1.45),
           ),
         ],
       ),
@@ -4351,7 +4593,7 @@ class _SettingRow extends StatelessWidget {
     child: Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Icon(icon, size: 18, color: Colors.white54),
+        Icon(icon, size: 18, color: Colors.white),
         const SizedBox(width: 10),
         Expanded(
           child: Column(
@@ -4359,7 +4601,7 @@ class _SettingRow extends StatelessWidget {
             children: [
               Text(title, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
               const SizedBox(height: 2),
-              Text(subtitle, style: const TextStyle(fontSize: 11, color: Colors.white54, height: 1.4)),
+              Text(subtitle, style: const TextStyle(fontSize: 11, color: Colors.white, height: 1.4)),
             ],
           ),
         ),
@@ -4396,7 +4638,7 @@ class _Artwork extends StatelessWidget {
           ),
           child: Icon(
             Icons.music_note_rounded,
-            color: active ? accent : Colors.white38,
+            color: active ? accent : Colors.white,
             size: size * .55,
           ),
         );
@@ -4812,6 +5054,22 @@ const _arabic = <String, String>{
   'Bars': 'أعمدة',
   'Mirrored': 'متناظر',
   'Dots': 'نقاط',
+  // In-app updates (2.0.0)
+  'UPDATES': 'التحديثات',
+  'Current version': 'الإصدار الحالي',
+  'Latest version': 'أحدث إصدار',
+  'Install': 'تثبيت',
+  'Check for updates': 'التحقق من التحديثات',
+  'No APK is attached to this release.': 'لا يوجد ملف APK مرفق بهذا الإصدار.',
+  'Allow "Install unknown apps" for A, then tap Install again.':
+      'اسمح بـ«تثبيت تطبيقات غير معروفة» لتطبيق A ثم اضغط «تثبيت» مرة أخرى.',
+  'Updates download inside the app and open the system installer; Android asks for your confirmation.':
+      'تُنزَّل التحديثات داخل التطبيق ثم تُفتح مثبّت النظام؛ وسيطلب أندرويد تأكيدك.',
+  // First-run welcome
+  'Welcome to A': 'أهلًا بك في A',
+  'Thanks for downloading the app': 'شكرًا لتنزيلك التطبيق ❤',
+  'Music without ads, account or internet.': 'موسيقى بلا إعلانات، بلا حساب، وبلا إنترنت.',
+  "Let's start": 'يلا نبدأ',
   // Remaining UI literals (full Arabic coverage)
   'Rescan library': 'إعادة فحص المكتبة',
   'Shuffle all': 'تشغيل عشوائي للكل',
@@ -4972,7 +5230,7 @@ class _QueueSheetState extends State<_QueueSheet> {
                 style: const TextStyle(fontWeight: FontWeight.w800, letterSpacing: 1.2),
               ),
               const SizedBox(width: 8),
-              Text('${_items.length}', style: const TextStyle(color: Colors.white38, fontSize: 12)),
+              Text('${_items.length}', style: const TextStyle(color: Colors.white, fontSize: 12)),
               const Spacer(),
               IconButton(
                 onPressed: _load,
@@ -4989,7 +5247,7 @@ class _QueueSheetState extends State<_QueueSheet> {
               ? Center(
                   child: Text(
                     t('Empty queue.'),
-                    style: const TextStyle(color: Colors.white54),
+                    style: const TextStyle(color: Colors.white),
                   ),
                 )
               : ReorderableListView.builder(
@@ -5005,7 +5263,7 @@ class _QueueSheetState extends State<_QueueSheet> {
                       onTap: () => _jump(i),
                       leading: ReorderableDragStartListener(
                         index: i,
-                        child: const Icon(Icons.drag_handle_rounded, color: Colors.white38),
+                        child: const Icon(Icons.drag_handle_rounded, color: Colors.white),
                       ),
                       title: Text(
                         entry.data['title']?.toString() ?? '',
@@ -5021,11 +5279,11 @@ class _QueueSheetState extends State<_QueueSheet> {
                         entry.data['artist']?.toString() ?? '',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: Colors.white54, fontSize: 12),
+                        style: const TextStyle(color: Colors.white, fontSize: 12),
                       ),
                       trailing: IconButton(
                         onPressed: () => _remove(i),
-                        icon: const Icon(Icons.close_rounded, size: 18, color: Colors.white38),
+                        icon: const Icon(Icons.close_rounded, size: 18, color: Colors.white),
                         visualDensity: VisualDensity.compact,
                       ),
                     );
@@ -5424,7 +5682,7 @@ class _LyricsSheetState extends State<_LyricsSheet> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(widget.track.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
-                    Text(widget.track.artist, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white54, fontSize: 12)),
+                    Text(widget.track.artist, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 12)),
                   ],
                 ),
               ),
@@ -5464,12 +5722,12 @@ class _LyricsSheetState extends State<_LyricsSheet> {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Icon(Icons.lyrics_outlined, size: 46, color: Colors.white24),
+                        const Icon(Icons.lyrics_outlined, size: 46, color: Colors.white),
                         const SizedBox(height: 12),
                         Text(
                           _triedOnline ? t('No lyrics found.') : t('No lyrics next to this track.'),
                           textAlign: TextAlign.center,
-                          style: const TextStyle(color: Colors.white54),
+                          style: const TextStyle(color: Colors.white),
                         ),
                         const SizedBox(height: 12),
                         FilledButton.icon(
@@ -5498,7 +5756,7 @@ class _LyricsSheetState extends State<_LyricsSheet> {
                           fontSize: active ? _fontSize * 1.12 : _fontSize,
                           height: 1.35,
                           fontWeight: active ? FontWeight.w800 : FontWeight.w500,
-                          color: active ? accent : Colors.white38,
+                          color: active ? accent : Colors.white,
                         ),
                         child: Text(
                           line.text.isEmpty ? '♪' : line.text,
@@ -5514,7 +5772,7 @@ class _LyricsSheetState extends State<_LyricsSheet> {
             padding: const EdgeInsets.only(bottom: 8),
             child: Text(
               _online ? t('Lyrics from the internet') : t('Lyrics from the file'),
-              style: const TextStyle(color: Colors.white24, fontSize: 10),
+              style: const TextStyle(color: Colors.white, fontSize: 11),
             ),
           ),
       ],
@@ -5975,7 +6233,7 @@ class _IslandStudioState extends State<_IslandStudio> {
                     leading: Icon(
                       Icons.palette_outlined,
                       size: 16,
-                      color: _activeTheme == name ? _accent : Colors.white54,
+                      color: _activeTheme == name ? _accent : Colors.white,
                     ),
                     title: Text(name, style: const TextStyle(fontSize: 12)),
                     onTap: () => _applyTheme(
@@ -6133,7 +6391,7 @@ class _IslandStudioState extends State<_IslandStudio> {
     padding: const EdgeInsets.fromLTRB(14, 6, 14, 4),
     child: Text(
       text,
-      style: const TextStyle(fontSize: 11, color: Colors.white54),
+      style: const TextStyle(fontSize: 11, color: Colors.white),
     ),
   );
 
@@ -6183,7 +6441,7 @@ class _IslandStudioState extends State<_IslandStudio> {
             Expanded(
               child: Text(
                 label,
-                style: const TextStyle(fontSize: 12, color: Colors.white70),
+                style: const TextStyle(fontSize: 12, color: Colors.white),
               ),
             ),
             Text(
@@ -6394,7 +6652,7 @@ class _AssistantSheetState extends State<_AssistantSheet> {
                       child: Text(
                         _t('Ask me to play something, shuffle, skip, change bass or set a sleep timer. I work fully offline on your library.'),
                         textAlign: TextAlign.center,
-                        style: const TextStyle(color: Colors.white54, fontSize: 12, height: 1.5),
+                        style: const TextStyle(color: Colors.white, fontSize: 12, height: 1.5),
                       ),
                     ),
                   )
@@ -6419,7 +6677,7 @@ class _AssistantSheetState extends State<_AssistantSheet> {
                             const SizedBox(height: 2),
                             Text(
                               entry.value,
-                              style: const TextStyle(color: Colors.white70, fontSize: 12),
+                              style: const TextStyle(color: Colors.white, fontSize: 12),
                             ),
                           ],
                         ),
@@ -6437,7 +6695,7 @@ class _AssistantSheetState extends State<_AssistantSheet> {
                   Padding(
                     padding: const EdgeInsets.only(right: 6),
                     child: ActionChip(
-                      label: Text(q.trim(), style: const TextStyle(fontSize: 10)),
+                      label: Text(q.trim(), style: const TextStyle(fontSize: 11)),
                       visualDensity: VisualDensity.compact,
                       onPressed: () => _send(q),
                     ),
@@ -6475,6 +6733,143 @@ class _AssistantSheetState extends State<_AssistantSheet> {
                     icon: Icon(Icons.send_rounded, color: widget.accent, size: 20),
                   ),
                 ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// First-run welcome
+// ---------------------------------------------------------------------------
+
+/// Thank-you screen shown once after the first install, with a soft reveal,
+/// a glowing logo and floating music notes.
+class _WelcomeOverlay extends StatefulWidget {
+  const _WelcomeOverlay({
+    required this.accent,
+    required this.tr,
+    required this.onDone,
+  });
+  final Color accent;
+  final String Function(String) tr;
+  final VoidCallback onDone;
+
+  @override
+  State<_WelcomeOverlay> createState() => _WelcomeOverlayState();
+}
+
+class _WelcomeOverlayState extends State<_WelcomeOverlay>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 2200),
+  )..forward();
+
+  String _t(String en) => widget.tr(en);
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: AnimatedBuilder(
+        animation: _c,
+        builder: (context, _) {
+          final v = _c.value.clamp(0.0, 1.0);
+          final fade = Curves.easeOutCubic.transform(v.clamp(0.0, 0.6) / 0.6);
+          final pop = Curves.elasticOut.transform(v.clamp(0.0, 0.8) / 0.8);
+          return Opacity(
+            opacity: fade,
+            child: Transform.scale(
+              scale: 0.86 + 0.14 * pop,
+              child: _card(v),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _card(double v) {
+    final accent = widget.accent;
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 28),
+      padding: const EdgeInsets.fromLTRB(22, 26, 22, 22),
+      decoration: BoxDecoration(
+        color: const Color(0xFF0B0B0D),
+        borderRadius: BorderRadius.circular(28),
+        border: Border.all(color: accent.withValues(alpha: .5)),
+        boxShadow: [
+          BoxShadow(
+            color: accent.withValues(alpha: .18 + .14 * (0.5 + 0.5 * sin(v * 6))),
+            blurRadius: 36,
+            spreadRadius: 4,
+          ),
+        ],
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox(
+            height: 150,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                for (var i = 0; i < 6; i++)
+                  Positioned(
+                    left: 10.0 + i * 44,
+                    bottom: 20 + 120 * ((v * 0.9 + i * 0.17) % 1.0),
+                    child: Opacity(
+                      opacity: (1 - ((v * 0.9 + i * 0.17) % 1.0)) * .65,
+                      child: Icon(
+                        Icons.music_note_rounded,
+                        size: 14 + (i % 3) * 5,
+                        color: accent,
+                      ),
+                    ),
+                  ),
+                const _Logo(size: 78, glow: true),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            _t('Welcome to A'),
+            style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            _t('Thanks for downloading the app'),
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 15, height: 1.5, color: Colors.white),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            _t('Music without ads, account or internet.'),
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 12, height: 1.5, color: Colors.white),
+          ),
+          const SizedBox(height: 22),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: accent,
+                foregroundColor: Colors.black,
+                padding: const EdgeInsets.symmetric(vertical: 14),
+              ),
+              onPressed: widget.onDone,
+              child: Text(
+                _t("Let's start"),
+                style: const TextStyle(fontWeight: FontWeight.w800),
               ),
             ),
           ),
