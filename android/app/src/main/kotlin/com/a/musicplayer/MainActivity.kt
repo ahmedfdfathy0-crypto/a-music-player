@@ -191,24 +191,6 @@ class MainActivity : FlutterActivity() {
                     PlaybackService.instance?.clearQueue()
                     result.success(null)
                 }
-                "checkForUpdates" -> Thread {
-                    val info = UpdateManager.checkForUpdate(this)
-                    runOnUiThread { result.success(info) }
-                }.start()
-                "downloadUpdate" -> {
-                    val args = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
-                    val url = args["url"] as? String
-                    val version = args["version"] as? String ?: ""
-                    if (url.isNullOrBlank()) {
-                        result.error("BAD_ARGUMENT", "Missing APK URL.", null)
-                    } else {
-                        UpdateManager.startDownload(this, url, version)
-                        result.success(UpdateManager.currentState())
-                    }
-                }
-                "getUpdateState" -> result.success(UpdateManager.currentState())
-                "installUpdate" -> result.success(UpdateManager.install(this))
-                "getAppVersion" -> result.success(UpdateManager.appVersion(this))
                 "getCrashLog" -> result.success(
                     try { File(filesDir, "crash.log").takeIf { it.exists() }?.readText() } catch (e: Exception) { null },
                 )
@@ -293,6 +275,31 @@ class MainActivity : FlutterActivity() {
                     result.success(snapshot)
                 }
                 "canDrawOverlays" -> result.success(android.provider.Settings.canDrawOverlays(this))
+                "checkForUpdates" -> Thread {
+                    val info = UpdateManager.checkForUpdate(this)
+                    runOnUiThread { result.success(info) }
+                }.start()
+                "downloadUpdate" -> {
+                    val args = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
+                    val url = args["url"] as? String
+                    val version = args["version"] as? String ?: ""
+                    if (url.isNullOrBlank()) {
+                        result.error("BAD_ARGUMENT", "Missing APK URL.", null)
+                    } else {
+                        UpdateManager.startDownload(this, url, version)
+                        result.success(UpdateManager.currentState())
+                    }
+                }
+                "getUpdateState" -> {
+                    UpdateManager.ensureRestored(this)
+                    result.success(UpdateManager.currentState())
+                }
+                "cancelUpdate" -> {
+                    UpdateManager.cancelDownload()
+                    result.success(UpdateManager.currentState())
+                }
+                "installUpdate" -> result.success(UpdateManager.install(this))
+                "getAppVersion" -> result.success(UpdateManager.appVersion(this))
                 "setSettings" -> {
                     val args = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
                     val editor = prefs.edit()
@@ -332,6 +339,9 @@ class MainActivity : FlutterActivity() {
                     }
                     (args["themePresets"] as? String)?.let {
                         editor.putString("theme_presets", it)
+                    }
+                    (args["skippedUpdate"] as? String)?.let {
+                        editor.putString("skipped_update", it)
                     }
                     editor.apply()
                     result.success(settingsSnapshot(prefs))
@@ -522,6 +532,7 @@ class MainActivity : FlutterActivity() {
         "moodTheme" to prefs.getBoolean("mood_theme", false),
         "vizStyle" to prefs.getInt("viz_style", 0),
         "themePresets" to (prefs.getString("theme_presets", "{}") ?: "{}"),
+        "skippedUpdate" to (prefs.getString("skipped_update", "") ?: ""),
         "performanceProfile" to prefs.getInt("performance_profile", 1).coerceIn(0, 2),
         "adaptivePerformance" to prefs.getBoolean("adaptive_performance", true),
         "ignoringBatteryOptimizations" to

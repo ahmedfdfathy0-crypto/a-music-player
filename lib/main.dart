@@ -45,6 +45,7 @@ class AppSettings {
     this.moodTheme = false,
     this.vizStyle = 0,
     this.themePresets = '{}',
+    this.skippedUpdate = '',
     this.favorites = const <String>{},
   });
 
@@ -82,6 +83,9 @@ class AppSettings {
 
   /// Named UI themes as a JSON object: name → theme settings map.
   final String themePresets;
+
+  /// Version the user chose to skip in the in-app update banner.
+  final String skippedUpdate;
   final Set<String> favorites;
 
   static const accents = <Color>[
@@ -135,6 +139,7 @@ class AppSettings {
     bool? moodTheme,
     int? vizStyle,
     String? themePresets,
+    String? skippedUpdate,
     Set<String>? favorites,
   }) => AppSettings(
     accentIndex: accentIndex ?? this.accentIndex,
@@ -158,6 +163,7 @@ class AppSettings {
     moodTheme: moodTheme ?? this.moodTheme,
     vizStyle: vizStyle ?? this.vizStyle,
     themePresets: themePresets ?? this.themePresets,
+    skippedUpdate: skippedUpdate ?? this.skippedUpdate,
     favorites: favorites ?? this.favorites,
   );
 
@@ -182,6 +188,7 @@ class AppSettings {
     moodTheme: map['moodTheme'] == true,
     vizStyle: ((map['vizStyle'] as num?)?.toInt() ?? 0).clamp(0, 2),
     themePresets: '${map['themePresets'] ?? '{}'}',
+    skippedUpdate: '${map['skippedUpdate'] ?? ''}',
     favorites: ((map['favorites'] as List?) ?? const [])
         .map((e) => '$e')
         .toSet(),
@@ -205,6 +212,7 @@ class AppSettings {
     'moodTheme': moodTheme,
     'vizStyle': vizStyle,
     'themePresets': themePresets,
+    'skippedUpdate': skippedUpdate,
     'favorites': favorites.toList(),
   };
 }
@@ -622,7 +630,11 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
   Map<String, dynamic>? _availableUpdate;
   Map<String, dynamic> _updateState = {};
   Timer? _updatePoll;
+  Timer? _updateInterval;
   DateTime? _lastUpdateCheck;
+  DateTime? _lastDownloadAt;
+  int _lastDownloadedBytes = 0;
+  int? _etaSeconds;
   double? _seekDrag;
   IslandSettings _islandSettings = const IslandSettings();
   bool _islandStudioOpen = false;
@@ -680,6 +692,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     _startTicker();
     _loadTvMode();
     _updateTimer = Timer(const Duration(seconds: 4), _maybeAutoUpdateCheck);
+    _updateInterval = Timer.periodic(const Duration(hours: 6), (_) => _maybeAutoUpdateCheck());
     _loadAppVersion();
     WidgetsBinding.instance.addPostFrameCallback((_) => _maybeShowWelcome());
   }
@@ -731,6 +744,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     _ticker?.cancel();
     _updateTimer?.cancel();
     _updatePoll?.cancel();
+    _updateInterval?.cancel();
     _search.dispose();
     super.dispose();
   }
@@ -843,10 +857,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     if (!mounted) return;
     final latest = '${info?['latest'] ?? ''}'.replaceFirst(RegExp(r'^v'), '');
     if (info == null || info['error'] != null || latest.isEmpty) {
-      _reportError(_t('Could not check for updates; opening GitHub.'));
-      try {
-        await _settingsChannel.invokeMethod('openUrl', '$_repoUrl/releases/latest');
-      } catch (_) {}
+      _reportError(_t('Could not check for updates. Check your internet connection.'));
       return;
     }
     final hasNew = _isNewer(latest, _appVersion);
@@ -928,6 +939,8 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     final latest = '${info['latest'] ?? ''}'.replaceFirst(RegExp(r'^v'), '');
     final current = '${info['currentVersion'] ?? _appVersion}'.replaceFirst(RegExp(r'^v'), '');
     if (latest.isEmpty || !_isNewer(latest, current)) return;
+    final skipped = _settings.skippedUpdate.replaceFirst(RegExp(r'^v'), '');
+    if (skipped.isNotEmpty && latest == skipped) return;
     setState(() => _availableUpdate = info);
     _showUpdateBanner(info);
   }
@@ -965,6 +978,9 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
       _reportError(_t('No APK is attached to this release.'));
       return;
     }
+    _lastDownloadedBytes = 0;
+    _lastDownloadAt = null;
+    _etaSeconds = null;
     try {
       final state = await _settingsChannel.invokeMapMethod<String, dynamic>(
         'downloadUpdate',
@@ -985,14 +1001,84 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     try {
       final state = await _settingsChannel.invokeMapMethod<String, dynamic>('getUpdateState');
       if (!mounted || state == null) return;
+      _trackDownloadSpeed(state);
       setState(() => _updateState = state);
       final status = '${state['status'] ?? ''}';
-      if (status == 'ready' || status == 'error') {
+      if (status == 'ready' || status == 'error' || status == 'idle') {
         _updatePoll?.cancel();
+        _etaSeconds = null;
         // Hand over to the system installer as soon as the APK is complete.
         if (status == 'ready') _installUpdate();
       }
     } catch (_) {}
+  }
+
+  /// Estimates the remaining time from the bytes received between polls.
+  void _trackDownloadSpeed(Map<String, dynamic> state) {
+    final downloaded = (state['downloadedBytes'] as num?)?.toInt() ?? 0;
+    final total = (state['totalBytes'] as num?)?.toInt() ?? 0;
+    final now = DateTime.now();
+    if (total > 0 && downloaded > 0 && _lastDownloadAt != null && _lastDownloadedBytes > 0) {
+      final dt = now.difference(_lastDownloadAt!).inMilliseconds;
+      final db = downloaded - _lastDownloadedBytes;
+      if (dt > 250 && db > 0) {
+        final perMs = db / dt;
+        _etaSeconds = ((total - downloaded) / perMs / 1000).round().clamp(0, 86400);
+      }
+    }
+    _lastDownloadedBytes = downloaded;
+    _lastDownloadAt = now;
+  }
+
+  Future<void> _cancelUpdate() async {
+    try {
+      final state = await _settingsChannel.invokeMapMethod<String, dynamic>('cancelUpdate');
+      if (mounted && state != null) setState(() => _updateState = state);
+    } catch (_) {}
+  }
+
+  void _skipUpdate() {
+    final latest = '${_availableUpdate?['latest'] ?? ''}'.replaceFirst(RegExp(r'^v'), '');
+    setState(() => _availableUpdate = null);
+    if (latest.isNotEmpty) {
+      _updateSettings(_settings.copyWith(skippedUpdate: latest));
+    }
+  }
+
+  Future<void> _showReleaseNotes(Map<String, dynamic> info) async {
+    final notes = '${info['notes'] ?? ''}'.trim();
+    await showDialog<void>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        backgroundColor: _panel,
+        title: Text(
+          '${_t('Release notes')} · v${info['latest']}',
+          style: const TextStyle(fontSize: 16),
+        ),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: SingleChildScrollView(
+            child: Text(
+              notes.isEmpty ? _t('No notes for this release.') : notes,
+              style: const TextStyle(fontSize: 12, height: 1.5),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog),
+            child: Text(_t('Close')),
+          ),
+          TextButton(
+            onPressed: () {
+              Navigator.pop(dialog);
+              _downloadUpdate();
+            },
+            child: Text(_t('Download')),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _installUpdate() async {
@@ -1015,6 +1101,14 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     final accent = _settings.accent;
     final status = '${_updateState['status'] ?? 'available'}';
     final progress = (_updateState['progress'] as num?)?.toInt() ?? 0;
+    final downloaded = (_updateState['downloadedBytes'] as num?)?.toInt() ?? 0;
+    final total = (_updateState['totalBytes'] as num?)?.toInt() ?? 0;
+    final sizeText = total > 0
+        ? '${(downloaded / 1048576).toStringAsFixed(1)} / ${(total / 1048576).toStringAsFixed(1)} MB'
+        : '';
+    final etaText = _etaSeconds != null && _etaSeconds! > 0
+        ? '${_t('remaining')} ${_etaSeconds! >= 60 ? '${(_etaSeconds! / 60).ceil()} ${_t('min')}' : '${_etaSeconds!} s'}'
+        : '';
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 6, 16, 2),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -1038,11 +1132,24 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                 if (status == 'downloading')
                   Padding(
                     padding: const EdgeInsets.only(top: 4, right: 8),
-                    child: LinearProgressIndicator(
-                      value: progress > 0 ? progress / 100 : null,
-                      minHeight: 3,
-                      color: accent,
-                      backgroundColor: Colors.white10,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        LinearProgressIndicator(
+                          value: progress > 0 ? progress / 100 : null,
+                          minHeight: 3,
+                          color: accent,
+                          backgroundColor: Colors.white10,
+                        ),
+                        if (sizeText.isNotEmpty || etaText.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 2),
+                            child: Text(
+                              [sizeText, etaText].where((e) => e.isNotEmpty).join(' · '),
+                              style: TextStyle(fontSize: 9, color: accent),
+                            ),
+                          ),
+                      ],
                     ),
                   ),
                 if (status == 'error')
@@ -1054,11 +1161,35 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
             ),
           ),
           if (status == 'downloading')
-            Text('$progress%', style: TextStyle(fontSize: 11, color: accent))
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text('$progress%', style: TextStyle(fontSize: 11, color: accent)),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  onPressed: _cancelUpdate,
+                  tooltip: _t('Cancel download'),
+                  icon: const Icon(Icons.stop_circle_outlined, size: 18),
+                ),
+              ],
+            )
           else if (status == 'ready')
             TextButton(onPressed: _installUpdate, child: Text(_t('Install')))
-          else
+          else ...[
             TextButton(onPressed: _downloadUpdate, child: Text(_t('Download'))),
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              onPressed: _skipUpdate,
+              tooltip: _t('Skip'),
+              icon: const Icon(Icons.visibility_off_outlined, size: 17),
+            ),
+          ],
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            onPressed: () => _showReleaseNotes(info),
+            tooltip: _t('Details'),
+            icon: const Icon(Icons.info_outline_rounded, size: 17),
+          ),
           IconButton(
             visualDensity: VisualDensity.compact,
             onPressed: () => setState(() => _availableUpdate = null),
@@ -4955,6 +5086,8 @@ const _arabic = <String, String>{
   'End of track': 'نهاية المقطع',
   'min': 'دقيقة',
   'left': 'متبقٍ',
+  'Could not check for updates. Check your internet connection.':
+      'تعذّر التحقق من التحديثات. تحقق من اتصال الإنترنت.',
   'On': 'مفعّل',
   'Ends with track': 'ينتهي مع المقطع',
   'Fades out over the last 10 seconds, then pauses.': 'يتلاشى الصوت في آخر 10 ثوانٍ ثم يتوقف.',
@@ -5065,6 +5198,12 @@ const _arabic = <String, String>{
       'اسمح بـ«تثبيت تطبيقات غير معروفة» لتطبيق A ثم اضغط «تثبيت» مرة أخرى.',
   'Updates download inside the app and open the system installer; Android asks for your confirmation.':
       'تُنزَّل التحديثات داخل التطبيق ثم تُفتح مثبّت النظام؛ وسيطلب أندرويد تأكيدك.',
+  'Cancel download': 'إلغاء التنزيل',
+  'Skip': 'تخطٍّ',
+  'Details': 'التفاصيل',
+  'Release notes': 'ملاحظات الإصدار',
+  'No notes for this release.': 'لا توجد ملاحظات لهذا الإصدار.',
+  'remaining': 'المتبقي',
   // First-run welcome
   'Welcome to A': 'أهلًا بك في A',
   'Thanks for downloading the app': 'شكرًا لتنزيلك التطبيق ❤',
