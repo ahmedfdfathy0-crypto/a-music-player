@@ -41,6 +41,8 @@ data class DspConfiguration(
     val karaokeAmount: Float = 0.8f,
     val subBass: Float = 0f,
     val noiseGate: Float = 0f,
+    val crossfeed: Float = 0f,
+    val nightMode: Boolean = false,
 )
 
 /**
@@ -79,6 +81,7 @@ class AMusicDspProcessor : BaseAudioProcessor() {
             karaokeAmount = value.karaokeAmount.coerceIn(-1f, 1f),
             subBass = value.subBass.coerceIn(0f, 1f),
             noiseGate = value.noiseGate.coerceIn(0f, 1f),
+            crossfeed = value.crossfeed.coerceIn(0f, 1f),
         )
     }
 
@@ -135,6 +138,19 @@ class AMusicDspProcessor : BaseAudioProcessor() {
     private var gateGain = 1f
     private var gateThreshold = 0f
     private var gateSmooth = 0f
+
+    // Crossfeed and night-mode compressor.
+    private var cfBufL = FloatArray(64)
+    private var cfBufR = FloatArray(64)
+    private var cfIndex = 0
+    private var cfLowL = 0f
+    private var cfLowR = 0f
+    private var cfAlpha = 0f
+    private var cfDelay = 14
+    private var compEnv = 0f
+    private var compGain = 1f
+    private var compRelease = 0f
+    private var compSmooth = 0f
 
     // 10-band equalizer.
     private val eqLeft = Array(10) { PeakingEq() }
@@ -422,6 +438,12 @@ class AMusicDspProcessor : BaseAudioProcessor() {
         // Gentle downward gate: threshold -26 dBFS at 100%, 8 ms smoothing.
         gateThreshold = config.noiseGate * 0.05f
         gateSmooth = (1.0 - exp(-1.0 / (sampleRate * 0.008))).toFloat()
+        // Crossfeed: ~0.3 ms interaural delay, 700 Hz low-pass.
+        cfAlpha = (1.0 - exp(-2.0 * PI * 700.0 / sampleRate)).toFloat()
+        cfDelay = (sampleRate * 0.0003).toInt().coerceIn(1, cfBufL.size - 1)
+        // Night mode: 250 ms release, 10 ms gain smoothing.
+        compRelease = exp(-1.0 / (sampleRate * 0.25)).toFloat()
+        compSmooth = (1.0 - exp(-1.0 / (sampleRate * 0.01))).toFloat()
         val depth = config.orbitDepth
         panWidth = 0.18f + 0.42f * depth
         itdScale = 0.0004f + 0.0006f * depth
@@ -567,6 +589,32 @@ class AMusicDspProcessor : BaseAudioProcessor() {
             }
             left = l
             right = r
+        }
+
+        // Crossfeed: a delayed, low-passed copy of the opposite channel is
+        // mixed in so headphones feel like speakers (less ear fatigue).
+        if (channelCount == 2 && config.crossfeed > 0f) {
+            cfBufL[cfIndex] = left
+            cfBufR[cfIndex] = right
+            val read = (cfIndex - cfDelay + cfBufL.size) % cfBufL.size
+            cfLowL += cfAlpha * (cfBufR[read] - cfLowL)
+            cfLowR += cfAlpha * (cfBufL[read] - cfLowR)
+            val mix = config.crossfeed * 0.4f
+            left = left * (1f - mix * 0.25f) + cfLowL * mix
+            right = right * (1f - mix * 0.25f) + cfLowR * mix
+            cfIndex = (cfIndex + 1) % cfBufL.size
+        }
+
+        // Night mode: slow compressor with makeup for quiet dialogue.
+        if (config.nightMode) {
+            val level = max(abs(left), abs(right))
+            compEnv = if (level > compEnv) level else compEnv * compRelease + level * (1f - compRelease)
+            val threshold = 0.12f
+            val target = if (compEnv > threshold) (threshold / compEnv).coerceIn(0.25f, 1f) else 1f
+            compGain += compSmooth * (target - compGain)
+            val makeup = 1.6f
+            left *= compGain * makeup
+            right *= compGain * makeup
         }
 
         feedSpectrum(frameResult[0], frameResult[1])

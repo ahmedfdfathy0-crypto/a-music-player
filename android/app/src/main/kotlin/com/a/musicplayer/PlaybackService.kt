@@ -66,6 +66,7 @@ class PlaybackService : MediaSessionService() {
     lateinit var player: ExoPlayer
         private set
     private val dspProcessor = AMusicDspProcessor()
+    private val silenceProcessor = androidx.media3.exoplayer.audio.SilenceSkippingAudioProcessor()
     private var mediaSession: MediaSession? = null
     private var remoteServer: RemoteServer? = null
     private val preferences by lazy { getSharedPreferences(PREFS, MODE_PRIVATE) }
@@ -239,7 +240,7 @@ class PlaybackService : MediaSessionService() {
             ): AudioSink = DefaultAudioSink.Builder(context)
                 .setEnableFloatOutput(enableFloatOutput)
                 .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                .setAudioProcessors(arrayOf(dspProcessor))
+                .setAudioProcessors(arrayOf(silenceProcessor, dspProcessor))
                 .build()
         }.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF)
         player = ExoPlayer.Builder(this, renderers)
@@ -262,6 +263,7 @@ class PlaybackService : MediaSessionService() {
             )
             .build()
         player.setWakeMode(C.WAKE_MODE_LOCAL)
+        silenceProcessor.setEnabled(preferences.getBoolean("skip_silence", false))
         applySpectrumGate()
         player.shuffleModeEnabled = savedShuffleEnabled
         player.repeatMode = savedRepeatMode
@@ -458,6 +460,8 @@ class PlaybackService : MediaSessionService() {
             karaokeAmount = preferences.getFloat("dsp_karaoke_amount", 0.8f),
             subBass = preferences.getFloat("dsp_sub_bass", 0f),
             noiseGate = preferences.getFloat("dsp_noise_gate", 0f),
+            crossfeed = preferences.getFloat("dsp_crossfeed", 0f),
+            nightMode = preferences.getBoolean("dsp_night_mode", false),
         )
         dspProcessor.setConfiguration(dspConfiguration)
         speed = preferences.getFloat("playback_speed", 1f).coerceIn(0.75f, 1.25f)
@@ -487,6 +491,8 @@ class PlaybackService : MediaSessionService() {
         karaokeAmount: Float,
         subBass: Float = dspConfiguration.subBass,
         noiseGate: Float = dspConfiguration.noiseGate,
+        crossfeed: Float = dspConfiguration.crossfeed,
+        nightMode: Boolean = dspConfiguration.nightMode,
     ) {
         val formatChanged = resample96k != dspConfiguration.resample96k ||
             upmix71 != dspConfiguration.upmix71
@@ -510,6 +516,8 @@ class PlaybackService : MediaSessionService() {
             karaokeAmount = karaokeAmount,
             subBass = subBass,
             noiseGate = noiseGate,
+            crossfeed = crossfeed,
+            nightMode = nightMode,
         )
         dspConfiguration = next
         dspProcessor.setConfiguration(next)
@@ -533,6 +541,8 @@ class PlaybackService : MediaSessionService() {
             .putFloat("dsp_karaoke_amount", next.karaokeAmount)
             .putFloat("dsp_sub_bass", next.subBass)
             .putFloat("dsp_noise_gate", next.noiseGate)
+            .putFloat("dsp_crossfeed", next.crossfeed)
+            .putBoolean("dsp_night_mode", next.nightMode)
             .apply()
         // The output format is fixed when the audio pipeline is configured,
         // so restart the current item to apply resampler/upmix changes.
@@ -617,6 +627,12 @@ class PlaybackService : MediaSessionService() {
     fun setSpectrumEnabled(enabled: Boolean) {
         uiSpectrumEnabled = enabled
         applySpectrumGate()
+    }
+
+    /** Skips silent stretches (audiobooks, live recordings) without touching DSP. */
+    fun setSkipSilence(enabled: Boolean) {
+        silenceProcessor.setEnabled(enabled)
+        preferences.edit().putBoolean("skip_silence", enabled).apply()
     }
 
     fun setIslandSpectrumEnabled(enabled: Boolean) {
@@ -778,6 +794,9 @@ class PlaybackService : MediaSessionService() {
         "karaokeAmount" to dspConfiguration.karaokeAmount.toDouble(),
         "subBass" to dspConfiguration.subBass.toDouble(),
         "noiseGate" to dspConfiguration.noiseGate.toDouble(),
+        "crossfeed" to dspConfiguration.crossfeed.toDouble(),
+        "nightMode" to dspConfiguration.nightMode,
+        "skipSilence" to preferences.getBoolean("skip_silence", false),
         "speed" to speed.toDouble(),
         "lockPitch" to lockPitch,
     )
@@ -985,6 +1004,7 @@ class PlaybackService : MediaSessionService() {
             "sleepRemainingMs" to sleepRemainingMs(),
             "powerSaveMode" to (getSystemService(android.os.PowerManager::class.java)?.isPowerSaveMode ?: false),
             "batteryPct" to batteryPct(),
+            "bassEnergy" to dspProcessor.bassEnergy.coerceIn(0f, 1f),
             "islandStudioRequest" to consumeIslandStudioRequest(),
         )
     }

@@ -2,4 +2,6 @@
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- Downloaded update APKs live in filesDir/updates. -->
     <files-path name="updates" path="updates/" />
+    <!-- Now-playing cards shared as images. -->
+    <cache-path name="shared" path="shared/" />
 </paths>

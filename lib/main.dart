@@ -1,6 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
+import 'dart:ui' as ui show ImageByteFormat;
+import 'dart:ui' show ImageFilter;
+
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 
 // Flutter 3.50 deprecates the bundled Material library in favor of the external
 // material_ui package; this project deliberately stays on Flutter's bundled API.
@@ -55,6 +59,8 @@ class AppSettings {
     this.lyricsKnown = '',
     this.deviceProfile = 'Automatic',
     this.updateInbox = '[]',
+    this.outputDspMemory = '{}',
+    this.ratings = '{}',
     this.favorites = const <String>{},
   });
 
@@ -113,6 +119,12 @@ class AppSettings {
 
   /// Notification-center history of updates as a JSON list.
   final String updateInbox;
+
+  /// Last DSP settings per audio output, as JSON (device key → settings).
+  final String outputDspMemory;
+
+  /// Star ratings as JSON: track id → 1..5.
+  final String ratings;
   final Set<String> favorites;
 
   static const accents = <Color>[
@@ -184,6 +196,8 @@ class AppSettings {
     String? lyricsKnown,
     String? deviceProfile,
     String? updateInbox,
+    String? outputDspMemory,
+    String? ratings,
     Set<String>? favorites,
   }) => AppSettings(
     accentIndex: accentIndex ?? this.accentIndex,
@@ -214,6 +228,8 @@ class AppSettings {
     lyricsKnown: lyricsKnown ?? this.lyricsKnown,
     deviceProfile: deviceProfile ?? this.deviceProfile,
     updateInbox: updateInbox ?? this.updateInbox,
+    outputDspMemory: outputDspMemory ?? this.outputDspMemory,
+    ratings: ratings ?? this.ratings,
     favorites: favorites ?? this.favorites,
   );
 
@@ -245,6 +261,8 @@ class AppSettings {
     lyricsKnown: '${map['lyricsKnown'] ?? ''}',
     deviceProfile: '${map['deviceProfile'] ?? 'Automatic'}',
     updateInbox: '${map['updateInbox'] ?? '[]'}',
+    outputDspMemory: '${map['outputDspMemory'] ?? '{}'}',
+    ratings: '${map['ratings'] ?? '{}'}',
     favorites: ((map['favorites'] as List?) ?? const [])
         .map((e) => '$e')
         .toSet(),
@@ -275,6 +293,8 @@ class AppSettings {
     'lyricsKnown': lyricsKnown,
     'deviceProfile': deviceProfile,
     'updateInbox': updateInbox,
+    'outputDspMemory': outputDspMemory,
+    'ratings': ratings,
     'favorites': favorites.toList(),
   };
 }
@@ -767,6 +787,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
   int _lyricsTotal = 0;
   Map<String, dynamic> _output = {};
   String? _lastAutoOutput;
+  String? _lastOutputKey;
   Color? _moodColor;
   Map<String, dynamic> _dsp = {
     'processed': false,
@@ -788,6 +809,9 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     'karaokeAmount': 0.8,
     'subBass': 0.0,
     'noiseGate': 0.0,
+    'crossfeed': 0.0,
+    'nightMode': false,
+    'skipSilence': false,
     'speed': 1.0,
     'lockPitch': true,
   };
@@ -1379,6 +1403,35 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     _saveInbox(entries.map((e) => {...e, 'read': true}).toList());
   }
 
+  Future<void> _shareTrack(Track track) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF0B0B0D),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (_) => _ShareTrackSheet(
+        track: track,
+        accent: _settings.accent,
+        tr: _t,
+        art: _albumArt,
+      ),
+    );
+  }
+
+  Future<void> _openFullLyrics(Track track) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => _FullLyricsScreen(
+          track: track,
+          accent: _settings.accent,
+          tr: _t,
+          art: _albumArt,
+        ),
+      ),
+    );
+  }
+
   Future<void> _openUpdateInbox() async {
     _markInboxRead();
     await showModalBottomSheet<void>(
@@ -1539,6 +1592,88 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     } catch (_) {}
   }
 
+  /// Applies an AutoEQ/APO parametric profile to the 10-band graphic EQ by
+  /// evaluating the parametric magnitude response at each band frequency.
+  List<double>? _autoEqGains(String text) {
+    const bandFrequencies = <double>[31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
+    final reg = RegExp(
+      r'Filter\s*\d+:\s*(ON|OFF)\s+(\w+)\s+Fc\s+([\d.]+)\s*Hz\s+Gain\s+(-?[\d.]+)\s*dB(?:\s+Q\s+([\d.]+))?',
+      caseSensitive: false,
+    );
+    final filters = <({double fc, double gain, double q})>[];
+    for (final line in text.split('\n')) {
+      final m = reg.firstMatch(line.trim());
+      if (m == null || m.group(1)!.toUpperCase() == 'OFF') continue;
+      filters.add((
+        fc: double.parse(m.group(3)!),
+        gain: double.parse(m.group(4)!),
+        q: double.parse(m.group(5) ?? '0.7'),
+      ));
+    }
+    if (filters.isEmpty) return null;
+    final gains = <double>[];
+    for (final f in bandFrequencies) {
+      var db = 0.0;
+      for (final filter in filters) {
+        final a = pow(10, filter.gain / 40).toDouble();
+        final w0 = filter.fc;
+        final sq = w0 * w0 - f * f;
+        final numTerm = (sq * sq + pow(a * w0 * f / filter.q, 2)).toDouble();
+        final denTerm = (sq * sq + pow(w0 * f / (a * filter.q), 2)).toDouble();
+        if (denTerm <= 0) continue;
+        db += 10 * log(numTerm / denTerm) / ln10;
+      }
+      gains.add(db.clamp(-12.0, 12.0));
+    }
+    return gains;
+  }
+
+  Future<void> _importAutoEq() async {
+    final controller = TextEditingController();
+    final text = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: _panel,
+        title: Text(_t('Import AutoEQ'), style: const TextStyle(fontSize: 16)),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: TextField(
+            controller: controller,
+            maxLines: 8,
+            style: const TextStyle(fontSize: 11),
+            decoration: const InputDecoration(
+              hintText: 'Filter 1: ON PK Fc 105 Hz Gain -3.5 dB Q 0.70',
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(_t('Cancel'))),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, controller.text),
+            child: Text(_t('Apply')),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (text == null || text.trim().isEmpty) return;
+    final gains = _autoEqGains(text);
+    if (gains == null) {
+      _reportError(_t('No parametric filters found.'));
+      return;
+    }
+    await _setDsp({'eqGains': gains, 'eqEnabled': true, 'processed': true});
+    _reportError(_t('AutoEQ applied to the 10-band equalizer.'));
+  }
+
+  Future<void> _setSkipSilence(bool value) async {
+    setState(() => _dsp = {..._dsp, 'skipSilence': value});
+    try {
+      await _dspChannel.invokeMethod('setSkipSilence', value);
+      await _refreshDsp();
+    } catch (_) {}
+  }
+
   Future<void> _setPlayback(Map<String, dynamic> changes) async {
     final next = Map<String, dynamic>.from(_dsp)..addAll(changes);
     setState(() => _dsp = next);
@@ -1627,6 +1762,9 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     }
     final missing = _tracks.where((t) => t.albumId <= 0 || t.album.trim().isEmpty).toList();
     final favorites = _tracks.where((t) => _favorites.contains(t.id)).toList();
+    final ratings = _ratingMap();
+    final rated = _tracks.where((t) => (ratings[t.id] ?? 0) > 0).toList()
+      ..sort((a, b) => (ratings[b.id] ?? 0).compareTo(ratings[a.id] ?? 0));
     return [
       MapEntry('Most played', mostPlayed),
       MapEntry('Forgotten', forgotten),
@@ -1634,6 +1772,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
       MapEntry('Duplicates', duplicates),
       MapEntry('Missing album', missing),
       MapEntry('Favorites', favorites),
+      MapEntry('Rated', rated),
     ];
   }
 
@@ -1930,7 +2069,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
       final map = await _playerChannel.invokeMapMethod<String, dynamic>('getAudioOutput');
       if (!mounted || map == null) return;
       setState(() => _output = map);
-      _maybeAutoProfile();
+      _applyOutputMemory();
     } catch (_) {}
   }
 
@@ -1959,6 +2098,34 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     final profile = _deviceProfiles[name];
     if (profile == null) return;
     _setDsp({...profile, 'processed': true});
+  }
+
+  String get _outputKey => '${_output['type'] ?? ''}:${_output['name'] ?? ''}';
+
+  Map<String, dynamic> _outputMemoryMap() {
+    try {
+      final decoded = jsonDecode(_settings.outputDspMemory);
+      if (decoded is Map) return decoded.map((k, v) => MapEntry('$k', v));
+    } catch (_) {}
+    return {};
+  }
+
+  /// Each output (speaker, each headphone model) remembers its own DSP state.
+  void _applyOutputMemory() {
+    final key = _outputKey;
+    if (key == ':' || key == _lastOutputKey) return;
+    final memory = _outputMemoryMap();
+    if (_lastOutputKey != null) {
+      memory[_lastOutputKey!] = Map<String, dynamic>.from(_dsp);
+    }
+    _lastOutputKey = key;
+    final saved = memory[key];
+    _updateSettings(_settings.copyWith(outputDspMemory: jsonEncode(memory)));
+    if (saved is Map) {
+      _setDsp(saved.map((k, v) => MapEntry('$k', v)));
+    } else {
+      _maybeAutoProfile();
+    }
   }
 
   // -- bulk lyrics download -----------------------------------------------
@@ -1992,6 +2159,10 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                 'durationMs': track.durationMs,
               })
               .timeout(const Duration(seconds: 25), onTimeout: () => null);
+          if (text != null && text.startsWith('__err__:')) {
+            _reportError(_t('No internet connection.'));
+            break;
+          }
           if (text != null && text.trim().isNotEmpty) {
             await _settingsChannel.invokeMethod('saveLyrics', {
               'uri': track.uri,
@@ -2270,6 +2441,59 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     final next = Set<String>.from(_favorites);
     if (!next.remove(track.id)) next.add(track.id);
     _updateSettings(_settings.copyWith(favorites: next));
+  }
+
+  Map<String, int> _ratingMap() {
+    try {
+      final decoded = jsonDecode(_settings.ratings);
+      if (decoded is Map) {
+        return decoded.map((k, v) => MapEntry('$k', (v as num?)?.toInt() ?? 0));
+      }
+    } catch (_) {}
+    return {};
+  }
+
+  void _setRating(Track track, int value) {
+    final map = _ratingMap();
+    if (value <= 0) {
+      map.remove(track.id);
+    } else {
+      map[track.id] = value;
+    }
+    _updateSettings(_settings.copyWith(ratings: jsonEncode(map)));
+  }
+
+  Future<void> _showRatingDialog(Track track) async {
+    var rating = _ratingMap()[track.id] ?? 0;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          backgroundColor: _panel,
+          title: Text(_t('Rating'), style: const TextStyle(fontSize: 16)),
+          content: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              for (var i = 1; i <= 5; i++)
+                IconButton(
+                  onPressed: () {
+                    setDialogState(() => rating = rating == i ? 0 : i);
+                    _setRating(track, rating);
+                  },
+                  icon: Icon(
+                    i <= rating ? Icons.star_rounded : Icons.star_border_rounded,
+                    size: 30,
+                    color: i <= rating ? _settings.accent : Colors.white,
+                  ),
+                ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: Text(_t('Done'))),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<Uint8List?> _albumArt(int albumId) {
@@ -2850,6 +3074,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                       final t = list[i];
                       final active = t.id == '${_state['trackId'] ?? ''}';
                       final fav = _favorites.contains(t.id);
+                      final rating = _ratingMap()[t.id] ?? 0;
                       return ListTile(
                         onTap: () => _play(t),
                         onLongPress: () => _showTrackActions(t),
@@ -2915,6 +3140,11 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                               _time(t.durationMs),
                               style: const TextStyle(color: Colors.white, fontSize: 11),
                             ),
+                            if (rating > 0) ...[
+                              Icon(Icons.star_rounded, size: 13, color: accent),
+                              Text('$rating', style: TextStyle(fontSize: 10, color: accent)),
+                              const SizedBox(width: 2),
+                            ],
                             IconButton(
                               visualDensity: VisualDensity.compact,
                               tooltip: fav ? _t('Remove from favorites') : _t('Add to favorites'),
@@ -3043,6 +3273,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     'Long tracks' => Icons.timer_outlined,
     'Duplicates' => Icons.content_copy_rounded,
     'Missing album' => Icons.album_outlined,
+    'Rated' => Icons.star_rounded,
     _ => Icons.favorite_rounded,
   };
 
@@ -3074,6 +3305,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
       fallback: const Center(child: _Logo(size: 110)),
     );
     final mood = _settings.moodTheme ? _moodColor : null;
+    final bass = ((_state['bassEnergy'] as num?)?.toDouble() ?? 0).clamp(0.0, 1.0);
     return Container(
       decoration: mood == null
           ? null
@@ -3117,6 +3349,12 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                 icon: Icon(Icons.lyrics_outlined, size: 19, color: accent),
               ),
               IconButton(
+                tooltip: _t('Full-screen lyrics'),
+                visualDensity: VisualDensity.compact,
+                onPressed: () => _openFullLyrics(current),
+                icon: const Icon(Icons.fullscreen_rounded, size: 19, color: Colors.white),
+              ),
+              IconButton(
                 tooltip: _t('Vinyl mode'),
                 visualDensity: VisualDensity.compact,
                 onPressed: () => setState(() => _vinyl = !_vinyl),
@@ -3157,7 +3395,9 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
             scale: playing ? 1 : .95,
             duration: const Duration(milliseconds: 350),
             curve: Curves.easeOutBack,
-            child: Container(
+            child: AnimatedContainer(
+            duration: const Duration(milliseconds: 650),
+            curve: Curves.easeOut,
             height: 260,
             width: 260,
             decoration: BoxDecoration(
@@ -3166,9 +3406,9 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               border: Border.all(color: Colors.white10),
               boxShadow: [
                 BoxShadow(
-                  color: accent.withValues(alpha: .12),
-                  blurRadius: 40,
-                  spreadRadius: 2,
+                  color: accent.withValues(alpha: .10 + .28 * bass),
+                  blurRadius: 30 + 45 * bass,
+                  spreadRadius: 2 + 8 * bass,
                 ),
               ],
             ),
@@ -3263,6 +3503,11 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
             ),
           ],
           const SizedBox(height: 12),
+          if (_seekDrag != null)
+            Text(
+              _time(_seekDrag!.toInt()),
+              style: TextStyle(color: accent, fontSize: 20, fontWeight: FontWeight.w800),
+            ),
           Slider(
             value: shown.toDouble(),
             min: 0,
@@ -3500,6 +3745,26 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               onTap: () {
                 Navigator.of(sheet).pop();
                 _toggleFavorite(track);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.star_outline_rounded),
+              title: Text(_t('Rating')),
+              trailing: Text(
+                (_ratingMap()[track.id] ?? 0) > 0 ? '${_ratingMap()[track.id]} ★' : _t('Not rated'),
+                style: const TextStyle(fontSize: 12),
+              ),
+              onTap: () {
+                Navigator.of(sheet).pop();
+                _showRatingDialog(track);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.share_rounded),
+              title: Text(_t('Share track')),
+              onTap: () {
+                Navigator.of(sheet).pop();
+                _shareTrack(track);
               },
             ),
             ListTile(
@@ -3925,6 +4190,9 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     final karaokeAmount = ((_dsp['karaokeAmount'] as num?)?.toDouble() ?? 0.8).clamp(-1.0, 1.0);
     final subBass = ((_dsp['subBass'] as num?)?.toDouble() ?? 0).clamp(0.0, 1.0);
     final noiseGate = ((_dsp['noiseGate'] as num?)?.toDouble() ?? 0).clamp(0.0, 1.0);
+    final crossfeed = ((_dsp['crossfeed'] as num?)?.toDouble() ?? 0).clamp(0.0, 1.0);
+    final nightMode = _dsp['nightMode'] == true;
+    final skipSilence = _dsp['skipSilence'] == true;
     final savedProfiles = _soundProfileMap();
     final bassNames = [_t('Off'), _t('Soft'), _t('Punch'), _t('Heavy'), _t('Club')];
     return ListView(
@@ -4074,6 +4342,34 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
             Text(
               _t('Sub-bass adds a 50 Hz layer; the noise gate fades hiss between phrases. Neither changes the file.'),
               style: TextStyle(height: 1.4, color: Colors.white, fontSize: 12),
+            ),
+            _labeledSlider(
+              _t('CROSSFEED'),
+              '${(crossfeed * 100).round()}%',
+              crossfeed,
+              0,
+              1,
+              (v) => _setDsp({'crossfeed': v, 'processed': v > 0 || processed}),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(_t('Night mode')),
+              subtitle: Text(
+                _t('Evens out loud and quiet parts'),
+                style: const TextStyle(fontSize: 11, color: Colors.white),
+              ),
+              value: nightMode,
+              onChanged: (v) => _setDsp({'nightMode': v, 'processed': v || processed}),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(_t('Skip silence')),
+              subtitle: Text(
+                _t('Skips silent parts (audiobooks, concerts)'),
+                style: const TextStyle(fontSize: 11, color: Colors.white),
+              ),
+              value: skipSilence,
+              onChanged: _setSkipSilence,
             ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
@@ -4383,6 +4679,14 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
         ],
       ),
       const SizedBox(height: 4),
+      Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: TextButton.icon(
+          onPressed: _importAutoEq,
+          icon: const Icon(Icons.upload_file_rounded, size: 16),
+          label: Text(_t('Import AutoEQ'), style: const TextStyle(fontSize: 12)),
+        ),
+      ),
       Row(
         children: [
           Text(_t('PREAMP'), style: const TextStyle(color: Colors.white, fontSize: 11, letterSpacing: 1.4, fontWeight: FontWeight.w700)),
@@ -6060,6 +6364,22 @@ const _arabic = <String, String>{
   'available': 'متاح',
   'downloading': 'جاري التنزيل',
   'ready': 'جاهز للتثبيت',
+  'Downloading…': 'جاري التنزيل…',
+  'No internet connection.': 'لا يوجد اتصال بالإنترنت.',
+  'Full-screen lyrics': 'الكلمات بشاشة كاملة',
+  'CROSSFEED': 'التغذية المتقاطعة',
+  'Night mode': 'الوضع الليلي',
+  'Evens out loud and quiet parts': 'يوازن الأجزاء العالية والهادئة',
+  'Skip silence': 'تخطي الصمت',
+  'Skips silent parts (audiobooks, concerts)': 'يتخطى الأجزاء الصامتة (كتب صوتية، حفلات)',
+  'Import AutoEQ': 'استيراد AutoEQ',
+  'No parametric filters found.': 'لم تُوجد فلاتر بارامترية.',
+  'AutoEQ applied to the 10-band equalizer.': 'طُبّق AutoEQ على معادل العشرة نطاقات.',
+  'Rating': 'التقييم',
+  'Not rated': 'غير مُقيَّم',
+  'Rated': 'مُقيَّمة',
+  'Share track': 'مشاركة المقطع',
+  'Sharing…': 'جاري المشاركة…',
   // Bulk lyrics (2.0.7)
   'LYRICS': 'الكلمات',
   'Auto-download lyrics': 'تنزيل الكلمات تلقائيًا',
@@ -6516,31 +6836,68 @@ class _SpinningArtState extends State<_SpinningArt> with SingleTickerProviderSta
 // Synced lyrics
 // ---------------------------------------------------------------------------
 
+class _KaraokeWord {
+  const _KaraokeWord(this.text, this.ms);
+  final String text;
+  final int? ms;
+}
+
 class _LyricLine {
-  const _LyricLine(this.ms, this.text);
+  const _LyricLine(this.ms, this.text, [this.words]);
   final int? ms;
   final String text;
+
+  /// Word-level timings from enhanced LRC (`<mm:ss.xx>`), when present.
+  final List<_KaraokeWord>? words;
 }
 
 final _lyricTimestamp = RegExp(r'\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]');
+final _wordTimestamp = RegExp(r'<(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?>');
+
+int _stampMs(String minutes, String seconds, String? fraction) {
+  final frac = fraction == null ? 0 : int.parse(fraction.padRight(3, '0').substring(0, 3));
+  return int.parse(minutes) * 60000 + int.parse(seconds) * 1000 + frac;
+}
+
+List<_KaraokeWord>? _parseKaraokeWords(String raw, int? lineMs) {
+  final matches = _wordTimestamp.allMatches(raw).toList();
+  if (matches.isEmpty) return null;
+  final words = <_KaraokeWord>[];
+  final prefix = raw
+      .substring(0, matches.first.start)
+      .replaceAll(_lyricTimestamp, '')
+      .trim();
+  if (prefix.isNotEmpty) words.add(_KaraokeWord(prefix, lineMs));
+  for (var i = 0; i < matches.length; i++) {
+    final match = matches[i];
+    final ms = _stampMs(match.group(1)!, match.group(2)!, match.group(3));
+    final end = i + 1 < matches.length ? matches[i + 1].start : raw.length;
+    final text = raw
+        .substring(match.end, end)
+        .replaceAll(_lyricTimestamp, '')
+        .trim();
+    if (text.isNotEmpty) words.add(_KaraokeWord(text, ms));
+  }
+  return words.isEmpty ? null : words;
+}
 
 /// Parses LRC (or plain) lyrics into timestamped lines, sorted when timed.
 List<_LyricLine> _parseLyricsText(String text) {
   final result = <_LyricLine>[];
   for (final raw in text.split('\n')) {
-    final matches = _lyricTimestamp.allMatches(raw);
-    final content = raw.replaceAll(_lyricTimestamp, '').trim();
+    final matches = _lyricTimestamp.allMatches(raw).toList();
+    final content = raw
+        .replaceAll(_lyricTimestamp, '')
+        .replaceAll(_wordTimestamp, '')
+        .trim();
     if (matches.isEmpty) {
       if (raw.trim().isNotEmpty) result.add(_LyricLine(null, raw.trim()));
       continue;
     }
+    final firstMs = _stampMs(matches.first.group(1)!, matches.first.group(2)!, matches.first.group(3));
+    final words = _parseKaraokeWords(raw, firstMs);
     for (final match in matches) {
-      final minutes = int.parse(match.group(1)!);
-      final seconds = int.parse(match.group(2)!);
-      final fraction = match.group(3) == null
-          ? 0
-          : int.parse(match.group(3)!.padRight(3, '0').substring(0, 3));
-      result.add(_LyricLine(minutes * 60000 + seconds * 1000 + fraction, content));
+      result.add(_LyricLine(_stampMs(match.group(1)!, match.group(2)!, match.group(3)), content, words));
     }
   }
   if (result.every((line) => line.ms == null)) return result;
@@ -6549,10 +6906,11 @@ List<_LyricLine> _parseLyricsText(String text) {
 }
 
 class _LyricsSheet extends StatefulWidget {
-  const _LyricsSheet({required this.track, required this.accent, required this.tr});
+  const _LyricsSheet({required this.track, required this.accent, required this.tr, this.onBack});
   final Track track;
   final Color accent;
   final String Function(String) tr;
+  final VoidCallback? onBack;
 
   @override
   State<_LyricsSheet> createState() => _LyricsSheetState();
@@ -6569,6 +6927,7 @@ class _LyricsSheetState extends State<_LyricsSheet> {
   double _fontSize = 22;
   bool _centered = true;
   int _current = -1;
+  int _wordIndex = -1;
   final GlobalKey _activeKey = GlobalKey();
   Timer? _ticker;
 
@@ -6668,6 +7027,16 @@ class _LyricsSheetState extends State<_LyricsSheet> {
           })
           .timeout(const Duration(seconds: 25), onTimeout: () => null);
       if (!mounted) return;
+      if (text != null && text.startsWith('__err__:')) {
+        setState(() => _fetching = false);
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(
+            content: Text(widget.tr('No internet connection.')),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+        return;
+      }
       if (text == null || text.trim().isEmpty) {
         setState(() => _fetching = false);
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(
@@ -6704,18 +7073,28 @@ class _LyricsSheetState extends State<_LyricsSheet> {
         final ms = _lines[i].ms;
         if (ms != null && ms <= position + 150) index = i;
       }
-      if (index != _current && mounted) {
-        setState(() => _current = index);
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          final ctx = _activeKey.currentContext;
-          if (ctx == null) return;
-          Scrollable.ensureVisible(
-            ctx,
-            alignment: .4,
-            duration: const Duration(milliseconds: 320),
-            curve: Curves.easeOut,
-          );
+      final words = index >= 0 && index < _lines.length ? _lines[index].words : null;
+      final wordIndex = words == null
+          ? -1
+          : words.lastIndexWhere((w) => (w.ms ?? 0) <= position + 150);
+      final lineChanged = index != _current;
+      if ((lineChanged || wordIndex != _wordIndex) && mounted) {
+        setState(() {
+          _current = index;
+          _wordIndex = wordIndex;
         });
+        if (lineChanged) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            final ctx = _activeKey.currentContext;
+            if (ctx == null) return;
+            Scrollable.ensureVisible(
+              ctx,
+              alignment: .4,
+              duration: const Duration(milliseconds: 320),
+              curve: Curves.easeOut,
+            );
+          });
+        }
       }
     } catch (_) {}
   }
@@ -6730,6 +7109,11 @@ class _LyricsSheetState extends State<_LyricsSheet> {
           padding: const EdgeInsets.fromLTRB(16, 0, 8, 6),
           child: Row(
             children: [
+              if (widget.onBack != null)
+                IconButton(
+                  onPressed: widget.onBack,
+                  icon: const Icon(Icons.arrow_back_rounded, size: 20),
+                ),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -6801,9 +7185,19 @@ class _LyricsSheetState extends State<_LyricsSheet> {
                         ),
                         const SizedBox(height: 12),
                         FilledButton.icon(
-                          onPressed: _fetchOnline,
-                          icon: const Icon(Icons.cloud_download_outlined, size: 18),
-                          label: Text(t('Download lyrics from the internet')),
+                          onPressed: _fetching ? null : _fetchOnline,
+                          icon: _fetching
+                              ? SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black),
+                                )
+                              : const Icon(Icons.cloud_download_outlined, size: 18),
+                          label: Text(
+                            _fetching
+                                ? t('Downloading…')
+                                : t('Download lyrics from the internet'),
+                          ),
                           style: FilledButton.styleFrom(backgroundColor: accent),
                         ),
                       ],
@@ -6831,10 +7225,25 @@ class _LyricsSheetState extends State<_LyricsSheet> {
                             fontWeight: active ? FontWeight.w800 : FontWeight.w500,
                             color: active ? accent : Colors.white,
                           ),
-                          child: Text(
-                            line.text.isEmpty ? '♪' : line.text,
-                            textAlign: _centered ? TextAlign.center : TextAlign.start,
-                          ),
+                          child: line.words != null && active
+                              ? Text.rich(
+                                  TextSpan(
+                                    children: [
+                                      for (var w = 0; w < line.words!.length; w++)
+                                        TextSpan(
+                                          text: '${line.words![w].text} ',
+                                          style: TextStyle(
+                                            color: w <= _wordIndex ? accent : Colors.white,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                  textAlign: _centered ? TextAlign.center : TextAlign.start,
+                                )
+                              : Text(
+                                  line.text.isEmpty ? '♪' : line.text,
+                                  textAlign: _centered ? TextAlign.center : TextAlign.start,
+                                ),
                         ),
                       ),
                     );
@@ -8276,6 +8685,16 @@ class _ArtLyricsState extends State<_ArtLyrics> {
           })
           .timeout(const Duration(seconds: 25), onTimeout: () => null);
       if (!mounted) return;
+      if (text != null && text.startsWith('__err__:')) {
+        setState(() => _fetching = false);
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(
+            content: Text(widget.tr('No internet connection.')),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+        return;
+      }
       if (text != null && text.trim().isNotEmpty) {
         setState(() => _lines = _spread(_parseLyricsText(text)));
         try {
@@ -8665,6 +9084,238 @@ class _UpdateInbox extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Full-screen lyrics
+// ---------------------------------------------------------------------------
+
+class _FullLyricsScreen extends StatelessWidget {
+  const _FullLyricsScreen({
+    required this.track,
+    required this.accent,
+    required this.tr,
+    required this.art,
+  });
+  final Track track;
+  final Color accent;
+  final String Function(String) tr;
+  final Future<Uint8List?> Function(int albumId) art;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: Stack(
+        children: [
+          Positioned.fill(child: _BlurredArtwork(albumId: track.albumId, art: art)),
+          Positioned.fill(child: ColoredBox(color: Colors.black.withValues(alpha: .62))),
+          SafeArea(
+            child: _LyricsSheet(
+              track: track,
+              accent: accent,
+              tr: tr,
+              onBack: () => Navigator.of(context).pop(),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Album artwork blurred as a full-screen lyrics backdrop.
+class _BlurredArtwork extends StatelessWidget {
+  const _BlurredArtwork({required this.albumId, required this.art});
+  final int albumId;
+  final Future<Uint8List?> Function(int albumId) art;
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<Uint8List?>(
+      future: art(albumId),
+      builder: (context, snapshot) {
+        final bytes = snapshot.data;
+        if (bytes == null) return const ColoredBox(color: Color(0xFF0B0B0D));
+        return ImageFiltered(
+          imageFilter: ImageFilter.blur(sigmaX: 38, sigmaY: 38),
+          child: Image.memory(
+            bytes,
+            fit: BoxFit.cover,
+            width: double.infinity,
+            height: double.infinity,
+            gaplessPlayback: true,
+          ),
+        );
+      },
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Share the now-playing card as an image
+// ---------------------------------------------------------------------------
+
+class _ShareTrackSheet extends StatefulWidget {
+  const _ShareTrackSheet({
+    required this.track,
+    required this.accent,
+    required this.tr,
+    required this.art,
+  });
+  final Track track;
+  final Color accent;
+  final String Function(String) tr;
+  final Future<Uint8List?> Function(int albumId) art;
+
+  @override
+  State<_ShareTrackSheet> createState() => _ShareTrackSheetState();
+}
+
+class _ShareTrackSheetState extends State<_ShareTrackSheet> {
+  final GlobalKey _boundary = GlobalKey();
+  bool _busy = false;
+
+  String _t(String en) => widget.tr(en);
+
+  Future<void> _share() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final boundary = _boundary.currentContext?.findRenderObject() as RenderRepaintBoundary?;
+      if (boundary == null) return;
+      final image = await boundary.toImage(pixelRatio: 2.4);
+      final data = await image.toByteData(format: ui.ImageByteFormat.png);
+      if (data == null) return;
+      await _settingsChannel.invokeMethod('shareImage', {
+        'bytes': data.buffer.asUint8List(),
+        'text': '${widget.track.title} — ${widget.track.artist}',
+      });
+    } catch (_) {
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(18, 16, 18, 14),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            RepaintBoundary(
+              key: _boundary,
+              child: Container(
+                width: 320,
+                padding: const EdgeInsets.all(18),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [
+                      const Color(0xFF141414),
+                      widget.accent.withValues(alpha: .28),
+                      Colors.black,
+                    ],
+                  ),
+                  borderRadius: BorderRadius.circular(24),
+                  border: Border.all(color: widget.accent.withValues(alpha: .5)),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(16),
+                      child: SizedBox(
+                        width: 200,
+                        height: 200,
+                        child: _ShareArt(albumId: widget.track.albumId, art: widget.art),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Text(
+                      widget.track.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      widget.track.artist,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 12, color: Colors.white),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        const _Logo(size: 24),
+                        const SizedBox(width: 6),
+                        Text(
+                          _t('A Music Player'),
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: widget.accent,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  backgroundColor: widget.accent,
+                  foregroundColor: Colors.black,
+                  padding: const EdgeInsets.symmetric(vertical: 13),
+                ),
+                onPressed: _busy ? null : _share,
+                icon: _busy
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.share_rounded, size: 18),
+                label: Text(_t(_busy ? 'Sharing…' : 'Share')),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ShareArt extends StatelessWidget {
+  const _ShareArt({required this.albumId, required this.art});
+  final int albumId;
+  final Future<Uint8List?> Function(int albumId) art;
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<Uint8List?>(
+      future: art(albumId),
+      builder: (context, snapshot) {
+        final bytes = snapshot.data;
+        if (bytes != null) {
+          return Image.memory(bytes, fit: BoxFit.cover, gaplessPlayback: true);
+        }
+        return Container(
+          color: const Color(0xFF1B1B1E),
+          child: const Center(child: _Logo(size: 64)),
+        );
+      },
     );
   }
 }

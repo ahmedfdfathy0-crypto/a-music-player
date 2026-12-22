@@ -149,6 +149,35 @@ class MainActivity : FlutterActivity() {
                     }.start()
                 }
                 "getAudioOutput" -> result.success(audioOutput())
+                "shareImage" -> {
+                    val args = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
+                    val bytes = args["bytes"] as? ByteArray
+                    val text = args["text"] as? String ?: ""
+                    if (bytes == null) {
+                        result.error("BAD_ARGUMENT", "Missing image.", null)
+                    } else {
+                        try {
+                            val dir = File(cacheDir, "shared").apply { mkdirs() }
+                            val file = File(dir, "now_playing.png")
+                            file.writeBytes(bytes)
+                            val uri = androidx.core.content.FileProvider.getUriForFile(
+                                this,
+                                "$packageName.fileprovider",
+                                file,
+                            )
+                            val send = Intent(Intent.ACTION_SEND).apply {
+                                type = "image/png"
+                                putExtra(Intent.EXTRA_STREAM, uri)
+                                if (text.isNotBlank()) putExtra(Intent.EXTRA_TEXT, text)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            startActivity(Intent.createChooser(send, "Share"))
+                            result.success(null)
+                        } catch (e: Exception) {
+                            result.error("SHARE_FAILED", e.message, null)
+                        }
+                    }
+                }
                 "getSpectrum" -> result.success(PlaybackService.instance?.spectrumSnapshot() ?: emptyList<Float>())
                 "setSpectrumEnabled" -> {
                     PlaybackService.instance?.setSpectrumEnabled(call.arguments == true)
@@ -252,12 +281,17 @@ class MainActivity : FlutterActivity() {
                             karaokeAmount = (args["karaokeAmount"] as? Number)?.toFloat() ?: (current["karaokeAmount"] as Double).toFloat(),
                             subBass = (args["subBass"] as? Number)?.toFloat() ?: (current["subBass"] as Double).toFloat(),
                             noiseGate = (args["noiseGate"] as? Number)?.toFloat() ?: (current["noiseGate"] as Double).toFloat(),
+                            crossfeed = (args["crossfeed"] as? Number)?.toFloat() ?: (current["crossfeed"] as Double).toFloat(),
+                            nightMode = args["nightMode"] as? Boolean ?: current["nightMode"] as Boolean,
                         )
                         result.success(service.dspState())
                     }
                 }
-                "setPlayback" -> {
-                    if (service == null) {
+                "setSkipSilence" -> {
+                    service?.setSkipSilence(call.arguments == true)
+                    result.success(null)
+                }
+                "setPlayback" -> {                    if (service == null) {
                         result.error("PLAYER_NOT_READY", "Audio service is starting.", null)
                     } else {
                         val args = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
@@ -382,6 +416,12 @@ class MainActivity : FlutterActivity() {
                     }
                     (args["updateInbox"] as? String)?.let {
                         editor.putString("update_inbox", it)
+                    }
+                    (args["outputDspMemory"] as? String)?.let {
+                        editor.putString("output_dsp_memory", it)
+                    }
+                    (args["ratings"] as? String)?.let {
+                        editor.putString("ratings", it)
                     }
                     (args["skippedUpdate"] as? String)?.let {
                         editor.putString("skipped_update", it)
@@ -600,6 +640,8 @@ class MainActivity : FlutterActivity() {
         "lyricsKnown" to (prefs.getString("lyrics_known", "") ?: ""),
         "deviceProfile" to (prefs.getString("device_profile", "Automatic") ?: "Automatic"),
         "updateInbox" to (prefs.getString("update_inbox", "[]") ?: "[]"),
+        "outputDspMemory" to (prefs.getString("output_dsp_memory", "{}") ?: "{}"),
+        "ratings" to (prefs.getString("ratings", "{}") ?: "{}"),
         "skippedUpdate" to (prefs.getString("skipped_update", "") ?: ""),
         "autoDownloadUpdates" to prefs.getBoolean("auto_download_updates", false),
         "performanceProfile" to prefs.getInt("performance_profile", 1).coerceIn(0, 2),
@@ -632,6 +674,9 @@ class MainActivity : FlutterActivity() {
         "karaokeAmount" to 0.8,
         "subBass" to 0.0,
         "noiseGate" to 0.0,
+        "crossfeed" to 0.0,
+        "nightMode" to false,
+        "skipSilence" to false,
         "speed" to 1.0,
         "lockPitch" to true,
     )
@@ -880,8 +925,19 @@ class MainActivity : FlutterActivity() {
     /** lrclib first (synced LRC), then lyrics.ovh as a plain-text fallback. */
     private fun fetchOnlineLyrics(title: String, artist: String, durationMs: Long): String? {
         if (title.isBlank()) return null
+        if (!hasInternet()) return "__err__:offline"
         fromLrclib(title, artist, durationMs)?.let { return it }
         return fromLyricsOvh(title, artist)
+    }
+
+    /** Whether any network currently reports internet access. */
+    private fun hasInternet(): Boolean = try {
+        val manager = getSystemService(android.net.ConnectivityManager::class.java)
+        val network = manager?.activeNetwork
+        val caps = network?.let { manager.getNetworkCapabilities(it) }
+        caps?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+    } catch (_: Exception) {
+        false
     }
 
     private fun fromLrclib(title: String, artist: String, durationMs: Long): String? {
