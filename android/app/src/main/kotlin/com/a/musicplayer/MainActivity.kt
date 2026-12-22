@@ -17,6 +17,10 @@ import org.json.JSONObject
 import java.io.File
 
 class MainActivity : FlutterActivity() {
+    companion object {
+        const val EXTRA_INSTALL_UPDATE = "install_update"
+    }
+
     private val playerChannelName = "com.a.musicplayer/player"
     private val dspChannelName = "com.a.musicplayer/dsp"
     private val settingsChannelName = "com.a.musicplayer/settings"
@@ -33,6 +37,14 @@ class MainActivity : FlutterActivity() {
         super.onCreate(savedInstanceState)
         PlaybackService.installCrashHandlerStatic(filesDir)
         startService(Intent(this, PlaybackService::class.java))
+        handleInstallIntent(intent)
+    }
+
+    /** Notification "install" action brings the activity here, then opens the installer. */
+    private fun handleInstallIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_INSTALL_UPDATE, false) != true) return
+        intent.removeExtra(EXTRA_INSTALL_UPDATE)
+        window.decorView.post { UpdateManager.install(this) }
     }
 
     override fun onStart() {
@@ -51,6 +63,7 @@ class MainActivity : FlutterActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         forwardIntent(intent)
+        handleInstallIntent(intent)
     }
 
     /** Audio files opened from other apps and home-screen shortcuts reach the service. */
@@ -300,6 +313,20 @@ class MainActivity : FlutterActivity() {
                 }
                 "installUpdate" -> result.success(UpdateManager.install(this))
                 "getAppVersion" -> result.success(UpdateManager.appVersion(this))
+                "showUpdateNotification" -> {
+                    val args = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
+                    UpdateManager.showAvailable(
+                        this,
+                        args["version"] as? String ?: "",
+                        args["summary"] as? String ?: "",
+                        args["apkUrl"] as? String ?: "",
+                    )
+                    result.success(null)
+                }
+                "hideUpdateNotification" -> {
+                    UpdateManager.cancelNotification(this)
+                    result.success(null)
+                }
                 "setSettings" -> {
                     val args = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
                     val editor = prefs.edit()

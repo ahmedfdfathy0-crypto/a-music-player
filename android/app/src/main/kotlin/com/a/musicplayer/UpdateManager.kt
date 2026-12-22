@@ -12,7 +12,6 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.CancellationException
 import java.util.concurrent.Executors
-
 /**
  * In-app update pipeline: checks GitHub releases, downloads the APK matching
  * this device's ABI and hands it to the system installer.
@@ -142,8 +141,119 @@ object UpdateManager {
         }
     }
 
-    private fun abiAssetName(): String {
-        val abis = Build.SUPPORTED_ABIS
+    // ------------------------------------------------------------ notifications
+
+    private const val UPDATE_CHANNEL = "app_updates"
+    private const val UPDATE_NOTIFICATION_ID = 2001
+
+    private fun ensureChannel(context: Context) {
+        val manager = context.getSystemService(android.app.NotificationManager::class.java) ?: return
+        if (manager.getNotificationChannel(UPDATE_CHANNEL) == null) {
+            val channel = android.app.NotificationChannel(
+                UPDATE_CHANNEL,
+                "Updates",
+                android.app.NotificationManager.IMPORTANCE_LOW,
+            ).apply { setShowBadge(false) }
+            manager.createNotificationChannel(channel)
+        }
+    }
+
+    private fun builder(context: Context): android.app.Notification.Builder? {
+        val manager = context.getSystemService(android.app.NotificationManager::class.java) ?: return null
+        if (!manager.areNotificationsEnabled()) return null
+        ensureChannel(context)
+        val open = android.app.PendingIntent.getActivity(
+            context,
+            0,
+            Intent(context, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
+        )
+        return android.app.Notification.Builder(context, UPDATE_CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat_a)
+            .setColor(0xFFE10600.toInt())
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+    }
+
+    /** A new release was found: shows its changelog summary with a download action. */
+    fun showAvailable(context: Context, version: String, summary: String, apkUrl: String) {
+        val notification = builder(context) ?: return
+        notification
+            .setContentTitle("تحديث جديد متاح: v$version")
+            .setContentText(summary)
+            .setStyle(android.app.Notification.BigTextStyle().bigText(summary))
+        if (apkUrl.isNotBlank()) {
+            val download = android.app.PendingIntent.getService(
+                context,
+                1,
+                Intent(context, PlaybackService::class.java)
+                    .setAction(PlaybackService.ACTION_UPDATE_DOWNLOAD)
+                    .putExtra("apk_url", apkUrl)
+                    .putExtra("apk_version", version),
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
+            )
+            notification.addAction(
+                android.app.Notification.Action.Builder(
+                    android.graphics.drawable.Icon.createWithResource(context, android.R.drawable.stat_sys_download),
+                    "تنزيل",
+                    download,
+                ).build(),
+            )
+        }
+        runCatching {
+            context.getSystemService(android.app.NotificationManager::class.java)
+                ?.notify(UPDATE_NOTIFICATION_ID, notification.build())
+        }
+    }
+
+    private fun showProgress(context: Context, percent: Int) {
+        val notification = builder(context) ?: return
+        notification
+            .setContentTitle("جاري تنزيل التحديث")
+            .setContentText("$percent%")
+            .setProgress(100, percent, false)
+        runCatching {
+            context.getSystemService(android.app.NotificationManager::class.java)
+                ?.notify(UPDATE_NOTIFICATION_ID, notification.build())
+        }
+    }
+
+    /** The APK is downloaded: an install action opens the app and the system installer. */
+    fun showReady(context: Context) {
+        val notification = builder(context) ?: return
+        val install = android.app.PendingIntent.getActivity(
+            context,
+            2,
+            Intent(context, MainActivity::class.java)
+                .putExtra(MainActivity.EXTRA_INSTALL_UPDATE, true)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
+        )
+        notification
+            .setContentTitle("التحديث جاهز للتثبيت")
+            .setContentText("اضغط «تثبيت» لإكمال التحديث")
+            .addAction(
+                android.app.Notification.Action.Builder(
+                    android.graphics.drawable.Icon.createWithResource(context, android.R.drawable.stat_sys_download_done),
+                    "تثبيت",
+                    install,
+                ).build(),
+            )
+        runCatching {
+            context.getSystemService(android.app.NotificationManager::class.java)
+                ?.notify(UPDATE_NOTIFICATION_ID, notification.build())
+        }
+    }
+
+    fun cancelNotification(context: Context) {
+        runCatching {
+            context.getSystemService(android.app.NotificationManager::class.java)?.cancel(UPDATE_NOTIFICATION_ID)
+        }
+    }
+
+    private fun abiAssetName(): String {        val abis = Build.SUPPORTED_ABIS
         return when {
             abis.contains("arm64-v8a") -> "app-arm64-v8a-release.apk"
             abis.contains("armeabi-v7a") -> "app-armeabi-v7a-release.apk"
@@ -211,6 +321,7 @@ object UpdateManager {
                         val buffer = ByteArray(64 * 1024)
                         var downloaded = 0L
                         var lastPercent = -1
+                        var lastNotified = -1
                         while (true) {
                             if (cancelRequested) throw CancellationException("cancelled")
                             val read = input.read(buffer)
@@ -225,6 +336,10 @@ object UpdateManager {
                                     "downloadedBytes" to downloaded,
                                     "totalBytes" to if (total > 0) total else 0L,
                                 )
+                            }
+                            if (percent >= 0 && percent % 10 == 0 && percent != lastNotified) {
+                                lastNotified = percent
+                                showProgress(app, percent)
                             }
                         }
                     }
@@ -247,6 +362,7 @@ object UpdateManager {
                     "latest" to (info["versionName"] ?: version),
                     "error" to null,
                 )
+                showReady(app)
             } finally {
                 conn.disconnect()
             }

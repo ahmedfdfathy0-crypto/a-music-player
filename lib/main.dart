@@ -257,6 +257,7 @@ class IslandSettings {
     this.barCount = 6,
     this.compactControls = false,
     this.beatPulse = true,
+    this.cardStyle = 0,
     this.themes = '{}',
     this.activeTheme = '',
   });
@@ -297,6 +298,9 @@ class IslandSettings {
   final int barCount;
   final bool compactControls;
   final bool beatPulse;
+
+  /// Expanded island look: 0 = classic, 1 = media card.
+  final int cardStyle;
 
   /// User themes as a JSON object: name → settings map.
   final String themes;
@@ -348,6 +352,7 @@ class IslandSettings {
     int? barCount,
     bool? compactControls,
     bool? beatPulse,
+    int? cardStyle,
     String? themes,
     String? activeTheme,
   }) => IslandSettings(
@@ -380,6 +385,7 @@ class IslandSettings {
     barCount: barCount ?? this.barCount,
     compactControls: compactControls ?? this.compactControls,
     beatPulse: beatPulse ?? this.beatPulse,
+    cardStyle: cardStyle ?? this.cardStyle,
     themes: themes ?? this.themes,
     activeTheme: activeTheme ?? this.activeTheme,
   );
@@ -414,6 +420,7 @@ class IslandSettings {
     barCount: ((m['barCount'] as num?)?.toInt() ?? 6).clamp(3, 10),
     compactControls: m['compactControls'] == true,
     beatPulse: m['beatPulse'] != false,
+    cardStyle: ((m['cardStyle'] as num?)?.toInt() ?? 0).clamp(0, 1),
     themes: '${m['themes'] ?? '{}'}',
     activeTheme: '${m['activeTheme'] ?? ''}',
   );
@@ -448,6 +455,7 @@ class IslandSettings {
     'barCount': barCount,
     'compactControls': compactControls,
     'beatPulse': beatPulse,
+    'cardStyle': cardStyle,
     'themes': themes,
     'activeTheme': activeTheme,
   };
@@ -549,7 +557,11 @@ class _AMusicAppState extends State<AMusicApp> {
           ),
           disableAnimations: _settings.value.performanceProfile == 0,
         ),
-        child: child ?? const SizedBox.shrink(),
+        child: AnimatedTheme(
+          data: _appTheme(_settings.value),
+          duration: const Duration(milliseconds: 350),
+          child: child ?? const SizedBox.shrink(),
+        ),
       ),
     ),
     home: PlayerHome(settings: _settings),
@@ -1048,7 +1060,31 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     if (skipped.isNotEmpty && latest == skipped) return;
     setState(() => _availableUpdate = info);
     _showUpdateBanner(info);
+    _showUpdateNotification(info);
     if (_settings.autoDownloadUpdates) _downloadUpdate();
+  }
+
+  /// System notification with a short changelog summary and a download action.
+  Future<void> _showUpdateNotification(Map<String, dynamic> info) async {
+    try {
+      await _settingsChannel.invokeMethod('showUpdateNotification', {
+        'version': '${info['latest'] ?? ''}'.replaceFirst(RegExp(r'^v'), ''),
+        'summary': _updateSummary(info),
+        'apkUrl': '${info['apkUrl'] ?? ''}',
+      });
+    } catch (_) {}
+  }
+
+  String _updateSummary(Map<String, dynamic> info) {
+    final notes = '${info['notes'] ?? ''}'.trim();
+    if (notes.isEmpty) return _t('Improvements and fixes.');
+    final lines = notes
+        .split('\n')
+        .map((l) => l.replaceFirst(RegExp(r'^[#*\-\s]+'), '').trim())
+        .where((l) => l.isNotEmpty && !l.startsWith('>'))
+        .take(3)
+        .join(' • ');
+    return lines.length > 240 ? '${lines.substring(0, 240)}…' : lines;
   }
 
   void _showUpdateBanner(Map<String, dynamic> info) {
@@ -1146,6 +1182,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
   void _skipUpdate() {
     final latest = '${_availableUpdate?['latest'] ?? ''}'.replaceFirst(RegExp(r'^v'), '');
     setState(() => _availableUpdate = null);
+    _settingsChannel.invokeMethod('hideUpdateNotification').catchError((_) => null);
     if (latest.isNotEmpty) {
       _updateSettings(_settings.copyWith(skippedUpdate: latest));
     }
@@ -1724,8 +1761,17 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     } catch (_) {}
   }
 
-  Future<void> _control(String method, [dynamic args]) async {
-    try {
+  /// Seeks by [deltaMs] (e.g. ±10 s) inside the current track.
+  Future<void> _seekBy(int deltaMs) async {
+    final position = (_state['positionMs'] as num?)?.toInt() ?? 0;
+    final duration = (_state['durationMs'] as num?)?.toInt() ?? 0;
+    var target = position + deltaMs;
+    if (target < 0) target = 0;
+    if (duration > 0 && target > duration) target = duration;
+    await _control('seekTo', target);
+  }
+
+  Future<void> _control(String method, [dynamic args]) async {    try {
       await _playerChannel.invokeMethod(method, args);
       await _refreshState();
     } on PlatformException catch (e) {
@@ -2041,12 +2087,13 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
           ),
           ),
         ),
-        bottomNavigationBar: (_tvOverride ?? _isTv) ? null : NavigationBar(
+        bottomNavigationBar: ((_tvOverride ?? _isTv) || MediaQuery.sizeOf(context).width >= 720) ? null : NavigationBar(
           height: 66,
           backgroundColor: Colors.black,
           indicatorColor: accent.withValues(alpha: .16),
           selectedIndex: _tab,
           onDestinationSelected: (i) {
+            HapticFeedback.selectionClick();
             setState(() => _tab = i);
             if (i == 2) _refreshDsp();
           },
@@ -2080,7 +2127,8 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
   // -- TV shell ------------------------------------------------------------
 
   Widget _withTvShell(Widget content) {
-    final isTv = _tvOverride ?? _isTv;
+    // Wide screens (tablets) get the same side rail as TV, keeping the list clear.
+    final isTv = (_tvOverride ?? _isTv) || MediaQuery.sizeOf(context).width >= 720;
     if (!isTv) return content;
     final accent = _settings.accent;
     return Shortcuts(
@@ -2134,6 +2182,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                   ),
                 ),
                 onDestinationSelected: (i) {
+                  HapticFeedback.selectionClick();
                   setState(() => _tab = i);
                   if (i == 2) _refreshDsp();
                 },
@@ -2181,6 +2230,8 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
   Widget _libraryView() {
     final accent = _settings.accent;
     final list = _visible;
+    final wide = MediaQuery.sizeOf(context).width >= 720;
+    final smartLists = _smartPlaylists();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -2270,7 +2321,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
-          child: _dashboard(),
+          child: _dashboard(compact: !wide),
         ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
@@ -2335,14 +2386,28 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                   ),
                 ),
               ),
+              if (!wide)
+                PopupMenuButton<int>(
+                  tooltip: _t('Smart lists'),
+                  icon: Icon(Icons.auto_awesome_motion_rounded, size: 18, color: accent),
+                  color: _panelHigh,
+                  onSelected: (i) => _openSmartList(smartLists[i].key, smartLists[i].value),
+                  itemBuilder: (_) => [
+                    for (var i = 0; i < smartLists.length; i++)
+                      PopupMenuItem(
+                        value: i,
+                        child: Text('${smartLists[i].key} · ${smartLists[i].value.length}'),
+                      ),
+                  ],
+                ),
             ],
           ),
         ),
         const SizedBox(height: 2),
-        _smartRow(),
+        if (wide) _smartRow(),
         Expanded(
           child: _loading
-              ? Center(child: CircularProgressIndicator(color: accent))
+              ? _librarySkeleton()
               : _error != null
               ? _empty(_error!, Icons.error_outline)
               : list.isEmpty
@@ -2357,6 +2422,20 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                       ? 'No play counts yet.'
                       : 'No matching tracks.',
                   Icons.music_off_outlined,
+                  action: _tracks.isEmpty
+                      ? TextButton(
+                          onPressed: () => _loadLibrary(force: true),
+                          child: Text(_t('Rescan library')),
+                        )
+                      : (_search.text.isNotEmpty || _filter != 0)
+                      ? TextButton(
+                          onPressed: () {
+                            _search.clear();
+                            setState(() => _filter = 0);
+                          },
+                          child: Text(_t('Clear filters')),
+                        )
+                      : null,
                 )
               : RefreshIndicator(
                   color: accent,
@@ -2383,15 +2462,28 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                           active: active,
                           art: _albumArt,
                         ),
-                        title: Text(
-                          t.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                            color: active ? accent : Colors.white,
-                          ),
+                        title: Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                t.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                                  color: active ? accent : Colors.white,
+                                ),
+                              ),
+                            ),
+                            if (active) ...[
+                              const SizedBox(width: 6),
+                              _MiniBars(
+                                playing: _state['isPlaying'] == true,
+                                color: accent,
+                              ),
+                            ],
+                          ],
                         ),
                         subtitle: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -2445,7 +2537,9 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
 
   // -- smart library widgets ----------------------------------------------
 
-  Widget _dashboard() {
+  Widget _librarySkeleton() => const _SkeletonList(rows: 9);
+
+  Widget _dashboard({bool compact = false}) {
     final plays = _playCounts.values.fold<int>(0, (sum, v) => sum + v);
     final artists = _tracks.map((t) => t.artist).where((a) => a.trim().isNotEmpty).toSet().length;
     final albums = _tracks.map((t) => t.albumId).where((id) => id > 0).toSet().length;
@@ -2480,21 +2574,31 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               stat(_t('Plays'), '$plays'),
             ],
           ),
-          if (topTitle != null) ...[
+          if (!compact && topTitle != null) ...[
             const SizedBox(height: 6),
-            Row(
-              children: [
-                Icon(Icons.local_fire_department_rounded, size: 13, color: _settings.accent),
-                const SizedBox(width: 5),
-                Expanded(
-                  child: Text(
-                    '${_t('Most played')}: $topTitle',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 11, color: Colors.white),
+            InkWell(
+              onTap: () {
+                final lists = _smartPlaylists();
+                final most = lists.firstWhere(
+                  (e) => e.key == 'Most played',
+                  orElse: () => MapEntry('Most played', <Track>[]),
+                );
+                _openSmartList(most.key, most.value);
+              },
+              child: Row(
+                children: [
+                  Icon(Icons.local_fire_department_rounded, size: 13, color: _settings.accent),
+                  const SizedBox(width: 5),
+                  Expanded(
+                    child: Text(
+                      '${_t('Most played')}: $topTitle',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 11, color: Colors.white),
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ],
         ],
@@ -2784,11 +2888,25 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                 icon: const Icon(Icons.skip_previous_rounded),
                 iconSize: 34,
               ),
+              IconButton(
+                tooltip: _t('Back 10 seconds'),
+                visualDensity: VisualDensity.compact,
+                onPressed: () => _seekBy(-10000),
+                icon: const Icon(Icons.replay_10_rounded),
+                iconSize: 28,
+              ),
               _GlowPlayButton(
                 accent: accent,
                 playing: playing,
                 onPressed: () => _control('togglePlay'),
                 tr: _t,
+              ),
+              IconButton(
+                tooltip: _t('Forward 10 seconds'),
+                visualDensity: VisualDensity.compact,
+                onPressed: () => _seekBy(10000),
+                icon: const Icon(Icons.forward_10_rounded),
+                iconSize: 28,
               ),
               IconButton(
                 tooltip: _t('Next'),
@@ -4775,8 +4893,12 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     final rawDuration = (_state['durationMs'] as num?)?.toInt() ?? 0;
     final duration = rawDuration > 0 ? rawDuration : t.durationMs;
     final progress = duration > 0 ? (position / duration).clamp(0.0, 1.0) : 0.0;
-    return InkWell(
-      onTap: () => setState(() => _tab = 1),
+    return GestureDetector(
+      onVerticalDragEnd: (details) {
+        if ((details.primaryVelocity ?? 0) < -250) setState(() => _tab = 1);
+      },
+      child: InkWell(
+        onTap: () => setState(() => _tab = 1),
       child: Container(
         margin: const EdgeInsets.fromLTRB(12, 4, 12, 7),
         decoration: BoxDecoration(
@@ -4835,10 +4957,11 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
           ],
         ),
       ),
+      ),
     );
   }
 
-  Widget _empty(String message, IconData icon) => Center(
+  Widget _empty(String message, IconData icon, {Widget? action}) => Center(
     child: Padding(
       padding: const EdgeInsets.all(32),
       child: Column(
@@ -4851,6 +4974,10 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
             textAlign: TextAlign.center,
             style: const TextStyle(color: Colors.white, height: 1.45),
           ),
+          if (action != null) ...[
+            const SizedBox(height: 14),
+            action,
+          ],
         ],
       ),
     ),
@@ -5353,6 +5480,7 @@ const _arabic = <String, String>{
   'Release notes': 'ملاحظات الإصدار',
   'No notes for this release.': 'لا توجد ملاحظات لهذا الإصدار.',
   'remaining': 'المتبقي',
+  'Improvements and fixes.': 'تحسينات وإصلاحات.',
   // Update automation (2.0.4)
   'Auto-download updates': 'تنزيل التحديثات تلقائيًا',
   'Downloads a new version as soon as it is found': 'ينزّل الإصدار الجديد فور العثور عليه',
@@ -5372,6 +5500,11 @@ const _arabic = <String, String>{
   'Controls in compact mode': 'أزرار التحكم في الوضع المضغوط',
   'Beat pulse': 'نبض على الإيقاع',
   'Spectrum bars': 'أعمدة الطيف',
+  'Smart lists': 'القوائم الذكية',
+  'Media card layout': 'تصميم بطاقة الموسيقى',
+  'Clear filters': 'مسح الفلاتر',
+  'Back 10 seconds': 'ارجع 10 ثوانٍ',
+  'Forward 10 seconds': 'قدّم 10 ثوانٍ',
   // Crash diagnostics (2.0.5)
   'Crash log': 'سجل الانهيار',
   'No crash was recorded.': 'لا يوجد انهيار مسجّل.',
@@ -6398,6 +6531,11 @@ class _IslandStudioState extends State<_IslandStudio> {
                   _s.mode,
                   (v) => setState(() => _s = _s.copyWith(mode: v)),
                 ),
+                _switchRow(
+                  'Media card layout',
+                  _s.cardStyle == 1,
+                  (v) => setState(() => _s = _s.copyWith(cardStyle: v ? 1 : 0)),
+                ),
               ]),
               _section(_t('Appearance'), [
                 _label(_t('Color')),
@@ -7226,4 +7364,80 @@ class _WelcomeOverlayState extends State<_WelcomeOverlay>
       ),
     );
   }
+}
+
+/// Shimmering placeholder rows while the library loads.
+class _SkeletonList extends StatefulWidget {
+  const _SkeletonList({this.rows = 8});
+  final int rows;
+
+  @override
+  State<_SkeletonList> createState() => _SkeletonListState();
+}
+
+class _SkeletonListState extends State<_SkeletonList>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1100),
+  )..repeat(reverse: true);
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => ListView.builder(
+    padding: const EdgeInsets.fromLTRB(14, 8, 14, 14),
+    itemCount: widget.rows,
+    itemBuilder: (_, i) => FadeTransition(
+      opacity: Tween(begin: .35, end: .8).animate(_c),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 7),
+        child: Row(
+          children: [
+            Container(
+              width: 46,
+              height: 46,
+              decoration: BoxDecoration(
+                color: const Color(0xFF1B1B1E),
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  FractionallySizedBox(
+                    widthFactor: i.isEven ? .7 : .55,
+                    child: Container(
+                      height: 12,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF1B1B1E),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 7),
+                  FractionallySizedBox(
+                    widthFactor: .4,
+                    child: Container(
+                      height: 9,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF141416),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 }

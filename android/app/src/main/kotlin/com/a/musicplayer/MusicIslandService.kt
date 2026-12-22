@@ -147,9 +147,10 @@ class MusicIslandService : Service() {
     private var arabicUi = false
     private var wasPlaying = false
     private lateinit var timeRow: LinearLayout
+    private lateinit var mainRow: LinearLayout
+    private lateinit var handleIcon: ImageView
     private var modeAnimating = false
-    private var lastTapAt = 0L
-    private val singleTap = Runnable { cycleMode() }
+    private var hiddenHandle = false
 
     private lateinit var root: LinearLayout
     private lateinit var artwork: ImageView
@@ -161,6 +162,7 @@ class MusicIslandService : Service() {
     private lateinit var bars: IslandBars
     private lateinit var playButton: ImageButton
     private lateinit var controls: LinearLayout
+    private lateinit var controlsPlay: ImageButton
 
     private val accent: Int get() = parseColor(settings.color)
 
@@ -320,8 +322,7 @@ class MusicIslandService : Service() {
         params = null
         lastPlaying = null
         modeAnimating = false
-        lastTapAt = 0L
-        mainHandler.removeCallbacks(singleTap)
+        hiddenHandle = false
         view.animate().cancel()
         view.scaleX = 1f
         view.scaleY = 1f
@@ -341,6 +342,15 @@ class MusicIslandService : Service() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
+        mainRow = row
+        // Tiny handle shown while the island is hidden by the user.
+        handleIcon = ImageView(this).apply {
+            setImageResource(R.drawable.ic_stat_a)
+            setColorFilter(Color.WHITE)
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(dp(20), dp(20)).apply { gravity = Gravity.CENTER }
+        }
+        root.addView(handleIcon)
         artwork = ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
             clipToOutline = true
@@ -418,12 +428,16 @@ class MusicIslandService : Service() {
         info.addView(progress)
         info.addView(timeRow)
         bars = IslandBars(this)
+        bars.setOnClickListener {
+            // The equalizer glyph opens the full media card.
+            haptic()
+            switchMode(2)
+        }
         playButton = iconButton(R.drawable.ic_shortcut_play) {
             PlaybackService.instance?.togglePlay()
         }
         val closeButton = iconButton(R.drawable.ic_shortcut_close) {
-            dismissed = true
-            removeOverlay()
+            if (settings.mode == 2) switchMode(1) else setHandle(true)
         }
         row.addView(
             artwork,
@@ -442,15 +456,16 @@ class MusicIslandService : Service() {
             PlaybackService.instance?.player?.let { p ->
                 if (p.hasPreviousMediaItem()) p.seekToPreviousMediaItem()
             }
-        }, LinearLayout.LayoutParams(dp(44), dp(40)))
-        controls.addView(iconButton(R.drawable.ic_shortcut_play) {
+        }, LinearLayout.LayoutParams(dp(40), dp(40)))
+        controlsPlay = iconButton(R.drawable.ic_shortcut_play) {
             PlaybackService.instance?.togglePlay()
-        }, LinearLayout.LayoutParams(dp(44), dp(40)))
+        }
+        controls.addView(controlsPlay, LinearLayout.LayoutParams(dp(40), dp(40)))
         controls.addView(iconButton(R.drawable.ic_shortcut_next) {
             PlaybackService.instance?.player?.let { p ->
                 if (p.hasNextMediaItem()) p.seekToNextMediaItem()
             }
-        }, LinearLayout.LayoutParams(dp(44), dp(40)))
+        }, LinearLayout.LayoutParams(dp(40), dp(40)))
         root.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         root.addView(controls, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         root.setOnTouchListener(touchListener)
@@ -505,7 +520,8 @@ class MusicIslandService : Service() {
             }
         }
         root.elevation = dpF((settings.shadow * 12).coerceIn(0f, 1f))
-        title.textSize = settings.textSize
+        val card = settings.mode == 2 && settings.cardStyle == 1
+        title.textSize = if (card) settings.textSize + 2 else settings.textSize
         title.ellipsize = if (settings.staticTitle) TextUtils.TruncateAt.END else TextUtils.TruncateAt.MARQUEE
         if (bars.levels.size != settings.barCount) bars.levels = FloatArray(settings.barCount)
         artist.textSize = (settings.textSize - 3).coerceAtLeast(9f)
@@ -523,17 +539,31 @@ class MusicIslandService : Service() {
     }
 
     private fun applyMode() {
+        if (hiddenHandle) {
+            handleIcon.visibility = View.VISIBLE
+            mainRow.visibility = View.GONE
+            controls.visibility = View.GONE
+            val lp = params ?: return
+            lp.width = dp(64)
+            lp.height = dp(36)
+            runCatching { windowManager.updateViewLayout(root, lp) }
+            return
+        }
+        handleIcon.visibility = View.GONE
+        mainRow.visibility = View.VISIBLE
         val expanded = settings.mode == 2
         val compact = settings.mode == 1
+        val card = expanded && settings.cardStyle == 1
         val showControls = expanded || (compact && settings.compactControls)
         controls.visibility = if (showControls) View.VISIBLE else View.GONE
+        controls.setPadding(0, if (card) dp(10) else dp(6), 0, if (card) dp(2) else 0)
         progress.visibility = if (expanded) View.VISIBLE else View.GONE
-        artist.visibility = if (expanded) View.VISIBLE else View.GONE
+        artist.visibility = if (expanded || card) View.VISIBLE else View.GONE
         infoColumn.visibility = if (settings.mode == 0) View.GONE else View.VISIBLE
         playButton.visibility = if (showControls) View.GONE else View.VISIBLE
         timeRow.visibility = if (expanded && settings.showTime) View.VISIBLE else View.GONE
-        title.textSize = settings.textSize
         val artSize = when {
+            card -> settings.artSize.coerceAtLeast(64)
             expanded -> settings.artSize
             compact -> 40
             else -> 22
@@ -541,6 +571,9 @@ class MusicIslandService : Service() {
         artwork.layoutParams = LinearLayout.LayoutParams(dp(artSize), dp(artSize))
         bars.visibility = if (settings.mode == 0 && !settings.animMinimal) View.INVISIBLE else View.VISIBLE
         val lp = params ?: return
+        if (lp.height != WindowManager.LayoutParams.WRAP_CONTENT) {
+            lp.height = WindowManager.LayoutParams.WRAP_CONTENT
+        }
         applySize(lp)
         runCatching { windowManager.updateViewLayout(root, lp) }
     }
@@ -630,10 +663,8 @@ class MusicIslandService : Service() {
             lastPlaying = playing
             playButton.setImageResource(if (playing) R.drawable.ic_shortcut_pause else R.drawable.ic_shortcut_play)
             playButton.setColorFilter(Color.BLACK)
-            (controls.getChildAt(1) as? ImageButton)?.let {
-                it.setImageResource(if (playing) R.drawable.ic_shortcut_pause else R.drawable.ic_shortcut_play)
-                it.setColorFilter(Color.WHITE)
-            }
+            controlsPlay.setImageResource(if (playing) R.drawable.ic_shortcut_pause else R.drawable.ic_shortcut_play)
+            controlsPlay.setColorFilter(Color.WHITE)
         }
         loadArtwork(player.mediaMetadata.artworkUri)
         updateBars()
@@ -661,8 +692,8 @@ class MusicIslandService : Service() {
         // "Up next" line in expanded mode.
         val nextView = nextText
         if (nextView != null) {
-            val nextIndex = player.currentMediaItemIndex + 1
-            val nextTitle = if (player.hasNextMediaItem() && nextIndex in 0 until player.mediaItemCount) {
+            val nextIndex = player.nextMediaItemIndex
+            val nextTitle = if (nextIndex >= 0 && nextIndex < player.mediaItemCount) {
                 player.getMediaItemAt(nextIndex).mediaMetadata.title?.toString() ?: ""
             } else {
                 ""
@@ -802,16 +833,12 @@ class MusicIslandService : Service() {
                         removeOverlay()
                     } else {
                         haptic()
-                        val now = android.os.SystemClock.elapsedRealtime()
-                        if (now - lastTapAt < 320L) {
-                            // Double tap: play / pause.
-                            lastTapAt = 0L
-                            mainHandler.removeCallbacks(singleTap)
-                            PlaybackService.instance?.togglePlay()
+                        if (hiddenHandle) {
+                            setHandle(false)
+                        } else if (settings.mode == 2) {
+                            switchMode(1)
                         } else {
-                            lastTapAt = now
-                            mainHandler.removeCallbacks(singleTap)
-                            mainHandler.postDelayed(singleTap, 280L)
+                            setHandle(true)
                         }
                     }
                 } else if (dragging) {
@@ -846,31 +873,53 @@ class MusicIslandService : Service() {
         runCatching { windowManager.updateViewLayout(root, lp) }
     }
 
-    private fun cycleMode() {
-        val next = when (settings.mode) {
-            0 -> 1
-            1 -> 2
-            else -> 1
-        }
-        settings = settings.copy(mode = next)
-        persistSettings()
+    /** Expands or collapses with a soft press animation. */
+    private fun switchMode(next: Int) {
         val view = overlayView ?: return
-        // Slow, soft press animation, then a springy expansion.
+        if (settings.mode == next && !hiddenHandle) return
+        hiddenHandle = false
         modeAnimating = true
         view.animate().cancel()
         view.animate()
-            .scaleX(0.93f)
-            .scaleY(0.93f)
-            .alpha(0.8f)
-            .setDuration(170L)
+            .scaleX(0.94f)
+            .scaleY(0.94f)
+            .alpha(0.55f)
+            .setDuration(130L)
             .withEndAction {
+                settings = settings.copy(mode = next)
+                persistSettings()
                 applyMode()
                 view.animate()
                     .scaleX(1f)
                     .scaleY(1f)
                     .alpha(1f)
-                    .setDuration(380L)
-                    .setInterpolator(android.view.animation.OvershootInterpolator(1.1f))
+                    .setDuration(330L)
+                    .setInterpolator(android.view.animation.DecelerateInterpolator())
+                    .withEndAction { modeAnimating = false }
+                    .start()
+            }
+            .start()
+    }
+
+    /** Hides the island into a tiny handle (or brings it back), with a fade. */
+    private fun setHandle(hidden: Boolean) {
+        val view = overlayView ?: return
+        if (hiddenHandle == hidden) return
+        modeAnimating = true
+        view.animate().cancel()
+        view.animate()
+            .alpha(0f)
+            .scaleX(0.9f)
+            .scaleY(0.9f)
+            .setDuration(120L)
+            .withEndAction {
+                hiddenHandle = hidden
+                applyMode()
+                view.animate()
+                    .alpha(1f)
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setDuration(260L)
                     .withEndAction { modeAnimating = false }
                     .start()
             }
@@ -948,6 +997,7 @@ data class IslandSettings(
     val barCount: Int = 6,
     val compactControls: Boolean = false,
     val beatPulse: Boolean = true,
+    val cardStyle: Int = 0,
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("enabled", enabled)
@@ -979,6 +1029,7 @@ data class IslandSettings(
         put("barCount", barCount)
         put("compactControls", compactControls)
         put("beatPulse", beatPulse)
+        put("cardStyle", cardStyle)
     }
 
     companion object {
@@ -1019,6 +1070,7 @@ data class IslandSettings(
                 barCount = o.optInt("barCount", 6).coerceIn(3, 10),
                 compactControls = o.optBoolean("compactControls", false),
                 beatPulse = o.optBoolean("beatPulse", true),
+                cardStyle = o.optInt("cardStyle", 0).coerceIn(0, 1),
             )
         }
     }

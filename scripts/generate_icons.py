@@ -158,22 +158,42 @@ def premultiplied_resize(width, height, pixels, box, target, canvas, margin, opa
     return out
 
 
+def add_glow(pixels, size, color=(225, 6, 0), strength=0.20, radius=0.62):
+    """Soft crimson halo behind the mark: premium depth on black."""
+    cx = cy = (size - 1) / 2.0
+    maxd = size * radius
+    for y in range(size):
+        for x in range(size):
+            dx, dy = x - cx, y - cy
+            d = (dx * dx + dy * dy) ** 0.5 / maxd
+            if d >= 1.0:
+                continue
+            g = (1.0 - d) ** 2.4 * strength
+            i = (y * size + x) * 4
+            pixels[i] = min(255, int(pixels[i] + color[0] * g))
+            pixels[i + 1] = min(255, int(pixels[i + 1] + color[1] * g))
+            pixels[i + 2] = min(255, int(pixels[i + 2] + color[2] * g))
+
+
 def main():
     width, height, pixels = read_png(SOURCE)
     box = logo_mask(width, height, pixels)
     print("source %dx%d, logo bbox %s" % (width, height, (box,)))
     for density, size in LEGACY.items():
-        px = premultiplied_resize(width, height, pixels, box, size, size, max(2, size // 10), True)
+        px = premultiplied_resize(width, height, pixels, box, size, size, max(2, size // 12), True)
+        add_glow(px, size)
         write_png(RES / ("mipmap-" + density) / "ic_launcher.png", size, size, px)
     for density, size in FOREGROUND.items():
         # Adaptive foreground: the logo sits inside the 66% safe zone.
         px = premultiplied_resize(width, height, pixels, box, size, size, size // 5, False, key_black=True)
         write_png(RES / ("drawable-" + density) / "ic_launcher_foreground.png", size, size, px)
-    big = premultiplied_resize(width, height, pixels, box, 1024, 1024, 130, True)
+    big = premultiplied_resize(width, height, pixels, box, 1024, 1024, 112, True)
+    add_glow(big, 1024, strength=0.24)
     write_png(ROOT / "assets/brand/a_launcher.png", 1024, 1024, big)
     fg = premultiplied_resize(width, height, pixels, box, 1024, 1024, 210, False, key_black=True)
     write_png(ROOT / "assets/brand/a_launcher_foreground.png", 1024, 1024, fg)
-    splash = premultiplied_resize(width, height, pixels, box, 512, 512, 40, False, key_black=True)
+    splash = premultiplied_resize(width, height, pixels, box, 512, 512, 34, False, key_black=True)
+    add_glow(splash, 512, strength=0.26)
     write_png(RES / "drawable-nodpi" / "splash_a.png", 512, 512, splash)
     print("icons written")
 

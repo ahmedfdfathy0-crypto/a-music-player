@@ -43,6 +43,7 @@ class PlaybackService : MediaSessionService() {
         const val ACTION_FORWARD = "com.a.musicplayer.action.FORWARD"
         const val ACTION_PREVIOUS = "com.a.musicplayer.action.PREVIOUS"
         const val ACTION_OPEN_AUDIO = "com.a.musicplayer.action.OPEN_AUDIO"
+        const val ACTION_UPDATE_DOWNLOAD = "com.a.musicplayer.action.UPDATE_DOWNLOAD"
 
         /** Packages allowed to open a controller besides our own app and the system. */
         private val TRUSTED_CONTROLLER_PACKAGES = setOf(
@@ -360,6 +361,11 @@ class PlaybackService : MediaSessionService() {
             ACTION_FORWARD -> player.seekForward()
             ACTION_PREVIOUS -> if (player.hasPreviousMediaItem()) player.seekToPreviousMediaItem()
             ACTION_OPEN_AUDIO, Intent.ACTION_VIEW -> intent.data?.let { playSingle(it) }
+            ACTION_UPDATE_DOWNLOAD -> {
+                val url = intent?.getStringExtra("apk_url")
+                val version = intent?.getStringExtra("apk_version") ?: ""
+                if (!url.isNullOrBlank()) UpdateManager.startDownload(this, url, version)
+            }
         }
         return START_STICKY
     }
@@ -732,11 +738,23 @@ class PlaybackService : MediaSessionService() {
     /** Play/pause used by the Flutter toggle: resuming restores full volume. */
     fun togglePlay() {
         if (!::player.isInitialized) return
-        if (player.isPlaying) {
-            player.pause()
-        } else {
-            if (player.volume < 1f) player.volume = 1f
-            player.play()
+        when {
+            player.isPlaying -> player.pause()
+            player.playbackState == Player.STATE_ENDED -> {
+                // Finished queue: rewind and restart instead of a dead play().
+                player.seekToDefaultPosition()
+                player.prepare()
+                player.play()
+            }
+            player.playbackState == Player.STATE_IDLE -> {
+                // Stopped or failed earlier: prepare before playing.
+                player.prepare()
+                player.play()
+            }
+            else -> {
+                if (player.volume < 1f) player.volume = 1f
+                player.play()
+            }
         }
     }
 
@@ -868,8 +886,21 @@ class PlaybackService : MediaSessionService() {
 
     fun enqueueNext(row: Map<String, Any?>) {
         if (!::player.isInitialized) return
+        val item = mediaItemFromRow(row)
+        if (player.mediaItemCount == 0) {
+            // Nothing is loaded: start it immediately.
+            player.setMediaItem(item)
+            player.prepare()
+            player.play()
+            saveQueue()
+            return
+        }
+        // With shuffle enabled the playback order ignores the list index,
+        // so "play next" would not be next at all. Turning shuffle off makes
+        // the request truthful.
+        if (player.shuffleModeEnabled) player.shuffleModeEnabled = false
         val index = (player.currentMediaItemIndex + 1).coerceIn(0, player.mediaItemCount)
-        player.addMediaItem(index, mediaItemFromRow(row))
+        player.addMediaItem(index, item)
         saveQueue()
     }
 
@@ -914,6 +945,15 @@ class PlaybackService : MediaSessionService() {
         preferences.edit().remove("recent_json").remove("play_counts").apply()
     }
 
+    private fun nextQueueItem(): MediaItem? {
+        val index = player.nextMediaItemIndex
+        return if (index != C.INDEX_UNSET && index in 0 until player.mediaItemCount) {
+            player.getMediaItemAt(index)
+        } else {
+            null
+        }
+    }
+
     fun playerState(): Map<String, Any?> {
         val item = player.currentMediaItem
         return mapOf(
@@ -927,10 +967,10 @@ class PlaybackService : MediaSessionService() {
             "durationMs" to (if (player.duration < 0) 0L else player.duration),
             "isReady" to (player.playbackState == Player.STATE_READY),
             "hasQueue" to (player.mediaItemCount > 0),
-            "nextTitle" to (if (player.hasNextMediaItem()) player.getMediaItemAt(player.currentMediaItemIndex + 1).mediaMetadata.title?.toString() ?: "" else ""),
+            "nextTitle" to (nextQueueItem()?.mediaMetadata?.title?.toString() ?: ""),
             "abA" to abA,
             "abB" to abB,
-            "nextArtist" to (if (player.hasNextMediaItem()) player.getMediaItemAt(player.currentMediaItemIndex + 1).mediaMetadata.artist?.toString() ?: "" else ""),
+            "nextArtist" to (nextQueueItem()?.mediaMetadata?.artist?.toString() ?: ""),
             "error" to lastError,
             "remoteUrl" to remoteUrl(),
             "sleepActive" to (sleepEndsAtTrackEnd || sleepDeadlineMs > 0L),
