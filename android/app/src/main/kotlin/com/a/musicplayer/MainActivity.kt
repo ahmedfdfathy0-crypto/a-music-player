@@ -343,6 +343,9 @@ class MainActivity : FlutterActivity() {
                     (args["skippedUpdate"] as? String)?.let {
                         editor.putString("skipped_update", it)
                     }
+                    (args["autoDownloadUpdates"] as? Boolean)?.let {
+                        editor.putBoolean("auto_download_updates", it)
+                    }
                     editor.apply()
                     result.success(settingsSnapshot(prefs))
                 }
@@ -533,6 +536,7 @@ class MainActivity : FlutterActivity() {
         "vizStyle" to prefs.getInt("viz_style", 0),
         "themePresets" to (prefs.getString("theme_presets", "{}") ?: "{}"),
         "skippedUpdate" to (prefs.getString("skipped_update", "") ?: ""),
+        "autoDownloadUpdates" to prefs.getBoolean("auto_download_updates", false),
         "performanceProfile" to prefs.getInt("performance_profile", 1).coerceIn(0, 2),
         "adaptivePerformance" to prefs.getBoolean("adaptive_performance", true),
         "ignoringBatteryOptimizations" to

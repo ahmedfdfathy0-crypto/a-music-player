@@ -46,6 +46,7 @@ class AppSettings {
     this.vizStyle = 0,
     this.themePresets = '{}',
     this.skippedUpdate = '',
+    this.autoDownloadUpdates = false,
     this.favorites = const <String>{},
   });
 
@@ -86,6 +87,9 @@ class AppSettings {
 
   /// Version the user chose to skip in the in-app update banner.
   final String skippedUpdate;
+
+  /// Downloads a found update without waiting for the user to tap.
+  final bool autoDownloadUpdates;
   final Set<String> favorites;
 
   static const accents = <Color>[
@@ -140,6 +144,7 @@ class AppSettings {
     int? vizStyle,
     String? themePresets,
     String? skippedUpdate,
+    bool? autoDownloadUpdates,
     Set<String>? favorites,
   }) => AppSettings(
     accentIndex: accentIndex ?? this.accentIndex,
@@ -164,6 +169,7 @@ class AppSettings {
     vizStyle: vizStyle ?? this.vizStyle,
     themePresets: themePresets ?? this.themePresets,
     skippedUpdate: skippedUpdate ?? this.skippedUpdate,
+    autoDownloadUpdates: autoDownloadUpdates ?? this.autoDownloadUpdates,
     favorites: favorites ?? this.favorites,
   );
 
@@ -189,6 +195,7 @@ class AppSettings {
     vizStyle: ((map['vizStyle'] as num?)?.toInt() ?? 0).clamp(0, 2),
     themePresets: '${map['themePresets'] ?? '{}'}',
     skippedUpdate: '${map['skippedUpdate'] ?? ''}',
+    autoDownloadUpdates: map['autoDownloadUpdates'] == true,
     favorites: ((map['favorites'] as List?) ?? const [])
         .map((e) => '$e')
         .toSet(),
@@ -213,6 +220,7 @@ class AppSettings {
     'vizStyle': vizStyle,
     'themePresets': themePresets,
     'skippedUpdate': skippedUpdate,
+    'autoDownloadUpdates': autoDownloadUpdates,
     'favorites': favorites.toList(),
   };
 }
@@ -853,6 +861,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
   }
 
   Future<void> _showUpdateCheck() async {
+    _lastUpdateCheck = DateTime.now();
     final info = await _checkForUpdates();
     if (!mounted) return;
     final latest = '${info?['latest'] ?? ''}'.replaceFirst(RegExp(r'^v'), '');
@@ -861,6 +870,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
       return;
     }
     final hasNew = _isNewer(latest, _appVersion);
+    if (hasNew) setState(() => _availableUpdate = info);
     await showDialog<void>(
       context: context,
       builder: (dialog) => AlertDialog(
@@ -931,6 +941,16 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     _silentUpdateCheck();
   }
 
+  String _lastCheckLabel() {
+    final last = _lastUpdateCheck;
+    if (last == null) return _t('Never');
+    final diff = DateTime.now().difference(last);
+    if (diff.inMinutes < 1) return _t('Just now');
+    if (diff.inHours < 1) return '${diff.inMinutes} ${_t('min ago')}';
+    if (diff.inDays < 1) return '${diff.inHours} ${_t('h ago')}';
+    return '${diff.inDays} ${_t('d ago')}';
+  }
+
   Future<void> _silentUpdateCheck() async {
     if (!mounted) return;
     _lastUpdateCheck = DateTime.now();
@@ -943,6 +963,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     if (skipped.isNotEmpty && latest == skipped) return;
     setState(() => _availableUpdate = info);
     _showUpdateBanner(info);
+    if (_settings.autoDownloadUpdates) _downloadUpdate();
   }
 
   void _showUpdateBanner(Map<String, dynamic> info) {
@@ -4447,6 +4468,37 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
         const SizedBox(height: 12),
         _card(
           children: [
+            _cardHeader(Icons.download_for_offline_outlined, _t('UPDATES · AUTOMATION'), ''),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(_t('Auto-download updates'), style: const TextStyle(fontSize: 13)),
+              subtitle: Text(
+                _t('Downloads a new version as soon as it is found'),
+                style: const TextStyle(fontSize: 11, color: Colors.white),
+              ),
+              value: _settings.autoDownloadUpdates,
+              onChanged: (v) => _updateSettings(_settings.copyWith(autoDownloadUpdates: v)),
+            ),
+            Row(
+              children: [
+                Icon(Icons.schedule_rounded, size: 15, color: _settings.accent),
+                const SizedBox(width: 6),
+                Text(
+                  '${_t('Last check')}: ${_lastCheckLabel()}',
+                  style: const TextStyle(fontSize: 11, color: Colors.white),
+                ),
+                const Spacer(),
+                TextButton(
+                  onPressed: _silentUpdateCheck,
+                  child: Text(_t('Check now')),
+                ),
+              ],
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        _card(
+          children: [
             _cardHeader(Icons.info_outline, _t('ABOUT'), 'v$_appVersion'),
             Text(
               'A · offline music player with native Media3 playback and real-time DSP.',
@@ -5204,6 +5256,17 @@ const _arabic = <String, String>{
   'Release notes': 'ملاحظات الإصدار',
   'No notes for this release.': 'لا توجد ملاحظات لهذا الإصدار.',
   'remaining': 'المتبقي',
+  // Update automation (2.0.4)
+  'Auto-download updates': 'تنزيل التحديثات تلقائيًا',
+  'Downloads a new version as soon as it is found': 'ينزّل الإصدار الجديد فور العثور عليه',
+  'Last check': 'آخر فحص',
+  'Never': 'أبدًا',
+  'Just now': 'الآن',
+  'min ago': 'دقيقة مضت',
+  'h ago': 'ساعة مضت',
+  'd ago': 'يوم مضى',
+  'Check now': 'افحص الآن',
+  'UPDATES · AUTOMATION': 'التحديثات · الأتمتة',
   // First-run welcome
   'Welcome to A': 'أهلًا بك في A',
   'Thanks for downloading the app': 'شكرًا لتنزيلك التطبيق ❤',
