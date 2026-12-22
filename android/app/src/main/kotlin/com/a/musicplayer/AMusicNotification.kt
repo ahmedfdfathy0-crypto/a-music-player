@@ -123,16 +123,18 @@ class AMusicNotificationProvider(
             context.contentResolver.openInputStream(uri)?.use {
                 android.graphics.BitmapFactory.decodeStream(it, null, bounds)
             }
-            if (bounds.outWidth <= 0) return null
-            var sample = 1
-            while (bounds.outWidth / sample > 512) sample *= 2
-            val options = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
-            context.contentResolver.openInputStream(uri)?.use {
-                android.graphics.BitmapFactory.decodeStream(it, null, options)
+                if (bounds.outWidth <= 0) return null
+                var sample = 1
+                val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
+                while (maxSide / sample > 512) sample *= 2
+                val options = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+                context.contentResolver.openInputStream(uri)?.use {
+                    android.graphics.BitmapFactory.decodeStream(it, null, options)
+                }
+            } catch (_: Throwable) {
+                // Includes OutOfMemoryError: a broken cover must never crash playback.
+                null
             }
-        } catch (_: Exception) {
-            null
-        }
         lastArtKey = key
         lastArt = bitmap
         return bitmap

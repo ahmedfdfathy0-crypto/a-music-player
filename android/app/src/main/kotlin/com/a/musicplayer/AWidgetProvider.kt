@@ -15,9 +15,12 @@ class AWidgetProvider : AppWidgetProvider() {
         const val ACTION_REFRESH = "com.a.musicplayer.action.WIDGET_REFRESH"
 
         fun refreshAll(context: Context) {
-            val manager = AppWidgetManager.getInstance(context)
-            val ids = manager.getAppWidgetIds(ComponentName(context, AWidgetProvider::class.java))
-            for (id in ids) manager.updateAppWidget(id, buildViews(context))
+            // Widget refreshes happen from background callbacks: never crash the process.
+            runCatching {
+                val manager = AppWidgetManager.getInstance(context)
+                val ids = manager.getAppWidgetIds(ComponentName(context, AWidgetProvider::class.java))
+                for (id in ids) manager.updateAppWidget(id, buildViews(context))
+            }
         }
 
         private fun pending(context: Context, action: String, code: Int): PendingIntent =

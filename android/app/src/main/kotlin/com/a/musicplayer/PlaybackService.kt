@@ -597,6 +597,9 @@ class PlaybackService : MediaSessionService() {
 
     fun spectrumSnapshot(): List<Float> = dspProcessor.spectrumSnapshot().toList()
 
+    /** Current low-end energy, used to pulse the island with the beat. */
+    fun bassEnergy(): Float = dspProcessor.bassEnergy
+
     // Two independent consumers share one FFT: the Flutter playing screen and
     // the floating island. The FFT runs only while at least one needs it.
     @Volatile private var uiSpectrumEnabled = false

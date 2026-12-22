@@ -250,6 +250,13 @@ class IslandSettings {
     this.animArtwork = false,
     this.animColor = true,
     this.animMinimal = false,
+    this.gradient = true,
+    this.showNext = true,
+    this.showTime = true,
+    this.staticTitle = false,
+    this.barCount = 6,
+    this.compactControls = false,
+    this.beatPulse = true,
     this.themes = '{}',
     this.activeTheme = '',
   });
@@ -280,6 +287,16 @@ class IslandSettings {
   final bool animArtwork;
   final bool animColor;
   final bool animMinimal;
+
+  /// Detail toggles: gradient background, next-up line, time, marquee,
+  /// controls in compact mode and beating with the bass.
+  final bool gradient;
+  final bool showNext;
+  final bool showTime;
+  final bool staticTitle;
+  final int barCount;
+  final bool compactControls;
+  final bool beatPulse;
 
   /// User themes as a JSON object: name → settings map.
   final String themes;
@@ -324,6 +341,13 @@ class IslandSettings {
     bool? animArtwork,
     bool? animColor,
     bool? animMinimal,
+    bool? gradient,
+    bool? showNext,
+    bool? showTime,
+    bool? staticTitle,
+    int? barCount,
+    bool? compactControls,
+    bool? beatPulse,
     String? themes,
     String? activeTheme,
   }) => IslandSettings(
@@ -349,6 +373,13 @@ class IslandSettings {
     animArtwork: animArtwork ?? this.animArtwork,
     animColor: animColor ?? this.animColor,
     animMinimal: animMinimal ?? this.animMinimal,
+    gradient: gradient ?? this.gradient,
+    showNext: showNext ?? this.showNext,
+    showTime: showTime ?? this.showTime,
+    staticTitle: staticTitle ?? this.staticTitle,
+    barCount: barCount ?? this.barCount,
+    compactControls: compactControls ?? this.compactControls,
+    beatPulse: beatPulse ?? this.beatPulse,
     themes: themes ?? this.themes,
     activeTheme: activeTheme ?? this.activeTheme,
   );
@@ -376,6 +407,13 @@ class IslandSettings {
     animArtwork: m['animArtwork'] == true,
     animColor: m['animColor'] != false,
     animMinimal: m['animMinimal'] == true,
+    gradient: m['gradient'] != false,
+    showNext: m['showNext'] != false,
+    showTime: m['showTime'] != false,
+    staticTitle: m['staticTitle'] == true,
+    barCount: ((m['barCount'] as num?)?.toInt() ?? 6).clamp(3, 10),
+    compactControls: m['compactControls'] == true,
+    beatPulse: m['beatPulse'] != false,
     themes: '${m['themes'] ?? '{}'}',
     activeTheme: '${m['activeTheme'] ?? ''}',
   );
@@ -403,6 +441,13 @@ class IslandSettings {
     'animArtwork': animArtwork,
     'animColor': animColor,
     'animMinimal': animMinimal,
+    'gradient': gradient,
+    'showNext': showNext,
+    'showTime': showTime,
+    'staticTitle': staticTitle,
+    'barCount': barCount,
+    'compactControls': compactControls,
+    'beatPulse': beatPulse,
     'themes': themes,
     'activeTheme': activeTheme,
   };
@@ -922,6 +967,46 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
         await _settingsChannel.invokeMethod('setWelcomeSeen');
       } catch (_) {}
     } catch (_) {}
+  }
+
+  Future<void> _showCrashLog() async {
+    String? log;
+    try {
+      log = await _playerChannel.invokeMethod<String>('getCrashLog');
+    } catch (_) {}
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        backgroundColor: _panel,
+        title: Text(_t('Crash log'), style: const TextStyle(fontSize: 16)),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: SingleChildScrollView(
+            child: Text(
+              (log == null || log.trim().isEmpty) ? _t('No crash was recorded.') : log,
+              style: const TextStyle(fontSize: 11, fontFamily: 'monospace', height: 1.4),
+            ),
+          ),
+        ),
+        actions: [
+          if (log != null && log.trim().isNotEmpty)
+            TextButton(
+              onPressed: () async {
+                try {
+                  await _playerChannel.invokeMethod('clearCrashLog');
+                } catch (_) {}
+                if (dialog.mounted) Navigator.pop(dialog);
+              },
+              child: Text(_t('Clear')),
+            ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialog),
+            child: Text(_t('Close')),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _loadAppVersion() async {
@@ -4516,6 +4601,18 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               trailing: const Icon(Icons.open_in_new_rounded, size: 15, color: Colors.white),
               onTap: _showUpdateCheck,
             ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              leading: const Icon(Icons.bug_report_outlined, size: 18, color: Colors.white),
+              title: Text(_t('Crash log'), style: const TextStyle(fontSize: 13)),
+              subtitle: Text(
+                _t('Read or clear the last recorded crash'),
+                style: const TextStyle(fontSize: 11, color: Colors.white),
+              ),
+              trailing: const Icon(Icons.chevron_right_rounded, size: 15, color: Colors.white),
+              onTap: _showCrashLog,
+            ),
             const SizedBox(height: 10),
             Row(
               children: [
@@ -5267,6 +5364,18 @@ const _arabic = <String, String>{
   'd ago': 'يوم مضى',
   'Check now': 'افحص الآن',
   'UPDATES · AUTOMATION': 'التحديثات · الأتمتة',
+  // Island detail toggles (2.0.5)
+  'Gradient background': 'خلفية متدرجة',
+  'Show next track': 'إظهار المقطع التالي',
+  'Show time': 'إظهار الوقت',
+  'Static title (no marquee)': 'عنوان ثابت (بدون تحريك)',
+  'Controls in compact mode': 'أزرار التحكم في الوضع المضغوط',
+  'Beat pulse': 'نبض على الإيقاع',
+  'Spectrum bars': 'أعمدة الطيف',
+  // Crash diagnostics (2.0.5)
+  'Crash log': 'سجل الانهيار',
+  'No crash was recorded.': 'لا يوجد انهيار مسجّل.',
+  'Read or clear the last recorded crash': 'اقرأ أو امسح آخر انهيار مسجّل',
   // First-run welcome
   'Welcome to A': 'أهلًا بك في A',
   'Thanks for downloading the app': 'شكرًا لتنزيلك التطبيق ❤',
@@ -6349,6 +6458,44 @@ class _IslandStudioState extends State<_IslandStudio> {
                   0,
                   1,
                   (v) => setState(() => _s = _s.copyWith(glow: v)),
+                ),
+                _switchRow(
+                  'Gradient background',
+                  _s.gradient,
+                  (v) => setState(() => _s = _s.copyWith(gradient: v)),
+                ),
+                _switchRow(
+                  'Show next track',
+                  _s.showNext,
+                  (v) => setState(() => _s = _s.copyWith(showNext: v)),
+                ),
+                _switchRow(
+                  'Show time',
+                  _s.showTime,
+                  (v) => setState(() => _s = _s.copyWith(showTime: v)),
+                ),
+                _switchRow(
+                  'Static title (no marquee)',
+                  _s.staticTitle,
+                  (v) => setState(() => _s = _s.copyWith(staticTitle: v)),
+                ),
+                _switchRow(
+                  'Controls in compact mode',
+                  _s.compactControls,
+                  (v) => setState(() => _s = _s.copyWith(compactControls: v)),
+                ),
+                _switchRow(
+                  'Beat pulse',
+                  _s.beatPulse,
+                  (v) => setState(() => _s = _s.copyWith(beatPulse: v)),
+                ),
+                _slider(
+                  _t('Spectrum bars'),
+                  _s.barCount.toDouble(),
+                  3,
+                  10,
+                  (v) => setState(() => _s = _s.copyWith(barCount: v.round())),
+                  valueText: (v) => '${v.round()}',
                 ),
               ]),
               _section(_t('Position'), [
