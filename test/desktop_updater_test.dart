@@ -73,6 +73,16 @@ void main() {
     });
   });
 
+  group('isNewerVersion', () {
+    test('compares dotted versions', () {
+      expect(isNewerVersion('3.1.0', '3.0.3'), isTrue);
+      expect(isNewerVersion('v3.1.0', '3.0.3'), isTrue);
+      expect(isNewerVersion('3.0.3', '3.1.0'), isFalse);
+      expect(isNewerVersion('3.1.0', '3.1.0'), isFalse);
+      expect(isNewerVersion('3.1.1', '3.1'), isTrue);
+    });
+  });
+
   test('downloadPercent never divides by zero', () {
     expect(downloadPercent(5, 0), 0);
     expect(downloadPercent(5, 10), 50);

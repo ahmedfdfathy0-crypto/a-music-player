@@ -95,6 +95,29 @@ bool isSafeArchivePath(String name) {
 int downloadPercent(int downloaded, int total) =>
     total > 0 ? (downloaded * 100 ~/ total).clamp(0, 100) : 0;
 
+/// Compares dotted version names (`3.1.0` is newer than `3.0.9`).
+///
+/// Mirrors the in-app UI comparison, so a build can never be offered an
+/// update it already has (or an older one).
+bool isNewerVersion(String latest, String current) {
+  final a = latest
+      .replaceFirst(RegExp(r'^v'), '')
+      .split('.')
+      .map((e) => int.tryParse(e) ?? 0)
+      .toList();
+  final b = current
+      .replaceFirst(RegExp(r'^v'), '')
+      .split('.')
+      .map((e) => int.tryParse(e) ?? 0)
+      .toList();
+  for (var i = 0; i < 3; i++) {
+    final x = i < a.length ? a[i] : 0;
+    final y = i < b.length ? b[i] : 0;
+    if (x != y) return x > y;
+  }
+  return false;
+}
+
 class _Cancelled implements Exception {
   const _Cancelled();
 }
@@ -220,6 +243,8 @@ class DesktopUpdater {
     final target = File(desktopPath(dir, 'A-$safe-windows.zip'));
     final part = File('${target.path}.part');
     try {
+      // A restart between check and download loses the digest from memory.
+      if (_pending['digest'] == null) await _loadPending();
       await dir.create(recursive: true);
       await _downloadOnce(url, part);
       if (_cancelRequested) {
@@ -328,7 +353,13 @@ class DesktopUpdater {
       if (zips.isEmpty) return;
       zips.sort((a, b) => b.lastModifiedSync().compareTo(a.lastModifiedSync()));
       await _loadPending();
-      _latest = '${_pending['latest'] ?? ''}';
+      _latest = '${_pending['latest'] ?? ''}'.replaceFirst(RegExp(r'^v'), '');
+      if (_latest.isEmpty || !isNewerVersion(_latest, currentVersion)) {
+        // Stale file: already installed, or older than this build.
+        await _deleteQuietly(zips.first);
+        await _deleteQuietly(await _pendingFile());
+        return;
+      }
       _set({'status': 'ready', 'progress': 100, 'apkPath': zips.first.path, 'latest': _latest});
     } catch (_) {}
   }
@@ -419,6 +450,8 @@ class DesktopUpdater {
           target.path,
           '-Exe',
           exe.path,
+          '-Zip',
+          zip.path,
         ],
         mode: ProcessStartMode.detached,
       );
@@ -431,12 +464,15 @@ class DesktopUpdater {
   }
 
   static const String _applyScript = r'''
-param([int]$ParentPid, [string]$Source, [string]$Target, [string]$Exe)
+param([int]$ParentPid, [string]$Source, [string]$Target, [string]$Exe, [string]$Zip)
 $ErrorActionPreference = 'SilentlyContinue'
 Wait-Process -Id $ParentPid -Timeout 120
 Start-Sleep -Milliseconds 700
 robocopy $Source $Target /E /IS /IT /R:2 /W:1 | Out-Null
-Start-Process -FilePath $Exe
+if (Test-Path -LiteralPath $Exe) {
+  Start-Process -FilePath $Exe
+  Remove-Item -LiteralPath $Zip -Force
+}
 Remove-Item -LiteralPath $Source -Recurse -Force
 ''';
 }

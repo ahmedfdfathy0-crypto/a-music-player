@@ -13,7 +13,7 @@
 - M6 — واجهة سطح المكتب المحسّنة. ⏳
 - M7 — وضع الأفراح: شاشة كاملة، ريموت من الموبايل، Crossfade، فيديو. ⏳
 - M8 — صقل الأداء لأجهزة 2GB. ⏳
-- M9 — التحديث التلقائي والتوزيع (ZIP + مثبت). ⏳
+- M9 — التحديث التلقائي والتوزيع (ZIP + مثبت). 🟡 خط أنابيب التحديث داخل التطبيق مطبّق (فحص/تنزيل/تحقق SHA-256/تركيب وإعادة تشغيل)؛ المثبت الصامت والتوزيع لاحقًا.
 - M10 — جرد التكافؤ مع الأندرويد والاختبار النهائي. ⏳
 
 ## البناء والتشغيل
@@ -25,7 +25,7 @@
 flutter pub get
 flutter analyze
 flutter test
-flutter build windows --release --dart-define=APP_VERSION=3.0.3 --dart-define=APP_BUILD=63
+flutter build windows --release --dart-define=APP_VERSION=3.1.0 --dart-define=APP_BUILD=64
 ```
 
 الناتج في `build\windows\x64\runner\Release\`.
@@ -41,6 +41,7 @@ lib/desktop/
   desktop_player.dart     # بديل قناة com.a.musicplayer/player
   desktop_settings.dart   # بديل قناة com.a.musicplayer/settings
   desktop_dsp.dart        # بديل قناة com.a.musicplayer/dsp
+  desktop_updater.dart    # تحديثات ويندوز: فحص/تنزيل/تحقق/تركيب
   desktop_paths.dart      # مجلدات البيانات على سطح المكتب
 windows/                  # قالب منصة Flutter الرسمي
 scripts/generate_windows_icon.py  # يولد windows/runner/resources/app_icon.ico
@@ -55,3 +56,19 @@ scripts/generate_windows_icon.py  # يولد windows/runner/resources/app_icon.i
 - `%APPDATA%\A Music\lyrics\` — كلمات الأغاني
 - `%APPDATA%\A Music\library_cache.json` — كاش المكتبة
 - `%APPDATA%\A Music\crash.log` — سجل الأعطال
+- `%APPDATA%\A Music\updates\` — حزمة التحديث المنزّلة وبياناتها المؤقتة
+
+## التحديثات
+
+1. الفحص يجلب **آخر إصدار مستقر فقط** من GitHub (`releases/latest`)، فالنسخ
+   التجريبية (Beta) لا تُعرض أبدًا.
+2. يفحص الجهاز أولًا: معمارية المعالج (`x64` أو `arm64`) ونظام التشغيل، ويختار
+   ملف الويندوز المناسب من مرفقات الإصدار (ARM64 يرجع لملف x64 بالمحاكاة عند
+   غياب نسخة أصلية).
+3. التنزيل يدعم الاستكمال (Range) والإلغاء، ويتحقق من **SHA-256** قبل القبول.
+4. التركيب يستخرج الـZIP بأمان (يرفض المسارات الخارجة مثل `../`)، ثم يشغّل
+   مساعد PowerShell ينتظر إغلاق التطبيق، يستبدل الملفات بجوار الـexe، ويعيد
+   تشغيله. مجلد التثبيت يجب أن يكون قابلًا للكتابة (داخل مجلد المستخدم غالبًا).
+5. في الإعدادات: مفتاح **تنزيل التحديثات تلقائيًا** ومفتاح **تثبيت التحديثات
+   تلقائيًا**. بدون التثبيت التلقائي يظهر شريط «التحديث جاهز للتثبيت» بزر
+   «إعادة التشغيل والتحديث».

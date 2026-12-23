@@ -65,6 +65,7 @@ class AppSettings {
     this.themePresets = '{}',
     this.skippedUpdate = '',
     this.autoDownloadUpdates = false,
+    this.autoInstallUpdates = false,
     this.lyricsArtStyle = '{}',
     this.autoLyrics = false,
     this.lyricsKnown = '',
@@ -126,6 +127,9 @@ class AppSettings {
 
   /// Downloads a found update without waiting for the user to tap.
   final bool autoDownloadUpdates;
+
+  /// Applies a downloaded update automatically (the app restarts).
+  final bool autoInstallUpdates;
 
   /// Lyrics-on-artwork look as JSON: shape, color and font size.
   final String lyricsArtStyle;
@@ -245,6 +249,7 @@ class AppSettings {
     String? themePresets,
     String? skippedUpdate,
     bool? autoDownloadUpdates,
+    bool? autoInstallUpdates,
     String? lyricsArtStyle,
     bool? autoLyrics,
     String? lyricsKnown,
@@ -288,6 +293,7 @@ class AppSettings {
     themePresets: themePresets ?? this.themePresets,
     skippedUpdate: skippedUpdate ?? this.skippedUpdate,
     autoDownloadUpdates: autoDownloadUpdates ?? this.autoDownloadUpdates,
+    autoInstallUpdates: autoInstallUpdates ?? this.autoInstallUpdates,
     lyricsArtStyle: lyricsArtStyle ?? this.lyricsArtStyle,
     autoLyrics: autoLyrics ?? this.autoLyrics,
     lyricsKnown: lyricsKnown ?? this.lyricsKnown,
@@ -332,6 +338,7 @@ class AppSettings {
     themePresets: '${map['themePresets'] ?? '{}'}',
     skippedUpdate: '${map['skippedUpdate'] ?? ''}',
     autoDownloadUpdates: map['autoDownloadUpdates'] == true,
+    autoInstallUpdates: map['autoInstallUpdates'] == true,
     lyricsArtStyle: '${map['lyricsArtStyle'] ?? '{}'}',
     autoLyrics: map['autoLyrics'] == true,
     lyricsKnown: '${map['lyricsKnown'] ?? ''}',
@@ -375,6 +382,7 @@ class AppSettings {
     'themePresets': themePresets,
     'skippedUpdate': skippedUpdate,
     'autoDownloadUpdates': autoDownloadUpdates,
+    'autoInstallUpdates': autoInstallUpdates,
     'lyricsArtStyle': lyricsArtStyle,
     'autoLyrics': autoLyrics,
     'lyricsKnown': lyricsKnown,
@@ -1406,6 +1414,36 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     );
   }
 
+  /// Desktop: the update file is ready - offer a one-tap restart instead of
+  /// installing behind the user's back.
+  void _showUpdateReadyBanner() {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return;
+    messenger.hideCurrentMaterialBanner();
+    messenger.showMaterialBanner(
+      MaterialBanner(
+        backgroundColor: _panelHigh,
+        leading: Icon(Icons.system_update_alt_rounded, color: _settings.accent),
+        content: Text(
+          '${_t('Update ready to install')}: v${_availableUpdate?['latest'] ?? ''}',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              messenger.hideCurrentMaterialBanner();
+              _installUpdate();
+            },
+            child: Text(_t('Restart and update')),
+          ),
+          TextButton(
+            onPressed: () => messenger.hideCurrentMaterialBanner(),
+            child: Text(_t('Later')),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _downloadUpdate() async {
     final info = _availableUpdate;
     final url = '${info?['apkUrl'] ?? ''}';
@@ -1456,11 +1494,15 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
         _updatePoll?.cancel();
         _etaSeconds = null;
         // Android hands over to the system installer as soon as the APK is
-        // complete. On Windows the app restarts to apply the ZIP, so the user
-        // taps Install first.
+        // complete. On Windows the app restarts to apply the ZIP, so it either
+        // follows the auto-install setting or asks the user first.
         if (status == 'ready') {
           _setInboxStatus('${_availableUpdate?['latest'] ?? ''}', 'ready');
-          if (Platform.isAndroid) _installUpdate();
+          if (Platform.isAndroid || _settings.autoInstallUpdates) {
+            _installUpdate();
+          } else {
+            _showUpdateReadyBanner();
+          }
         }
       }
     } catch (_) {}
@@ -8498,6 +8540,16 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               value: _settings.autoDownloadUpdates,
               onChanged: (v) => _updateSettings(_settings.copyWith(autoDownloadUpdates: v)),
             ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(_t('Auto-install updates'), style: const TextStyle(fontSize: 13)),
+              subtitle: Text(
+                _t('Restarts the app to apply a downloaded update'),
+                style: const TextStyle(fontSize: 11, color: Colors.white),
+              ),
+              value: _settings.autoInstallUpdates,
+              onChanged: (v) => _updateSettings(_settings.copyWith(autoInstallUpdates: v)),
+            ),
             Row(
               children: [
                 Icon(Icons.schedule_rounded, size: 15, color: _settings.accent),
@@ -9321,6 +9373,11 @@ const _arabic = <String, String>{
   'Improvements and fixes.': 'تحسينات وإصلاحات.',
   // Update automation (2.0.4)
   'Auto-download updates': 'تنزيل التحديثات تلقائيًا',
+  'Auto-install updates': 'تثبيت التحديثات تلقائيًا',
+  'Restarts the app to apply a downloaded update':
+      'يعيد تشغيل التطبيق لتطبيق تحديث منزّل',
+  'Update ready to install': 'التحديث جاهز للتثبيت',
+  'Restart and update': 'إعادة التشغيل والتحديث',
   'Downloads a new version as soon as it is found': 'ينزّل الإصدار الجديد فور العثور عليه',
   'Last check': 'آخر فحص',
   'Never': 'أبدًا',
