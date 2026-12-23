@@ -186,9 +186,21 @@ class DesktopUpdater {
           '${json['tag_name'] ?? ''}'.replaceFirst(RegExp(r'^v'), '');
       final assets = (json['assets'] as List?) ?? const <dynamic>[];
       final asset = selectWindowsAsset(assets, architecture);
-      if (asset == null) {
-        return {'error': 'No Windows build is attached to this release.'};
-      }
+      // Not an error: the newest stable release may simply have no Windows
+      // build yet (the Android-only releases). Reporting an error here made
+      // the UI claim there is no internet connection.
+      final info = <String, dynamic>{
+        'latest': latest,
+        'url': '${json['html_url'] ?? ''}',
+        'notes': '${json['body'] ?? ''}',
+        // The UI reuses `apkUrl` for the package of any platform.
+        'apkUrl': asset?.url ?? '',
+        'currentVersion': currentVersion,
+        'currentCode': currentBuild,
+        'architecture': architecture,
+        'noWindowsAsset': asset == null,
+      };
+      if (asset == null) return info;
       _pending = {
         'latest': latest,
         'url': asset.url,
@@ -196,19 +208,10 @@ class DesktopUpdater {
         'asset': asset.name,
       };
       await _savePending();
-      return {
-        'latest': latest,
-        'url': '${json['html_url'] ?? ''}',
-        'notes': '${json['body'] ?? ''}',
-        // The UI reuses `apkUrl` for the package of any platform.
-        'apkUrl': asset.url,
-        'currentVersion': currentVersion,
-        'currentCode': currentBuild,
-        'assetName': asset.name,
-        'assetSize': asset.size,
-        'architecture': architecture,
-        'emulated': asset.emulated,
-      };
+      info['assetName'] = asset.name;
+      info['assetSize'] = asset.size;
+      info['emulated'] = asset.emulated;
+      return info;
     } catch (e) {
       return {'error': '$e'};
     }
