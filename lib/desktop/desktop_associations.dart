@@ -7,7 +7,6 @@ const List<String> _audioExtensions = [
 ];
 
 const String _progId = 'AMusic.AudioFile';
-const String _appKey = 'A.exe';
 
 /// Registers A for audio files in the current user's registry.
 ///
@@ -18,8 +17,9 @@ Future<void> registerWindowsAudioAssociations() async {
   if (!Platform.isWindows) return;
   try {
     final exe = Platform.resolvedExecutable;
+    final appKey = exe.split(Platform.pathSeparator).last;
     final commandKey =
-        r'HKCU\Software\Classes\Applications\' '$_appKey' r'\shell\open\command';
+        r'HKCU\Software\Classes\Applications\' '$appKey' r'\shell\open\command';
     final existing = await Process.run('reg', ['query', commandKey, '/ve']);
     if ('${existing.stdout}'.contains(exe)) return;
 
@@ -30,13 +30,13 @@ Future<void> registerWindowsAudioAssociations() async {
 \$exe = '$escaped'
 \$exts = @($extensions)
 \$open = '"' + \$exe + '" "%1"'
-New-Item -Force 'HKCU:\\Software\\Classes\\Applications\\$_appKey\\shell\\open\\command' | Out-Null
-Set-Item 'HKCU:\\Software\\Classes\\Applications\\$_appKey\\shell\\open\\command' -Value \$open
-Set-ItemProperty 'HKCU:\\Software\\Classes\\Applications\\$_appKey' -Name ApplicationName -Value 'A Music Player'
-Set-ItemProperty 'HKCU:\\Software\\Classes\\Applications\\$_appKey' -Name ApplicationIcon -Value ('"' + \$exe + '",0')
-New-Item -Force 'HKCU:\\Software\\Classes\\Applications\\$_appKey\\SupportedTypes' | Out-Null
+New-Item -Force 'HKCU:\\Software\\Classes\\Applications\\$appKey\\shell\\open\\command' | Out-Null
+Set-Item 'HKCU:\\Software\\Classes\\Applications\\$appKey\\shell\\open\\command' -Value \$open
+Set-ItemProperty 'HKCU:\\Software\\Classes\\Applications\\$appKey' -Name ApplicationName -Value 'A Music Player'
+Set-ItemProperty 'HKCU:\\Software\\Classes\\Applications\\$appKey' -Name ApplicationIcon -Value ('"' + \$exe + '",0')
+New-Item -Force 'HKCU:\\Software\\Classes\\Applications\\$appKey\\SupportedTypes' | Out-Null
 foreach (\$ext in \$exts) {
-  Set-ItemProperty 'HKCU:\\Software\\Classes\\Applications\\$_appKey\\SupportedTypes' -Name \$ext -Value ''
+  Set-ItemProperty 'HKCU:\\Software\\Classes\\Applications\\$appKey\\SupportedTypes' -Name \$ext -Value ''
 }
 New-Item -Force 'HKCU:\\Software\\Classes\\$_progId\\shell\\open\\command' | Out-Null
 Set-Item 'HKCU:\\Software\\Classes\\$_progId\\shell\\open\\command' -Value \$open

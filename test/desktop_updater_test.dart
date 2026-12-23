@@ -41,6 +41,23 @@ void main() {
       expect(asset?.emulated, isTrue);
     });
 
+    test('prefers the setup EXE over the portable ZIP', () {
+      final assets = [
+        {
+          'name': 'A-Music-3.2.1-windows-x64.zip',
+          'browser_download_url': 'https://example.test/win.zip',
+        },
+        {
+          'name': 'A-Music-3.2.1-windows-x64-setup.exe',
+          'browser_download_url': 'https://example.test/win-setup.exe',
+        },
+      ];
+      expect(
+        selectWindowsAsset(assets, 'x64')?.url,
+        'https://example.test/win-setup.exe',
+      );
+    });
+
     test('ignores Android APKs and empty lists', () {
       final apkOnly = [
         {'name': 'app-arm64-v8a-release.apk'},

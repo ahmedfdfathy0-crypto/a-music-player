@@ -56,26 +56,24 @@ jobs:
           --dart-define=APP_VERSION=${{ steps.version.outputs.name }}
           --dart-define=APP_BUILD=${{ steps.version.outputs.build }}
 
-      - name: Package portable ZIP
+      - name: Install Inno Setup
+        run: choco install innosetup -y --no-progress
+
+      - name: Build setup EXE
         shell: pwsh
         run: |
-          $zip = "A-Music-${{ steps.version.outputs.name }}-windows-x64.zip"
-          Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath $zip
-          "ZIP=$zip" >> $env:GITHUB_ENV
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" `
+            /DAppVersion=${{ steps.version.outputs.name }} `
+            installer\windows\a_music.iss
 
       - uses: actions/upload-artifact@v4
         with:
-          name: a-music-windows-x64
-          path: build/windows/x64/runner/Release/
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: a-music-windows-zip
-          path: ${{ env.ZIP }}
+          name: a-music-windows-setup
+          path: dist/*.exe
 
       - name: Publish GitHub release
         if: startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, 'beta')
         uses: softprops/action-gh-release@v2
         with:
-          files: ${{ env.ZIP }}
+          files: dist/*.exe
           generate_release_notes: true
