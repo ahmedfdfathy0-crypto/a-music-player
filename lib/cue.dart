@@ -106,8 +106,7 @@ List<CueSheet> parseCue(String text) {
     }
     tracks.clear();
     fileName = null;
-    album = '';
-    albumPerformer = '';
+    // TITLE/PERFORMER before FILE are global and apply to the next sheet too.
   }
 
   for (final rawLine in text.split('\n')) {

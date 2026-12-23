@@ -71,15 +71,16 @@ const List<QuranTrack> abdulrahmanMossadTracks = [
   QuranTrack('سورة الناس', 'https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/114.mp3'),
 ];
 
-/// Full online music page: the iTunes catalogue (previews), complete Quran
-/// recitations from mp3quran.net and free full-length audio from the
-/// Internet Archive. Downloads are merged into every result row.
+/// Online Quran page: complete surahs from the open mp3quran.net library,
+/// every Abdulrahman Mossad recitation from way2quran.com, and an in-app
+/// browser for free music platforms. Downloads merge into the device library.
 class OnlineMusicScreen extends StatefulWidget {
   const OnlineMusicScreen({
     super.key,
     required this.tr,
     required this.accent,
     this.initialQuery = '',
+    this.language = 'en',
     required this.onDownloaded,
     required this.onPlayed,
   });
@@ -87,6 +88,7 @@ class OnlineMusicScreen extends StatefulWidget {
   final String Function(String) tr;
   final Color accent;
   final String initialQuery;
+  final String language;
   final VoidCallback onDownloaded;
   final VoidCallback onPlayed;
 
@@ -100,14 +102,7 @@ class _OnlineMusicScreenState extends State<OnlineMusicScreen> {
   final List<Map<String, dynamic>> _results = [];
   final List<Map<String, dynamic>> _reciters = [];
 
-  int _source = 0; // 0 iTunes, 1 Quran, 2 Internet Archive
-  String _entity = 'song';
-  bool _artistOnly = false;
   bool _loading = false;
-  bool _more = false;
-  int _offset = 0;
-  int _archivePage = 1;
-  String? _archiveItem;
   Map<String, dynamic>? _reciter;
 
   bool _downloading = false;
@@ -123,10 +118,9 @@ class _OnlineMusicScreenState extends State<OnlineMusicScreen> {
   void initState() {
     super.initState();
     _search.text = widget.initialQuery;
-    _scroll.addListener(() {
-      if (_scroll.position.extentAfter < 500 && _more && !_loading) _loadMore();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _searchQuran();
     });
-    if (widget.initialQuery.trim().isNotEmpty) _searchItunes();
   }
 
   @override
@@ -135,9 +129,6 @@ class _OnlineMusicScreenState extends State<OnlineMusicScreen> {
     _scroll.dispose();
     super.dispose();
   }
-
-  bool get _isQuran => _source == 1;
-  bool get _isArchive => _source == 2;
 
   Future<List<Map<String, dynamic>>> _query(Map<String, dynamic> args) async {
     try {
@@ -151,50 +142,11 @@ class _OnlineMusicScreenState extends State<OnlineMusicScreen> {
     }
   }
 
-  Future<void> _searchItunes({bool append = false}) async {
-    final query = _search.text.trim();
-    if (query.isEmpty) return;
-    setState(() {
-      _loading = true;
-      if (!append) {
-        _results.clear();
-        _offset = 0;
-        _more = false;
-        _reciter = null;
-        _archiveItem = null;
-      }
-    });
-    // The catalogue caps a page at 200; ask for the whole artist page at once.
-    final limit = _artistOnly ? 200 : 100;
-    final rows = await _query({
-      'source': 'itunes',
-      'query': query,
-      'entity': _entity,
-      'limit': limit,
-      'offset': _offset,
-      'artistOnly': _artistOnly,
-    });
-    if (!mounted) return;
-    final before = _results.length;
-    final seen = {for (final row in _results) '${row['kind']}:${row['id']}'};
-    setState(() {
-      for (final row in rows) {
-        if (seen.add('${row['kind']}:${row['id']}')) _results.add(row);
-      }
-      _offset += rows.length;
-      // Stop paging when the catalogue repeats itself.
-      _more = rows.length >= limit && _results.length > before;
-      _loading = false;
-    });
-  }
-
   Future<void> _searchQuran() async {
     setState(() {
       _loading = true;
       _results.clear();
       _reciter = null;
-      _archiveItem = null;
-      _more = false;
     });
     final rows = await _query({
       'source': 'quran_reciters',
@@ -244,7 +196,6 @@ class _OnlineMusicScreenState extends State<OnlineMusicScreen> {
               'art': '',
             },
         ]);
-      _more = false;
     });
   }
 
@@ -253,7 +204,6 @@ class _OnlineMusicScreenState extends State<OnlineMusicScreen> {
       _loading = true;
       _reciter = reciter;
       _results.clear();
-      _more = false;
     });
     final rows = await _query({
       'source': 'quran_surahs',
@@ -274,7 +224,6 @@ class _OnlineMusicScreenState extends State<OnlineMusicScreen> {
   /// The "complete Quran" button: picks a full 114-surah recitation and
   /// lists every surah as a full-length track.
   Future<void> _fullQuran() async {
-    setState(() => _source = 1);
     var full = _reciters
         .where((row) => ((row['surahTotal'] as num?)?.toInt() ?? 0) >= 114)
         .toList();
@@ -293,93 +242,15 @@ class _OnlineMusicScreenState extends State<OnlineMusicScreen> {
     if (pick != null) await _openReciter(pick);
   }
 
-  Future<void> _searchArchive() async {
-    final query = _search.text.trim();
-    if (query.isEmpty) return;
-    setState(() {
-      _loading = true;
-      _results.clear();
-      _archivePage = 1;
-      _archiveItem = null;
-      _more = false;
-    });
-    final rows = await _query({'source': 'archive', 'query': query, 'page': 1});
-    if (!mounted) return;
-    setState(() {
-      _results.addAll(rows);
-      _more = rows.length >= 30;
-      _loading = false;
-    });
-  }
-
-  Future<void> _openArchiveItem(Map<String, dynamic> item) async {
-    setState(() {
-      _loading = true;
-      _archiveItem = '${item['id'] ?? ''}';
-      _results.clear();
-      _more = false;
-    });
-    final rows = await _query({
-      'source': 'archive_files',
-      'identifier': '${item['id'] ?? ''}',
-    });
-    if (!mounted) return;
-    setState(() {
-      _results.addAll(rows);
-      _loading = false;
-    });
-  }
-
-  Future<void> _loadMore() async {
-    if (_isQuran) return;
-    if (_isArchive) {
-      if (_archiveItem != null) return;
-      setState(() => _loading = true);
-      final rows = await _query({
-        'source': 'archive',
-        'query': _search.text.trim(),
-        'page': ++_archivePage,
+  /// Opens the in-app WebView browser on the free music platforms.
+  Future<void> _openBrowser() async {
+    try {
+      await _player.invokeMethod('openWebBrowser', {
+        'url': 'https://play.anghami.com',
+        'accent': widget.accent.toARGB32(),
+        'lang': widget.language,
       });
-      if (!mounted) return;
-      setState(() {
-        _results.addAll(rows);
-        _more = rows.length >= 30;
-        _loading = false;
-      });
-      return;
-    }
-    await _searchItunes(append: true);
-  }
-
-  Future<void> _searchNow() async {
-    if (_isQuran) return _searchQuran();
-    if (_isArchive) return _searchArchive();
-    return _searchItunes();
-  }
-
-  void _setSource(int source) {
-    if (_source == source) return;
-    setState(() {
-      _source = source;
-      _results.clear();
-      _reciter = null;
-      _archiveItem = null;
-      _more = false;
-    });
-    if (source == 1) {
-      _searchQuran();
-    } else if (_search.text.trim().isNotEmpty) {
-      _searchNow();
-    }
-  }
-
-  void _setEntity(String entity) {
-    if (_entity == entity) return;
-    setState(() {
-      _entity = entity;
-      _artistOnly = false;
-    });
-    if (_search.text.trim().isNotEmpty) _searchItunes();
+    } catch (_) {}
   }
 
   Future<void> _openResult(Map<String, dynamic> row) async {
@@ -388,19 +259,6 @@ class _OnlineMusicScreenState extends State<OnlineMusicScreen> {
         _openMossad();
       case 'quranReciter':
         await _openReciter(row);
-      case 'archiveItem':
-        await _openArchiveItem(row);
-      case 'album':
-        _search.text = '${row['artist']} ${row['title']}'.trim();
-        setState(() => _entity = 'song');
-        await _searchItunes();
-      case 'artist':
-        _search.text = '${row['artist'] ?? row['title']}';
-        setState(() {
-          _entity = 'song';
-          _artistOnly = true;
-        });
-        await _searchItunes();
       default:
         await _play(row);
     }
@@ -538,70 +396,27 @@ class _OnlineMusicScreenState extends State<OnlineMusicScreen> {
     }
   }
 
-  String _duration(int milliseconds) {
-    if (milliseconds <= 0) return '';
-    final total = milliseconds ~/ 1000;
-    final minutes = total ~/ 60;
-    final seconds = total % 60;
-    return '$minutes:${seconds.toString().padLeft(2, '0')}';
-  }
-
   IconData _kindIcon(String kind) => switch (kind) {
-    'album' => Icons.album_rounded,
-    'artist' => Icons.person_rounded,
-    'musicVideo' => Icons.videocam_rounded,
     'quranReciter' => Icons.record_voice_over_rounded,
     'mossad' => Icons.menu_book_rounded,
     'quranSurah' => Icons.menu_book_rounded,
-    'archiveItem' => Icons.inventory_2_rounded,
-    'archiveFile' => Icons.audiotrack_rounded,
     _ => Icons.music_note_rounded,
   };
 
   String _subtitle(Map<String, dynamic> row) {
     final kind = '${row['kind']}';
     final artist = '${row['artist'] ?? ''}';
-    final album = '${row['album'] ?? ''}';
-    final genre = '${row['genre'] ?? ''}';
-    final year = '${row['year'] ?? ''}';
     switch (kind) {
-      case 'album':
-        final count = (row['trackCount'] as num?)?.toInt() ?? 0;
-        return [
-          artist,
-          if (count > 0) '$count ${_t('tracks')}',
-          if (year.isNotEmpty) year,
-        ].where((part) => part.isNotEmpty).join(' · ');
-      case 'artist':
-        return genre.isEmpty ? _t('Artist') : genre;
       case 'quranReciter':
         final total = (row['surahTotal'] as num?)?.toInt() ?? 0;
         return '${artist.isEmpty ? _t('Reciter') : artist} · $total ${_t('suras')}';
       case 'mossad':
         final total = (row['surahTotal'] as num?)?.toInt() ?? 0;
         return '$total ${_t('recitations')} · way2quran.com';
-      case 'archiveItem':
-        return [artist, if (year.isNotEmpty) year, _t('Free full albums')]
-            .where((part) => part.isNotEmpty)
-            .join(' · ');
-      case 'archiveFile':
-        return album.isEmpty ? _t('Audio file') : album;
       default:
-        return [artist, album].where((part) => part.isNotEmpty).join(' · ');
+        return artist;
     }
   }
-
-  String _hint() => switch (_source) {
-    1 => _t('Search a reciter name, or tap Complete Quran'),
-    2 => _t('Search free music on the Internet Archive'),
-    _ => _t('Search a song, an artist or an album'),
-  };
-
-  String _emptyHint() => switch (_source) {
-    1 => _t('No reciters found.'),
-    2 => _t('No free music found.'),
-    _ => _t('No results. Try another search.'),
-  };
 
   @override
   Widget build(BuildContext context) {
@@ -613,10 +428,15 @@ class _OnlineMusicScreenState extends State<OnlineMusicScreen> {
         backgroundColor: Colors.black,
         titleSpacing: 16,
         title: Text(
-          _t('Music from the internet'),
+          _t('Quran'),
           style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
         ),
         actions: [
+          IconButton(
+            tooltip: _t('Free music browser'),
+            onPressed: _openBrowser,
+            icon: Icon(Icons.travel_explore_rounded, color: accent),
+          ),
           IconButton(
             tooltip: _t('Complete Quran'),
             onPressed: _fullQuran,
@@ -631,9 +451,9 @@ class _OnlineMusicScreenState extends State<OnlineMusicScreen> {
             child: TextField(
               controller: _search,
               textInputAction: TextInputAction.search,
-              onSubmitted: (_) => _searchNow(),
+              onSubmitted: (_) => _searchQuran(),
               decoration: InputDecoration(
-                hintText: _hint(),
+                hintText: _t('Search a reciter name, or tap Complete Quran'),
                 prefixIcon: const Icon(Icons.search, color: Colors.white),
                 suffixIcon: Row(
                   mainAxisSize: MainAxisSize.min,
@@ -648,7 +468,7 @@ class _OnlineMusicScreenState extends State<OnlineMusicScreen> {
                       ),
                     IconButton(
                       icon: Icon(Icons.arrow_forward_rounded, color: accent),
-                      onPressed: _searchNow,
+                      onPressed: _searchQuran,
                     ),
                   ],
                 ),
@@ -662,78 +482,7 @@ class _OnlineMusicScreenState extends State<OnlineMusicScreen> {
               ),
             ),
           ),
-          SizedBox(
-            height: 38,
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 14),
-              children: [
-                for (var i = 0; i < 3; i++)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 6),
-                    child: ChoiceChip(
-                      label: Text(
-                        switch (i) {
-                          1 => _t('Quran'),
-                          2 => _t('Free music'),
-                          _ => 'iTunes',
-                        },
-                      ),
-                      selected: _source == i,
-                      selectedColor: accent.withValues(alpha: .24),
-                      visualDensity: VisualDensity.compact,
-                      onSelected: (_) => _setSource(i),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          if (_source == 0)
-            SizedBox(
-              height: 38,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                children: [
-                  for (final entity in const ['song', 'album', 'artist', 'musicVideo'])
-                    Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: ChoiceChip(
-                        label: Text(_t(switch (entity) {
-                          'album' => 'Albums',
-                          'artist' => 'Artists',
-                          'musicVideo' => 'Videos',
-                          _ => 'Songs',
-                        })),
-                        selected: _entity == entity,
-                        selectedColor: accent.withValues(alpha: .24),
-                        visualDensity: VisualDensity.compact,
-                        onSelected: (_) => _setEntity(entity),
-                      ),
-                    ),
-                  Padding(
-                    padding: const EdgeInsets.only(right: 6),
-                    child: FilterChip(
-                      avatar: Icon(
-                        Icons.person_search_rounded,
-                        size: 15,
-                        color: _artistOnly ? accent : Colors.white,
-                      ),
-                      label: Text(_t('Artist only')),
-                      selected: _artistOnly,
-                      selectedColor: accent.withValues(alpha: .24),
-                      showCheckmark: false,
-                      visualDensity: VisualDensity.compact,
-                      onSelected: (value) {
-                        setState(() => _artistOnly = value);
-                        if (_search.text.trim().isNotEmpty) _searchItunes();
-                      },
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          if (_source == 1 && _reciter != null)
+          if (_reciter != null)
             Padding(
               padding: const EdgeInsets.fromLTRB(10, 2, 10, 2),
               child: Row(
@@ -754,27 +503,6 @@ class _OnlineMusicScreenState extends State<OnlineMusicScreen> {
                   TextButton(
                     onPressed: _fullQuran,
                     child: Text(_t('Complete Quran')),
-                  ),
-                ],
-              ),
-            ),
-          if (_source == 2 && _archiveItem != null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(10, 2, 10, 2),
-              child: Row(
-                children: [
-                  IconButton(
-                    visualDensity: VisualDensity.compact,
-                    onPressed: _searchArchive,
-                    icon: const Icon(Icons.arrow_back_rounded, size: 18),
-                  ),
-                  Expanded(
-                    child: Text(
-                      _archiveItem!,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-                    ),
                   ),
                 ],
               ),
@@ -822,7 +550,7 @@ class _OnlineMusicScreenState extends State<OnlineMusicScreen> {
                     child: Padding(
                       padding: const EdgeInsets.all(28),
                       child: Text(
-                        _emptyHint(),
+                        _t('No reciters found.'),
                         textAlign: TextAlign.center,
                         style: const TextStyle(color: Colors.white, fontSize: 13),
                       ),
@@ -831,27 +559,8 @@ class _OnlineMusicScreenState extends State<OnlineMusicScreen> {
                 : ListView.builder(
                     controller: _scroll,
                     padding: const EdgeInsets.only(bottom: 12),
-                    itemCount: _results.length + (_more ? 1 : 0),
-                    itemBuilder: (_, index) {
-                      if (index >= _results.length) {
-                        return Padding(
-                          padding: const EdgeInsets.all(12),
-                          child: Center(
-                            child: _loading
-                                ? SizedBox(
-                                    width: 18,
-                                    height: 18,
-                                    child: CircularProgressIndicator(strokeWidth: 2, color: accent),
-                                  )
-                                : TextButton(
-                                    onPressed: _loadMore,
-                                    child: Text(_t('Load more')),
-                                  ),
-                          ),
-                        );
-                      }
-                      return _resultTile(_results[index]);
-                    },
+                    itemCount: _results.length,
+                    itemBuilder: (_, index) => _resultTile(_results[index]),
                   ),
           ),
           if (downloadable > 0)
@@ -903,9 +612,7 @@ class _OnlineMusicScreenState extends State<OnlineMusicScreen> {
   Widget _resultTile(Map<String, dynamic> row) {
     final accent = widget.accent;
     final kind = '${row['kind']}';
-    final art = '${row['art'] ?? ''}';
     final url = '${row['url'] ?? ''}';
-    final duration = (row['durationMs'] as num?)?.toInt() ?? 0;
     final placeholder = Container(
       width: 44,
       height: 44,
@@ -917,18 +624,7 @@ class _OnlineMusicScreenState extends State<OnlineMusicScreen> {
     );
     return ListTile(
       dense: true,
-      leading: art.isEmpty
-          ? placeholder
-          : ClipRRect(
-              borderRadius: BorderRadius.circular(10),
-              child: Image.network(
-                art,
-                width: 44,
-                height: 44,
-                fit: BoxFit.cover,
-                errorBuilder: (_, __, ___) => placeholder,
-              ),
-            ),
+      leading: placeholder,
       title: Text(
         '${row['title'] ?? ''}',
         maxLines: 1,
@@ -944,14 +640,6 @@ class _OnlineMusicScreenState extends State<OnlineMusicScreen> {
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (duration > 0)
-            Padding(
-              padding: const EdgeInsets.only(right: 2),
-              child: Text(
-                _duration(duration),
-                style: const TextStyle(fontSize: 10),
-              ),
-            ),
           if (url.isNotEmpty)
             IconButton(
               visualDensity: VisualDensity.compact,

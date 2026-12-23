@@ -14,7 +14,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'cue.dart';
-import 'free_music_demo.dart';
 import 'online_music.dart';
 
 const _panel = Color(0xFF111111);
@@ -2331,7 +2330,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
 
   // -- local assistant -----------------------------------------------------
 
-  /// Full online page: iTunes catalogue, complete Quran and free archive audio.
+  /// Online Quran page with the in-app browser for free music platforms.
   Future<void> _openOnlineSearch() async {
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
@@ -2339,11 +2338,25 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
           tr: _t,
           accent: _settings.accent,
           initialQuery: _search.text.trim(),
+          language: _settings.language,
           onDownloaded: () => _loadLibrary(force: true),
           onPlayed: () => _refreshState(),
         ),
       ),
     );
+  }
+
+  /// Opens the native WebView browser on the free music platforms.
+  Future<void> _openWebBrowser() async {
+    try {
+      await _playerChannel.invokeMethod('openWebBrowser', {
+        'url': 'https://play.anghami.com',
+        'accent': _settings.accent.toARGB32(),
+        'lang': _settings.language,
+      });
+    } catch (_) {
+      _reportError(_t('Could not open the browser.'));
+    }
   }
 
   Future<void> _openAssistant() async {
@@ -8006,20 +8019,6 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               ),
             if (_settings.libraryTools)
               ListTile(
-                contentPadding: EdgeInsets.zero,
-                dense: true,
-                title: Text(_t('Free music sources'), style: TextStyle(fontSize: 13)),
-                subtitle: Text(
-                  _t('Jamendo, Audius, Internet Archive, Freesound and the Arabic catalogue'),
-                  style: const TextStyle(fontSize: 11, color: Colors.white),
-                ),
-                trailing: const Icon(Icons.public_rounded, size: 18, color: Colors.white),
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(builder: (_) => const FreeMusicDemoPage()),
-                ),
-              ),
-            if (_settings.libraryTools)
-              ListTile(
               contentPadding: EdgeInsets.zero,
               dense: true,
               title: Text(_t('Listening recap'), style: TextStyle(fontSize: 13)),
@@ -8040,6 +8039,17 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               ),
               trailing: const Icon(Icons.cleaning_services_outlined, size: 18, color: Colors.white),
               onTap: _manageCaches,
+            ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              title: Text(_t('Free music browser'), style: TextStyle(fontSize: 13)),
+              subtitle: Text(
+                _t('Anghami, SoundCloud, Bandcamp, Jamendo and more in a built-in browser'),
+                style: const TextStyle(fontSize: 11, color: Colors.white),
+              ),
+              trailing: const Icon(Icons.travel_explore_rounded, size: 18, color: Colors.white),
+              onTap: _openWebBrowser,
             ),
             const SizedBox(height: 6),
             Wrap(
@@ -9556,7 +9566,6 @@ const _arabic = <String, String>{
   'Paste lyrics': 'لصق الكلمات',
   'Copy lyrics': 'نسخ الكلمات',
   'Lyrics copied': 'تم نسخ الكلمات',
-  'Music from the internet': 'موسيقى من الإنترنت',
   'Direct audio links only (MP3, M4A, OGG, FLAC). YouTube and Spotify cannot be downloaded here.':
       'روابط صوت مباشرة فقط (MP3، M4A، OGG، FLAC). لا يمكن تنزيل يوتيوب أو سبوتيفاي هنا.',
   'Download to phone': 'تنزيل للهاتف',
@@ -9566,26 +9575,12 @@ const _arabic = <String, String>{
   'Song or artist name': 'اسم الأغنية أو الفنان',
   'Nothing found or no internet connection.': 'لا توجد نتائج أو لا يوجد اتصال بالإنترنت.',
   'Results': 'النتائج',
-  '30-second legal previews from the iTunes catalogue.':
-      'معاينات 30 ثانية قانونية من كتالوج iTunes.',
-  'Search and play online': 'بحث وتشغيل من الإنترنت',
   'Quran': 'القرآن',
-  'Free music': 'موسيقى حرة',
-  'Songs': 'أغانٍ',
-  'Videos': 'فيديوهات',
-  'Artist only': 'الفنان فقط',
   'Complete Quran': 'القرآن كامل',
   'suras': 'سورة',
   'recitations': 'تلاوة',
-  'Free full albums': 'ألبومات كاملة مجانية',
-  'Audio file': 'ملف صوتي',
   'Search a reciter name, or tap Complete Quran': 'ابحث باسم القارئ، أو اضغط «القرآن كامل»',
-  'Search free music on the Internet Archive': 'ابحث في الموسيقى الحرة على Internet Archive',
-  'Search a song, an artist or an album': 'ابحث عن أغنية أو فنان أو ألبوم',
   'No reciters found.': 'لم يُعثر على قرّاء.',
-  'No free music found.': 'لم تُعثر على موسيقى حرة.',
-  'No results. Try another search.': 'لا توجد نتائج. جرّب بحثًا آخر.',
-  'Load more': 'المزيد',
   'Downloading': 'جارٍ التنزيل',
   'Download all': 'تنزيل الكل',
   'files?': 'ملفًا؟',
@@ -9594,11 +9589,12 @@ const _arabic = <String, String>{
   'Downloaded': 'تم التنزيل',
   'Reciter': 'قارئ',
   'Online': 'أونلاين',
+  'Free music browser': 'متصفح الموسيقى الحرة',
+  'Anghami, SoundCloud, Bandcamp, Jamendo and more in a built-in browser':
+      'أنغامي وSoundCloud وBandcamp وJamendo وغيرها في متصفح داخلي',
+  'Could not open the browser.': 'تعذّر فتح المتصفح.',
   'Car mode': 'وضع السيارة',
   'Cast': 'البث إلى التلفاز',
-  'Free music sources': 'مصادر الموسيقى الحرة',
-  'Jamendo, Audius, Internet Archive, Freesound and the Arabic catalogue':
-      'Jamendo وAudius وInternet Archive وFreesound والكتالوج العربي',
   'Layout': 'التخطيط',
   'Auto': 'تلقائي',
   'Phone': 'هاتف',
