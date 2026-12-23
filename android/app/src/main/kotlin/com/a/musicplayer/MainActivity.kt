@@ -1002,9 +1002,8 @@ class MainActivity : FlutterActivity() {
     private fun showCastDialog() {
         try {
             val castContext = com.google.android.gms.cast.framework.CastContext.getSharedInstance(this)
-            val button = androidx.mediarouter.app.MediaRouteButton(this).apply {
-                routeSelector = castContext.mergedSelector
-            }
+            val button = androidx.mediarouter.app.MediaRouteButton(this)
+            castContext.mergedSelector?.let { button.routeSelector = it }
             val container = android.widget.FrameLayout(this).apply {
                 setPadding(48, 32, 48, 8)
                 addView(button)
@@ -1051,9 +1050,8 @@ class MainActivity : FlutterActivity() {
             val metadata = com.google.android.gms.cast.MediaMetadata(
                 com.google.android.gms.cast.MediaMetadata.MEDIA_TYPE_MUSIC_TRACK,
             ).apply {
-                putString(com.google.android.gms.cast.MediaMetadata.KEY_TITLE, item.mediaMetadata.title?.toString())
-                putString(com.google.android.gms.cast.MediaMetadata.KEY_ARTIST, item.mediaMetadata.artist?.toString())
-                putString(com.google.android.gms.cast.MediaMetadata.KEY_ALBUM_NAME, item.mediaMetadata.albumTitle?.toString())
+                putString(com.google.android.gms.cast.MediaMetadata.KEY_TITLE, item.mediaMetadata.title?.toString().orEmpty())
+                putString(com.google.android.gms.cast.MediaMetadata.KEY_ARTIST, item.mediaMetadata.artist?.toString().orEmpty())
             }
             val info = com.google.android.gms.cast.MediaInfo.Builder(uri.toString())
                 .setStreamType(com.google.android.gms.cast.MediaInfo.STREAM_TYPE_BUFFERED)
