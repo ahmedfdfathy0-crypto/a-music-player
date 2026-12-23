@@ -37,10 +37,14 @@ class MainActivity : FlutterActivity() {
     private val tagRequestCode = 4204
     private val coverRequestCode = 4205
     private val writePermissionRequestCode = 4206
+    private val deleteRequestCode = 4207
+    private val deletePermissionRequestCode = 4208
     private var pendingTagResult: MethodChannel.Result? = null
     private var pendingTagUri: Uri? = null
     private var pendingTagValues: android.content.ContentValues? = null
     private var pendingCoverResult: MethodChannel.Result? = null
+    private var pendingDeleteResult: MethodChannel.Result? = null
+    private var pendingDeleteUri: Uri? = null
     private var pendingForceRescan = false
     private var memoryTracks: List<Map<String, Any?>>? = null
 
@@ -243,6 +247,7 @@ class MainActivity : FlutterActivity() {
                     showCastDialog()
                     result.success(null)
                 }
+                "deleteTrack" -> deleteTrack(call.arguments as? String ?: "", result)
                 "getSpectrum" -> result.success(PlaybackService.instance?.spectrumSnapshot() ?: emptyList<Float>())
                 "setSpectrumEnabled" -> {
                     PlaybackService.instance?.setSpectrumEnabled(call.arguments == true)
@@ -875,6 +880,14 @@ class MainActivity : FlutterActivity() {
                 }
             }
             result?.success(rows)
+        } else if (requestCode == deleteRequestCode) {
+            if (resultCode == RESULT_OK) {
+                finishPendingDelete()
+            } else {
+                val result = pendingDeleteResult
+                clearPendingDelete()
+                result?.success(false)
+            }
         } else if (requestCode == tagRequestCode) {
             if (resultCode == RESULT_OK) {
                 finishPendingTagWrite()
@@ -909,6 +922,76 @@ class MainActivity : FlutterActivity() {
         return uiMode == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION ||
             packageManager.hasSystemFeature(PackageManager.FEATURE_TELEVISION) ||
             packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+    }
+
+    /** Deletes one audio file from the device, with per-file consent on Android 10+. */
+    private fun deleteTrack(uriString: String, result: MethodChannel.Result) {
+        if (uriString.isBlank()) {
+            result.error("NO_URI", "Track has no URI.", null)
+            return
+        }
+        val uri = Uri.parse(uriString)
+        try {
+            val rows = contentResolver.delete(uri, null, null)
+            result.success(rows > 0)
+        } catch (error: SecurityException) {
+            pendingDeleteResult = result
+            pendingDeleteUri = uri
+            when {
+                Build.VERSION.SDK_INT >= 30 -> {
+                    try {
+                        val pending = MediaStore.createDeleteRequest(contentResolver, listOf(uri))
+                        startIntentSenderForResult(pending.intentSender, deleteRequestCode, null, 0, 0, 0)
+                    } catch (e: Exception) {
+                        clearPendingDelete()
+                        result.error("DELETE_FAILED", e.message, null)
+                    }
+                }
+                Build.VERSION.SDK_INT == 29 -> {
+                    val sender = (error as? android.app.RecoverableSecurityException)
+                        ?.userAction?.actionIntent?.intentSender
+                    if (sender == null) {
+                        clearPendingDelete()
+                        result.error("DELETE_FAILED", error.message, null)
+                    } else {
+                        startIntentSenderForResult(sender, deleteRequestCode, null, 0, 0, 0)
+                    }
+                }
+                else -> {
+                    if (ContextCompat.checkSelfPermission(
+                            this,
+                            Manifest.permission.WRITE_EXTERNAL_STORAGE,
+                        ) == PackageManager.PERMISSION_GRANTED
+                    ) {
+                        clearPendingDelete()
+                        result.error("DELETE_FAILED", error.message, null)
+                    } else {
+                        requestPermissions(
+                            arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE),
+                            deletePermissionRequestCode,
+                        )
+                    }
+                }
+            }
+        } catch (error: Exception) {
+            result.error("DELETE_FAILED", error.message, null)
+        }
+    }
+
+    private fun clearPendingDelete() {
+        pendingDeleteResult = null
+        pendingDeleteUri = null
+    }
+
+    private fun finishPendingDelete() {
+        val result = pendingDeleteResult ?: return
+        val uri = pendingDeleteUri ?: return
+        clearPendingDelete()
+        try {
+            result.success(contentResolver.delete(uri, null, null) > 0)
+        } catch (e: Exception) {
+            result.error("DELETE_FAILED", e.message, null)
+        }
     }
 
     /**
@@ -1207,6 +1290,16 @@ class MainActivity : FlutterActivity() {
                 val result = pendingTagResult
                 clearPendingTag()
                 result?.error("WRITE_PERMISSION_DENIED", "Storage write access is needed.", null)
+            }
+            return
+        }
+        if (requestCode == deletePermissionRequestCode) {
+            if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+                finishPendingDelete()
+            } else {
+                val result = pendingDeleteResult
+                clearPendingDelete()
+                result?.error("DELETE_PERMISSION_DENIED", "Storage write access is needed.", null)
             }
             return
         }

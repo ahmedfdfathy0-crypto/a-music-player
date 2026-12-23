@@ -3262,6 +3262,42 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _deleteTrack(Track track) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: _panel,
+        title: Text(_t('Delete song'), style: const TextStyle(fontSize: 16)),
+        content: Text(
+          '${_t('This removes the file from your device.')}\n\n${track.title}',
+          style: const TextStyle(fontSize: 13),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(_t('Cancel'))),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(_t('Delete'), style: const TextStyle(color: Colors.redAccent)),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    if (track.id == '${_state['trackId'] ?? ''}' && _state['isPlaying'] == true) {
+      await _control('togglePlay');
+    }
+    try {
+      final deleted = await _playerChannel.invokeMethod<bool>('deleteTrack', track.uri);
+      if (deleted == true) {
+        _reportError(_t('Song deleted'));
+        await _loadLibrary(force: true);
+      } else {
+        _reportError(_t('Delete cancelled.'));
+      }
+    } catch (_) {
+      _reportError(_t('Could not delete the song.'));
+    }
+  }
+
   Future<void> _removeCover(Track track) async {
     final covers = _coverOverrideMap();
     if (covers.remove('${track.albumId}') == null) return;
@@ -6328,6 +6364,17 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                   _trimExport(track);
                 },
               ),
+            ListTile(
+              leading: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent),
+              title: Text(
+                _t('Delete song'),
+                style: const TextStyle(color: Colors.redAccent),
+              ),
+              onTap: () {
+                Navigator.of(sheet).pop();
+                _deleteTrack(track);
+              },
+            ),
             ListTile(
               leading: const Icon(Icons.share_rounded),
               title: Text(_t('Share track')),
@@ -9455,6 +9502,11 @@ const _arabic = <String, String>{
   'Reset cover': 'إعادة الغلاف الأصلي',
   'Cover updated': 'تم تحديث الغلاف',
   'Trim and export': 'قص وتصدير',
+  'Delete song': 'حذف الأغنية',
+  'This removes the file from your device.': 'سيُحذف الملف من جهازك نهائيًا.',
+  'Song deleted': 'تم حذف الأغنية',
+  'Delete cancelled.': 'أُلغي الحذف.',
+  'Could not delete the song.': 'تعذّر حذف الأغنية.',
   'Export': 'تصدير',
   'Exported': 'تم التصدير',
   'Could not export the clip.': 'تعذّر تصدير المقطع.',
