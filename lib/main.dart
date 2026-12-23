@@ -5229,6 +5229,8 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
         SingleActivator(LogicalKeyboardKey.mediaPlayPause): _TogglePlayIntent(),
         SingleActivator(LogicalKeyboardKey.mediaTrackNext): _NextIntent(),
         SingleActivator(LogicalKeyboardKey.mediaTrackPrevious): _PreviousIntent(),
+        SingleActivator(LogicalKeyboardKey.arrowRight): _SeekIntent(10000),
+        SingleActivator(LogicalKeyboardKey.arrowLeft): _SeekIntent(-10000),
       },
       child: Actions(
         actions: {
@@ -5247,6 +5249,13 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
           _PreviousIntent: CallbackAction<_PreviousIntent>(
             onInvoke: (_) {
               _control('previous');
+              return null;
+            },
+          ),
+          _SeekIntent: CallbackAction<_SeekIntent>(
+            onInvoke: (intent) {
+              final position = (_state['positionMs'] as num?)?.toInt() ?? 0;
+              _control('seekTo', max(0, position + intent.deltaMs));
               return null;
             },
           ),
@@ -10153,6 +10162,12 @@ class _NextIntent extends Intent {
 
 class _PreviousIntent extends Intent {
   const _PreviousIntent();
+}
+
+/// Seeks by [deltaMs] (arrow keys on desktop and TV layouts).
+class _SeekIntent extends Intent {
+  const _SeekIntent(this.deltaMs);
+  final int deltaMs;
 }
 
 
