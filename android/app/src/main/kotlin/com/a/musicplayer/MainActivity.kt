@@ -28,8 +28,10 @@ class MainActivity : FlutterActivity() {
     private var pendingTrackResult: MethodChannel.Result? = null
     private var pendingExport: String? = null
     private var pendingRestore: MethodChannel.Result? = null
+    private var pendingPlaylistImport: MethodChannel.Result? = null
     private val backupRequestCode = 4201
     private val restoreRequestCode = 4202
+    private val playlistRequestCode = 4203
     private var pendingForceRescan = false
     private var memoryTracks: List<Map<String, Any?>>? = null
 
@@ -215,6 +217,13 @@ class MainActivity : FlutterActivity() {
                 "cancelAudioDownload" -> {
                     AudioDownloader.cancel()
                     result.success(AudioDownloader.state())
+                }
+                "searchOnline" -> {
+                    val query = call.arguments as? String ?: ""
+                    Thread {
+                        val rows = searchOnlineMusic(query)
+                        runOnUiThread { result.success(rows) }
+                    }.start()
                 }
                 "playStream" -> {
                     val args = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
@@ -584,6 +593,33 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                 }
+                "importPlaylistFile" -> {
+                    if (pendingPlaylistImport != null) {
+                        result.error("IMPORT_PENDING", "Another import is in progress.", null)
+                    } else {
+                        pendingPlaylistImport = result
+                        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = "*/*"
+                            putExtra(
+                                Intent.EXTRA_MIME_TYPES,
+                                arrayOf(
+                                    "audio/x-mpegurl",
+                                    "application/vnd.apple.mpegurl",
+                                    "text/plain",
+                                    "application/octet-stream",
+                                ),
+                            )
+                        }
+                        try {
+                            @Suppress("DEPRECATION")
+                            startActivityForResult(intent, playlistRequestCode)
+                        } catch (e: Exception) {
+                            pendingPlaylistImport = null
+                            result.error("NO_PICKER", e.message, null)
+                        }
+                    }
+                }
                 "shareText" -> {
                     val text = call.arguments as? String
                     if (text.isNullOrBlank()) result.error("BAD_ARGUMENT", "Missing text.", null)
@@ -644,6 +680,21 @@ class MainActivity : FlutterActivity() {
                 }
                 if (text != null) result?.success(text)
                 else result?.error("READ_FAILED", "Could not read the backup file.", null)
+            } else {
+                result?.success(null)
+            }
+        } else if (requestCode == playlistRequestCode) {
+            val result = pendingPlaylistImport
+            pendingPlaylistImport = null
+            val uri = data?.data
+            if (resultCode == RESULT_OK && uri != null) {
+                val text = try {
+                    contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                } catch (e: Exception) {
+                    null
+                }
+                if (text != null) result?.success(text)
+                else result?.error("READ_FAILED", "Could not read the playlist file.", null)
             } else {
                 result?.success(null)
             }
@@ -1116,6 +1167,45 @@ class MainActivity : FlutterActivity() {
         val synced = json.optString("syncedLyrics")
         if (synced.isNotBlank()) return synced
         return json.optString("plainLyrics").ifBlank { null }
+    }
+
+    /** Legal online search: iTunes previews (30 s) for almost any song. */
+    private fun searchOnlineMusic(query: String): List<Map<String, Any?>> {
+        if (query.isBlank()) return emptyList()
+        return try {
+            val url = "https://itunes.apple.com/search?term=" +
+                java.net.URLEncoder.encode(query, "UTF-8") +
+                "&media=music&entity=song&limit=15"
+            val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+            conn.setRequestProperty("User-Agent", "A-Music-Player")
+            conn.connectTimeout = 8000
+            conn.readTimeout = 8000
+            try {
+                if (conn.responseCode != 200) return emptyList()
+                val json = JSONObject(conn.inputStream.bufferedReader().readText())
+                val results = json.optJSONArray("results") ?: return emptyList()
+                (0 until results.length()).mapNotNull { i ->
+                    val row = results.getJSONObject(i)
+                    val preview = row.optString("previewUrl")
+                    if (preview.isEmpty()) {
+                        null
+                    } else {
+                        mapOf(
+                            "title" to row.optString("trackName"),
+                            "artist" to row.optString("artistName"),
+                            "album" to row.optString("collectionName"),
+                            "durationMs" to row.optLong("trackTimeMillis"),
+                            "url" to preview,
+                            "art" to row.optString("artworkUrl100"),
+                        )
+                    }
+                }
+            } finally {
+                conn.disconnect()
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
     }
 
     /** Small GET helper with short timeouts so a dead server never blocks the UI. */

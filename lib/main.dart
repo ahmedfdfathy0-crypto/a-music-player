@@ -2279,6 +2279,135 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     } catch (_) {}
   }
 
+  /// In-app search over legal online previews (iTunes catalogue).
+  Future<void> _openOnlineSearch() async {
+    final controller = TextEditingController(text: _search.text);
+    final query = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: _panel,
+        title: Text(_t('Search the internet'), style: const TextStyle(fontSize: 16)),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: InputDecoration(hintText: _t('Song or artist name')),
+          onSubmitted: (v) => Navigator.pop(ctx, v),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(_t('Cancel'))),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, controller.text),
+            child: Text(_t('Search')),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    final text = query?.trim() ?? '';
+    if (text.isEmpty) return;
+    List<Map<String, dynamic>> results = [];
+    try {
+      final rows = await _playerChannel.invokeListMethod<dynamic>('searchOnline', text);
+      results = (rows ?? [])
+          .whereType<Map>()
+          .map((e) => e.map((k, v) => MapEntry('$k', v)))
+          .toList();
+    } catch (_) {}
+    if (!mounted) return;
+    if (results.isEmpty) {
+      _reportError(_t('Nothing found or no internet connection.'));
+      return;
+    }
+    final accent = _settings.accent;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF0B0B0D),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheet) => SizedBox(
+        height: MediaQuery.of(context).size.height * 0.7,
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 14, 8, 4),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '${_t('Results')} · $text',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () => Navigator.pop(sheet),
+                    icon: const Icon(Icons.close_rounded, size: 20),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1, color: Colors.white12),
+            Expanded(
+              child: ListView.builder(
+                itemCount: results.length,
+                itemBuilder: (_, i) {
+                  final r = results[i];
+                  final album = '${r['album'] ?? ''}';
+                  return ListTile(
+                    leading: Icon(Icons.music_note_rounded, color: accent),
+                    title: Text(
+                      '${r['title'] ?? ''}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 13),
+                    ),
+                    subtitle: Text(
+                      album.isEmpty ? '${r['artist'] ?? ''}' : '${r['artist'] ?? ''} · $album',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 11),
+                    ),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          _time((r['durationMs'] as num?)?.toInt() ?? 0),
+                          style: const TextStyle(fontSize: 11),
+                        ),
+                        IconButton(
+                          onPressed: () async {
+                            try {
+                              await _playerChannel.invokeMethod('playStream', {
+                                'url': '${r['url']}',
+                                'title': '${r['title']} — ${r['artist']}',
+                              });
+                              await _refreshState();
+                            } catch (_) {}
+                          },
+                          icon: Icon(Icons.play_circle_outline_rounded, color: accent),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(10),
+              child: Text(
+                _t('30-second legal previews from the iTunes catalogue.'),
+                style: const TextStyle(fontSize: 10, color: Colors.white),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _openAssistant() async {
     await showModalBottomSheet<void>(
       context: context,
@@ -5410,6 +5539,70 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     } catch (_) {}
   }
 
+  /// Imports an M3U/M3U8 file as a playlist: entries are matched by MediaStore
+  /// URI first, then by the EXTINF artist/title, then by file name.
+  Future<void> _importM3u() async {
+    String? text;
+    try {
+      text = await _settingsChannel.invokeMethod<String>('importPlaylistFile');
+    } catch (_) {}
+    if (text == null || text.trim().isEmpty || !mounted) return;
+    final source = text.replaceFirst('\uFEFF', '');
+    final byUri = {for (final t in _tracks) t.uri: t};
+    final byId = {for (final t in _tracks) t.id: t};
+    final byTitleArtist = <String, Track>{
+      for (final t in _tracks) '${t.title}|${t.artist}'.toLowerCase(): t,
+    };
+    final byTitle = <String, Track>{};
+    for (final t in _tracks) {
+      byTitle.putIfAbsent(t.title.toLowerCase(), () => t);
+    }
+    final ids = <String>[];
+    String? lastInfo;
+    for (final raw in source.split('\n')) {
+      final line = raw.trim();
+      if (line.isEmpty) continue;
+      if (line.startsWith('#EXTINF')) {
+        final comma = line.indexOf(',');
+        lastInfo = comma >= 0 ? line.substring(comma + 1).trim() : null;
+        continue;
+      }
+      if (line.startsWith('#')) continue;
+      Track? match = byUri[line] ?? byId[line];
+      if (match == null) {
+        try {
+          final decoded = Uri.decodeFull(line);
+          match = byUri[decoded] ?? byId[decoded];
+        } catch (_) {}
+      }
+      if (match == null && lastInfo != null) {
+        final dash = lastInfo.indexOf(' - ');
+        if (dash > 0) {
+          final artist = lastInfo.substring(0, dash).trim().toLowerCase();
+          final title = lastInfo.substring(dash + 3).trim().toLowerCase();
+          match = byTitleArtist['$title|$artist'];
+        }
+      }
+      if (match == null) {
+        final name = line.split(RegExp(r'[\\/]')).last;
+        final base = name.contains('.') ? name.substring(0, name.lastIndexOf('.')) : name;
+        match = byTitle[base.toLowerCase()];
+      }
+      if (match != null && !ids.contains(match.id)) ids.add(match.id);
+      lastInfo = null;
+    }
+    if (ids.isEmpty) {
+      _reportError(_t('No tracks from this file were found in your library.'));
+      return;
+    }
+    final name = await _askName(_t('Import playlist'), initial: _t('Imported playlist'));
+    if (name == null || !mounted) return;
+    final list = _playlistList()..removeWhere((p) => p['name'] == name);
+    list.insert(0, {'name': name, 'ids': ids});
+    _savePlaylists(list);
+    _reportError('${_t('Imported')} ${ids.length} ${_t('tracks')} → $name');
+  }
+
   Future<void> _openLyrics(Track track) async {
     await showModalBottomSheet<void>(
       context: context,
@@ -6569,35 +6762,35 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               onTap: _openRecap,
             ),
             const SizedBox(height: 6),
-            Row(
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
               children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: () => _loadLibrary(force: true),
-                    icon: const Icon(Icons.refresh_rounded, size: 17),
-                    label: Text(_t('Rescan')),
-                    style: OutlinedButton.styleFrom(foregroundColor: Colors.white, side: const BorderSide(color: Colors.white24)),
-                  ),
+                OutlinedButton.icon(
+                  onPressed: () => _loadLibrary(force: true),
+                  icon: const Icon(Icons.refresh_rounded, size: 17),
+                  label: Text(_t('Rescan')),
+                  style: OutlinedButton.styleFrom(foregroundColor: Colors.white, side: const BorderSide(color: Colors.white24)),
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: () => _exportM3u(),
-                    icon: const Icon(Icons.playlist_add_check_rounded, size: 17),
-                    label: Text(_t('Export M3U')),
-                    style: OutlinedButton.styleFrom(foregroundColor: Colors.white, side: const BorderSide(color: Colors.white24)),
-                  ),
+                OutlinedButton.icon(
+                  onPressed: () => _exportM3u(),
+                  icon: const Icon(Icons.playlist_add_check_rounded, size: 17),
+                  label: Text(_t('Export M3U')),
+                  style: OutlinedButton.styleFrom(foregroundColor: Colors.white, side: const BorderSide(color: Colors.white24)),
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: _favorites.isEmpty
-                        ? null
-                        : () => _updateSettings(_settings.copyWith(favorites: <String>{})),
-                    icon: const Icon(Icons.favorite_border, size: 17),
-                    label: Text(_t('Clear favorites')),
-                    style: OutlinedButton.styleFrom(foregroundColor: Colors.white, side: const BorderSide(color: Colors.white24)),
-                  ),
+                OutlinedButton.icon(
+                  onPressed: _importM3u,
+                  icon: const Icon(Icons.playlist_add_rounded, size: 17),
+                  label: Text(_t('Import M3U')),
+                  style: OutlinedButton.styleFrom(foregroundColor: Colors.white, side: const BorderSide(color: Colors.white24)),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _favorites.isEmpty
+                      ? null
+                      : () => _updateSettings(_settings.copyWith(favorites: <String>{})),
+                  icon: const Icon(Icons.favorite_border, size: 17),
+                  label: Text(_t('Clear favorites')),
+                  style: OutlinedButton.styleFrom(foregroundColor: Colors.white, side: const BorderSide(color: Colors.white24)),
                 ),
               ],
             ),
@@ -6647,6 +6840,11 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               onPressed: _openUrlMusic,
               icon: const Icon(Icons.link_rounded, size: 17),
               label: Text(_t('Play or download a link')),
+            ),
+            TextButton.icon(
+              onPressed: _openOnlineSearch,
+              icon: const Icon(Icons.travel_explore_rounded, size: 17),
+              label: Text(_t('Search and play online')),
             ),
             if ('${_downloadState['status']}' == 'downloading')
               Row(
@@ -8051,6 +8249,13 @@ const _arabic = <String, String>{
   'Download to phone': 'تنزيل للهاتف',
   'Saved to the phone': 'حُفظ في الهاتف',
   'Play or download a link': 'تشغيل أو تنزيل رابط',
+  'Search the internet': 'ابحث في الإنترنت',
+  'Song or artist name': 'اسم الأغنية أو الفنان',
+  'Nothing found or no internet connection.': 'لا توجد نتائج أو لا يوجد اتصال بالإنترنت.',
+  'Results': 'النتائج',
+  '30-second legal previews from the iTunes catalogue.':
+      'معاينات 30 ثانية قانونية من كتالوج iTunes.',
+  'Search and play online': 'بحث وتشغيل من الإنترنت',
   'Search lyrics on Google': 'البحث عن الكلمات في Google',
   'Top': 'الأعلى',
   'Playback': 'التشغيل',
@@ -8100,6 +8305,12 @@ const _arabic = <String, String>{
   'Open on YouTube': 'افتح على YouTube',
   'TEXT SIZE': 'حجم الخط',
   'Export M3U': 'تصدير M3U',
+  'Import M3U': 'استيراد M3U',
+  'Import playlist': 'استيراد قائمة تشغيل',
+  'Imported playlist': 'قائمة مستوردة',
+  'Imported': 'تم استيراد',
+  'No tracks from this file were found in your library.':
+      'لم يُعثر على مقاطع من هذا الملف داخل مكتبتك.',
   'OLED Black': 'أسود OLED',
   'Crimson': 'قرمزي',
   'Scarlet': 'مشرق',
