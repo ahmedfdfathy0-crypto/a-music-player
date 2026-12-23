@@ -14,6 +14,55 @@ const Set<String> desktopAudioExtensions = {
   '.ape', '.wv', '.wma', '.mp4', '.webm', '.mka', '.m4b',
 };
 
+/// Folders that never hold the user's music: skipped while walking so
+/// pointing the library at a drive root cannot crawl the whole system.
+const Set<String> _skippedFolderNames = {
+  'windows',
+  'program files',
+  'program files (x86)',
+  'programdata',
+  'appdata',
+  'node_modules',
+  r'$recycle.bin',
+  'system volume information',
+  'android',
+  'flutter',
+  'pub-cache',
+  '.git',
+  '.dart_tool',
+  'build',
+};
+
+/// Upper bound per scan: a weak machine must never freeze because a folder
+/// turned out to be enormous.
+const int _maxIndexedFiles = 50000;
+
+/// Walks [dir] depth-first without following links, pruning system folders.
+void _walkAudioFiles(
+  Directory dir,
+  void Function(File file) onFile,
+  bool Function() shouldStop, [
+  int depth = 0,
+]) {
+  if (depth > 32 || shouldStop()) return;
+  List<FileSystemEntity> children;
+  try {
+    children = dir.listSync(followLinks: false);
+  } catch (_) {
+    return;
+  }
+  for (final child in children) {
+    if (shouldStop()) return;
+    if (child is Directory) {
+      final name = child.path.split(Platform.pathSeparator).last.toLowerCase();
+      if (_skippedFolderNames.contains(name)) continue;
+      _walkAudioFiles(child, onFile, shouldStop, depth + 1);
+    } else if (child is File) {
+      onFile(child);
+    }
+  }
+}
+
 /// Library indexer for the desktop app: walks the configured folders, reads
 /// tags once per file, keeps a per-file cache and writes cover art per album.
 class DesktopLibrary {
@@ -150,41 +199,47 @@ List<Map<String, dynamic>> scanDesktopLibrary(Map<String, Object?> args) {
   }
 
   final entries = <String, dynamic>{};
+  var indexed = 0;
+  var changed = force;
   for (final root in folders) {
     final dir = Directory(root);
     if (!dir.existsSync()) continue;
-    try {
-      for (final entity in dir.listSync(recursive: true, followLinks: false)) {
-        if (entity is! File) continue;
-        final path = entity.path;
-        if (!desktopAudioExtensions.contains(_extensionOf(path))) continue;
-        final stat = entity.statSync();
-        final cached = previous[path];
-        if (!force &&
-            cached is Map &&
-            cached['size'] == stat.size &&
-            cached['modified'] == stat.modified.millisecondsSinceEpoch &&
-            cached['track'] is Map) {
-          entries[path] = cached;
-          continue;
-        }
-        final track = _readTrack(entity, stat, coversDir);
-        if (track == null) continue;
-        entries[path] = {
-          'size': stat.size,
-          'modified': stat.modified.millisecondsSinceEpoch,
-          'track': track,
-        };
+    _walkAudioFiles(dir, (entity) {
+      final path = entity.path;
+      if (!desktopAudioExtensions.contains(_extensionOf(path))) return;
+      final stat = entity.statSync();
+      final cached = previous[path];
+      if (!force &&
+          cached is Map &&
+          cached['size'] == stat.size &&
+          cached['modified'] == stat.modified.millisecondsSinceEpoch &&
+          cached['track'] is Map) {
+        entries[path] = cached;
+        indexed++;
+        return;
       }
-    } catch (_) {
-      // An unreadable folder is skipped, not fatal.
-    }
+      final track = _readTrack(entity, stat, coversDir);
+      if (track == null) return;
+      entries[path] = {
+        'size': stat.size,
+        'modified': stat.modified.millisecondsSinceEpoch,
+        'track': track,
+      };
+      indexed++;
+      changed = true;
+    }, () => indexed >= _maxIndexedFiles);
   }
 
-  try {
-    cacheFile.parent.createSync(recursive: true);
-    cacheFile.writeAsStringSync(jsonEncode(entries));
-  } catch (_) {}
+  if (changed || entries.length != previous.length) {
+    try {
+      cacheFile.parent.createSync(recursive: true);
+      // Write to a sibling first: a crash mid-write must not corrupt the cache.
+      final tmp = File('${cacheFile.path}.tmp');
+      tmp.writeAsStringSync(jsonEncode(entries), flush: true);
+      if (cacheFile.existsSync()) cacheFile.deleteSync();
+      tmp.renameSync(cacheFile.path);
+    } catch (_) {}
+  }
 
   final tracks = <Map<String, dynamic>>[];
   for (final entry in entries.values) {
@@ -205,9 +260,10 @@ Map<String, dynamic>? _readTrack(File file, FileStat stat, Directory coversDir) 
   var durationMs = 0;
   var bitrate = 0;
   var year = 0;
-  var pictures = const <Picture>[];
   try {
-    final meta = readMetadata(file, getImage: true);
+    // Tags only: decoding cover art for every file was the memory hog that
+    // froze weak machines. Art is read once per album below.
+    final meta = readMetadata(file, getImage: false);
     title = meta.title;
     artist = meta.artist;
     album = meta.album;
@@ -215,7 +271,6 @@ Map<String, dynamic>? _readTrack(File file, FileStat stat, Directory coversDir) 
     durationMs = meta.duration?.inMilliseconds ?? 0;
     bitrate = meta.bitrate ?? 0;
     year = meta.year?.year ?? 0;
-    pictures = meta.pictures;
   } catch (_) {
     // Unsupported or corrupt tags: fall back to the file name.
   }
@@ -235,14 +290,15 @@ Map<String, dynamic>? _readTrack(File file, FileStat stat, Directory coversDir) 
       : '$cleanAlbum|${albumArtist?.trim().isNotEmpty == true ? albumArtist!.trim() : cleanArtist}';
   final albumId = _stableId(albumKey);
 
-  if (pictures.isNotEmpty) {
-    final cover = File('${coversDir.path}${Platform.pathSeparator}$albumId.img');
-    if (!cover.existsSync()) {
-      try {
+  final cover = File('${coversDir.path}${Platform.pathSeparator}$albumId.img');
+  if (!cover.existsSync()) {
+    try {
+      final withArt = readMetadata(file, getImage: true);
+      if (withArt.pictures.isNotEmpty) {
         coversDir.createSync(recursive: true);
-        cover.writeAsBytesSync(pictures.first.bytes);
-      } catch (_) {}
-    }
+        cover.writeAsBytesSync(withArt.pictures.first.bytes);
+      }
+    } catch (_) {}
   }
 
   return <String, dynamic>{
