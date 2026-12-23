@@ -1431,7 +1431,19 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
       _trackDownloadSpeed(state);
       setState(() => _updateState = state);
       final status = '${state['status'] ?? ''}';
-      if (status == 'ready' || status == 'error' || status == 'idle') {
+      if (status == 'uptodate') {
+        _updatePoll?.cancel();
+        _etaSeconds = null;
+        final latest = '${state['latest'] ?? _availableUpdate?['latest'] ?? ''}'
+            .replaceFirst(RegExp(r'^v'), '');
+        setState(() => _availableUpdate = null);
+        // Remember it: the check compares version names, so without this the
+        // same release would be offered again and loop forever.
+        if (latest.isNotEmpty) {
+          _updateSettings(_settings.copyWith(skippedUpdate: latest));
+        }
+        _reportError(_t('You are already on the latest version.'));
+      } else if (status == 'ready' || status == 'error' || status == 'idle') {
         _updatePoll?.cancel();
         _etaSeconds = null;
         // Hand over to the system installer as soon as the APK is complete.
@@ -1517,6 +1529,9 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
       final res = await _settingsChannel.invokeMapMethod<String, dynamic>('installUpdate');
       if (res?['needsPermission'] == true) {
         _reportError(_t('Allow "Install unknown apps" for A, then tap Install again.'));
+      } else if (res?['uptodate'] == true) {
+        setState(() => _availableUpdate = null);
+        _reportError(_t('You are already on the latest version.'));
       } else if (res?['error'] != null) {
         _reportError('${res?['error']}');
       }
@@ -9268,6 +9283,7 @@ const _arabic = <String, String>{
   'ready': 'جاهز للتثبيت',
   'Downloading…': 'جاري التنزيل…',
   'No internet connection.': 'لا يوجد اتصال بالإنترنت.',
+  'You are already on the latest version.': 'أنت على أحدث إصدار بالفعل.',
   'Full-screen lyrics': 'الكلمات بشاشة كاملة',
   'CROSSFEED': 'التغذية المتقاطعة',
   'Night mode': 'الوضع الليلي',

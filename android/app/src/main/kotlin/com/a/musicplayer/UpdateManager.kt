@@ -317,15 +317,18 @@ object UpdateManager {
             conn.setRequestProperty("User-Agent", USER_AGENT)
             conn.connectTimeout = 15000
             conn.readTimeout = 30000
+            val existing = if (temp.exists()) temp.length() else 0L
+            if (existing > 0) conn.setRequestProperty("Range", "bytes=$existing-")
             try {
                 if (conn.responseCode !in 200..299) {
                     throw IllegalStateException("HTTP ${conn.responseCode}")
                 }
-                val total = conn.contentLengthLong
+                val resuming = existing > 0 && conn.responseCode == 206
+                val total = (if (resuming) existing else 0L) + conn.contentLengthLong
                 conn.inputStream.use { input ->
-                    temp.outputStream().use { output ->
+                    java.io.FileOutputStream(temp, resuming).use { output ->
                         val buffer = ByteArray(64 * 1024)
-                        var downloaded = 0L
+                        var downloaded = if (resuming) existing else 0L
                         var lastPercent = -1
                         var lastNotified = -1
                         while (true) {
@@ -389,7 +392,9 @@ object UpdateManager {
                 conn.disconnect()
             }
         } catch (e: Exception) {
-            runCatching { temp.delete() }
+            // Keep the partial file on network errors so the next attempt resumes;
+            // drop it when the user cancelled.
+            if (cancelRequested) runCatching { temp.delete() }
             throw e
         }
     }
