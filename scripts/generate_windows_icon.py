@@ -43,7 +43,10 @@ def main():
         out += data
     TARGET.parent.mkdir(parents=True, exist_ok=True)
     TARGET.write_bytes(out)
-    print("wrote %s (%d bytes, %d sizes)" % (TARGET, len(out), len(images)))
+    asset = ROOT / "assets/brand/a_icon.ico"
+    asset.parent.mkdir(parents=True, exist_ok=True)
+    asset.write_bytes(out)
+    print("wrote %s and %s (%d bytes, %d sizes)" % (TARGET, asset, len(out), len(images)))
 
 
 if __name__ == "__main__":

@@ -29,11 +29,14 @@ const _vizStyleNames = ['Bars', 'Mirrored', 'Dots', 'Wave', 'Blocks', 'Glow'];
 const _repoUrl = 'https://github.com/ahmedfdfathy0-crypto/a-music-player';
 const _instagramUrl = 'https://www.instagram.com/ahm._x8?fqnt=Z2gwZHdpMXloaThj';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   // Desktop hosts have no Media3 service: a Dart bridge answers the same
   // method channels instead. Android keeps its native implementation.
-  if (!Platform.isAndroid) initDesktopPlatform();
+  if (!Platform.isAndroid) {
+    initDesktopPlatform();
+    await desktopPlatform?.window.init();
+  }
   runApp(const AMusicApp());
 }
 
