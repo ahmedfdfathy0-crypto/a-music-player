@@ -928,6 +928,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
   Map<String, dynamic> _updateState = {};
   Timer? _updatePoll;
   Timer? _updateInterval;
+  Timer? _lyricsTimer;
   DateTime? _lastUpdateCheck;
   DateTime? _lastDownloadAt;
   int _lastDownloadedBytes = 0;
@@ -1024,7 +1025,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     _updateInterval = Timer.periodic(const Duration(hours: 6), (_) => _maybeAutoUpdateCheck());
     _loadAppVersion();
     // Settings load asynchronously: check the auto-lyrics flag a bit later.
-    Future<void>.delayed(const Duration(seconds: 8), () {
+    _lyricsTimer = Timer(const Duration(seconds: 8), () {
       if (mounted && _settings.autoLyrics && _tracks.isNotEmpty) {
         _downloadAllLyrics(auto: true);
       }
@@ -1083,6 +1084,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     _updateTimer?.cancel();
     _updatePoll?.cancel();
     _updateInterval?.cancel();
+    _lyricsTimer?.cancel();
     _search.dispose();
     super.dispose();
   }
@@ -1453,10 +1455,12 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
       } else if (status == 'ready' || status == 'error' || status == 'idle') {
         _updatePoll?.cancel();
         _etaSeconds = null;
-        // Hand over to the system installer as soon as the APK is complete.
+        // Android hands over to the system installer as soon as the APK is
+        // complete. On Windows the app restarts to apply the ZIP, so the user
+        // taps Install first.
         if (status == 'ready') {
           _setInboxStatus('${_availableUpdate?['latest'] ?? ''}', 'ready');
-          _installUpdate();
+          if (Platform.isAndroid) _installUpdate();
         }
       }
     } catch (_) {}

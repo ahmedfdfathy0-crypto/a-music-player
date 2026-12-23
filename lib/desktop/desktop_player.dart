@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 
 import 'desktop_audio_filters.dart';
+import 'desktop_library.dart';
 import 'desktop_paths.dart';
 
 /// Dart-side implementation of `com.a.musicplayer/player`.
@@ -14,10 +15,12 @@ import 'desktop_paths.dart';
 /// is answered here, backed by media_kit (mpv/libmpv). The mpv playlist is the
 /// source of truth for playback order, and [_queue] mirrors it for the UI.
 class DesktopPlayer {
+  DesktopPlayer(this._library);
+
+  final DesktopLibrary _library;
   final List<Map<String, dynamic>> _queue = <Map<String, dynamic>>[];
   final List<Map<String, dynamic>> _recent = <Map<String, dynamic>>[];
   final Map<String, int> _playCounts = <String, int>{};
-  List<Map<String, dynamic>>? _library;
   Player? _engine;
   Timer? _sleepTimer;
   Map<String, dynamic> _dsp = const <String, dynamic>{};
@@ -157,23 +160,15 @@ class DesktopPlayer {
 
   // -- library / history ----------------------------------------------------
 
-  Future<List<Map<String, dynamic>>> _loadLibrary() async {
-    final cached = _library;
-    if (cached != null) return cached;
-    final tracks = <Map<String, dynamic>>[];
-    try {
-      final file = File(desktopPath(
-          await ensureDesktopDataDirectory(), 'library_cache.json'));
-      if (await file.exists()) {
-        final decoded = jsonDecode(await file.readAsString());
-        if (decoded is List) {
-          for (final row in decoded) {
-            if (row is Map) tracks.add(Map<String, dynamic>.from(row));
-          }
-        }
-      }
-    } catch (_) {}
-    return _library = tracks;
+  Future<List<Map<String, dynamic>>> _loadLibrary(Object? args) =>
+      _library.tracks(
+        forceRescan: args is Map && args['forceRescan'] == true,
+      );
+
+  Future<Uint8List?> _albumArt(Object? args) {
+    final albumId =
+        args is Map ? (args['albumId'] as num?)?.toInt() ?? -1 : -1;
+    return _library.albumArt(albumId);
   }
 
   Map<String, dynamic> _trackFrom(Object? value) {
@@ -347,7 +342,7 @@ class DesktopPlayer {
     final args = call.arguments;
     switch (call.method) {
       case 'getTracks':
-        return _loadLibrary();
+        return _loadLibrary(args);
       case 'getState':
         return _state;
       case 'getQueue':
@@ -367,6 +362,7 @@ class DesktopPlayer {
           'name': 'Default output',
         };
       case 'getAlbumArt':
+        return _albumArt(args);
       case 'getAlbumMood':
         return null;
       case 'getSpectrum':
@@ -456,7 +452,7 @@ class DesktopPlayer {
         _setSleepTimer(args);
         return null;
       case 'deleteTrack':
-        return false;
+        return _library.deleteTrack('${args ?? ''}');
       case 'trimAudio':
       case 'shareFile':
       case 'showCastDialog':

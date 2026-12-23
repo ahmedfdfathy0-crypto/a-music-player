@@ -16,6 +16,12 @@ dependencies:
   # Desktop playback engine (mpv/libmpv) - Windows implementation.
   media_kit: ^1.2.6
   media_kit_libs_windows_audio: ^1.0.9
+  # Windows self-updater: ZIP extraction + SHA-256 verification.
+  archive: ^4.7.1
+  crypto: ^3.0.6
+  # Desktop library: tag reading and folder picking.
+  audio_metadata_reader: ^1.8.1
+  file_selector: ^1.1.0
 
 dev_dependencies:
   flutter_test:

@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import 'desktop_dsp.dart';
+import 'desktop_library.dart';
 import 'desktop_paths.dart';
 import 'desktop_player.dart';
 import 'desktop_settings.dart';
@@ -23,7 +24,8 @@ DesktopPlatform? get desktopPlatform => _current;
 void initDesktopPlatform() {
   if (_current != null) return;
   final settings = DesktopSettings();
-  final player = DesktopPlayer();
+  final library = DesktopLibrary(settings);
+  final player = DesktopPlayer(library);
   final platform = DesktopPlatform(
     settings: settings,
     player: player,

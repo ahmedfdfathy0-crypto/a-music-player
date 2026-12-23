@@ -1,19 +1,17 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
-import 'package:http/http.dart' as http;
 
 import 'desktop_paths.dart';
+import 'desktop_updater.dart';
 
-/// App version injected at build time (`--dart-define=APP_VERSION=3.0.3`).
+/// App version injected at build time (`--dart-define=APP_VERSION=3.1.0`).
 const String desktopAppVersion =
-    String.fromEnvironment('APP_VERSION', defaultValue: '3.0.3');
+    String.fromEnvironment('APP_VERSION', defaultValue: '3.1.0');
 const int desktopBuildNumber =
-    int.fromEnvironment('APP_BUILD', defaultValue: 63);
-
-const String _repoApi =
-    'https://api.github.com/repos/ahmedfdfathy0-crypto/a-music-player/releases/latest';
+    int.fromEnvironment('APP_BUILD', defaultValue: 64);
 
 /// Dart-side implementation of `com.a.musicplayer/settings`.
 ///
@@ -21,6 +19,16 @@ const String _repoApi =
 /// `app` mirrors the Android settings map (same schema, so export/import keeps
 /// working), while `desktop` keeps host-only bookkeeping.
 class DesktopSettings {
+  DesktopSettings({DesktopUpdater? updater})
+      : updater = updater ??
+            DesktopUpdater(
+              currentVersion: desktopAppVersion,
+              currentBuild: desktopBuildNumber,
+            );
+
+  /// Windows update pipeline shared with the existing in-app UI.
+  final DesktopUpdater updater;
+
   Map<String, dynamic> _app = <String, dynamic>{};
   Map<String, dynamic> _desktop = <String, dynamic>{};
   bool _loaded = false;
@@ -75,6 +83,13 @@ class DesktopSettings {
     return _writeChain;
   }
 
+  /// Configured library folders (the desktop library scans these).
+  List<String> _folders() {
+    final raw = _desktop['libraryFolders'];
+    if (raw is List) return raw.map((e) => '$e').toList();
+    return <String>[];
+  }
+
   Future<Object?> handle(MethodCall call) async {
     await _ensureLoaded();
     final args = call.arguments;
@@ -105,21 +120,46 @@ class DesktopSettings {
           await _writeLyrics('${args['uri'] ?? ''}', '${args['text'] ?? ''}');
         }
         return null;
+      case 'getLibraryFolders':
+        return _folders();
+      case 'addLibraryFolder':
+        {
+          final path = await getDirectoryPath();
+          if (path == null) return _folders();
+          final folders = _folders();
+          if (!folders.contains(path)) folders.add(path);
+          _desktop['libraryFolders'] = folders;
+          await _scheduleWrite();
+          return folders;
+        }
+      case 'removeLibraryFolder':
+        {
+          final folders = _folders()..remove('${args ?? ''}');
+          _desktop['libraryFolders'] = folders;
+          await _scheduleWrite();
+          return folders;
+        }
       case 'getCacheInfo':
         return _cacheInfo();
       case 'clearCaches':
         await _clearCaches();
         return null;
       case 'checkForUpdates':
-        return _checkForUpdates();
+        return updater.check();
       case 'downloadUpdate':
+        if (args is Map) {
+          return updater.download('${args['url'] ?? ''}', '${args['version'] ?? ''}');
+        }
+        return updater.state;
       case 'getUpdateState':
+        return updater.getState();
       case 'cancelUpdate':
-        return {'status': 'idle', 'progress': 0};
+        return updater.cancel();
       case 'installUpdate':
-        return {'error': 'Windows updates are wired in M9'};
+        return updater.install();
       case 'showUpdateNotification':
       case 'hideUpdateNotification':
+        // The in-app banner and notification center already cover desktop.
         return null;
       case 'openUrl':
         await _openUrl('${args ?? ''}');
@@ -232,47 +272,6 @@ class DesktopSettings {
           'library_cache.json'));
       if (await file.exists()) await file.delete();
     } catch (_) {}
-  }
-
-  // -- updates --------------------------------------------------------------
-
-  Future<Map<String, dynamic>> _checkForUpdates() async {
-    try {
-      final res = await http.get(
-        Uri.parse(_repoApi),
-        headers: const {
-          'Accept': 'application/vnd.github+json',
-          'User-Agent': 'A-Music-Player',
-        },
-      ).timeout(const Duration(seconds: 10));
-      if (res.statusCode != 200) {
-        return {'error': 'HTTP ${res.statusCode}'};
-      }
-      final json = jsonDecode(res.body) as Map<String, dynamic>;
-      return {
-        'latest': '${json['tag_name'] ?? ''}'.replaceFirst(RegExp(r'^v'), ''),
-        'url': '${json['html_url'] ?? ''}',
-        'notes': '${json['body'] ?? ''}',
-        'apkUrl': _windowsAssetUrl(json['assets']),
-        'currentVersion': desktopAppVersion,
-        'currentCode': desktopBuildNumber,
-      };
-    } catch (e) {
-      return {'error': '$e'};
-    }
-  }
-
-  /// First Windows installer/zip asset of a release, if any.
-  String _windowsAssetUrl(Object? assets) {
-    if (assets is! List) return '';
-    for (final asset in assets) {
-      if (asset is! Map) continue;
-      final name = '${asset['name'] ?? ''}'.toLowerCase();
-      if (name.contains('windows') || name.contains('setup')) {
-        return '${asset['browser_download_url'] ?? ''}';
-      }
-    }
-    return '';
   }
 
   // -- shell / sharing ------------------------------------------------------
