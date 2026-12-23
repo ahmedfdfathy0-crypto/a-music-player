@@ -1,0 +1,78 @@
+name: Build Windows
+
+on:
+  push:
+    branches: [main, windows-desktop]
+    paths:
+      - 'lib/**'
+      - 'windows/**'
+      - 'assets/**'
+      - 'pubspec.yaml'
+      - 'pubspec.lock'
+      - '.github/workflows/build-windows.yml'
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.3'
+          channel: stable
+          cache: true
+
+      - name: Read app version
+        id: version
+        shell: pwsh
+        run: |
+          $match = Select-String -Path pubspec.yaml -Pattern '^version:\s*(.+)$' | Select-Object -First 1
+          $version = $match.Matches[0].Groups[1].Value.Trim()
+          $name, $build = $version.Split('+')
+          "name=$name" >> $env:GITHUB_OUTPUT
+          "build=$build" >> $env:GITHUB_OUTPUT
+
+      - name: Dependencies and analysis
+        run: |
+          flutter pub get
+          flutter analyze --no-pub
+
+      - name: Widget tests
+        continue-on-error: true
+        run: flutter test --no-pub
+
+      - name: Build Windows
+        run: >
+          flutter build windows --release --no-pub
+          --dart-define=APP_VERSION=${{ steps.version.outputs.name }}
+          --dart-define=APP_BUILD=${{ steps.version.outputs.build }}
+
+      - name: Package portable ZIP
+        shell: pwsh
+        run: |
+          $zip = "A-Music-${{ steps.version.outputs.name }}-windows-x64.zip"
+          Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath $zip
+          "ZIP=$zip" >> $env:GITHUB_ENV
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: a-music-windows-x64
+          path: build/windows/x64/runner/Release/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: a-music-windows-zip
+          path: ${{ env.ZIP }}
+
+      - name: Publish GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ env.ZIP }}
+          generate_release_notes: true

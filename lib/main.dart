@@ -14,6 +14,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'cue.dart';
+import 'desktop/desktop_platform.dart';
 import 'online_music.dart';
 
 const _panel = Color(0xFF111111);
@@ -28,7 +29,13 @@ const _vizStyleNames = ['Bars', 'Mirrored', 'Dots', 'Wave', 'Blocks', 'Glow'];
 const _repoUrl = 'https://github.com/ahmedfdfathy0-crypto/a-music-player';
 const _instagramUrl = 'https://www.instagram.com/ahm._x8?fqnt=Z2gwZHdpMXloaThj';
 
-void main() => runApp(const AMusicApp());
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  // Desktop hosts have no Media3 service: a Dart bridge answers the same
+  // method channels instead. Android keeps its native implementation.
+  if (!Platform.isAndroid) initDesktopPlatform();
+  runApp(const AMusicApp());
+}
 
 // ---------------------------------------------------------------------------
 // Settings & theme
