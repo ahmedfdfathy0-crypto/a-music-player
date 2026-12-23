@@ -5638,87 +5638,90 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                       final active = t.id == '${_state['trackId'] ?? ''}';
                       final fav = _favorites.contains(t.id);
                       final rating = _ratingMap()[t.id] ?? 0;
-                      return ListTile(
-                        onTap: () => _play(t),
-                        onLongPress: () => _showTrackActions(t),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        tileColor: active ? accent.withValues(alpha: .12) : null,
-                        leading: _Artwork(
-                          albumId: t.albumId,
-                          size: 42,
-                          active: active,
-                          art: _albumArt,
-                        ),
-                        title: Row(
-                          children: [
-                            Flexible(
-                              child: Text(
-                                t.title,
+                      return GestureDetector(
+                        onSecondaryTap: () => _showTrackActions(t),
+                        child: ListTile(
+                          onTap: () => _play(t),
+                          onLongPress: () => _showTrackActions(t),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          tileColor: active ? accent.withValues(alpha: .12) : null,
+                          leading: _Artwork(
+                            albumId: t.albumId,
+                            size: 42,
+                            active: active,
+                            art: _albumArt,
+                          ),
+                          title: Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  t.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                                    color: active ? accent : Colors.white,
+                                  ),
+                                ),
+                              ),
+                              if (active) ...[
+                                const SizedBox(width: 6),
+                                _MiniBars(
+                                  playing: _state['isPlaying'] == true,
+                                  color: accent,
+                                ),
+                              ],
+                            ],
+                          ),
+                          subtitle: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                t.artist,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                                  color: active ? accent : Colors.white,
+                                style: const TextStyle(color: Colors.white, fontSize: 12),
+                              ),
+                              if (t.qualityLabel.isNotEmpty)
+                                Text(
+                                  t.qualityLabel,
+                                  maxLines: 1,
+                                  style: TextStyle(
+                                    color: t.isHighQuality ? accent.withValues(alpha: .8) : Colors.white,
+                                    fontSize: 11,
+                                    fontWeight: t.isHighQuality ? FontWeight.w700 : null,
+                                  ),
                                 ),
-                              ),
-                            ),
-                            if (active) ...[
-                              const SizedBox(width: 6),
-                              _MiniBars(
-                                playing: _state['isPlaying'] == true,
-                                color: accent,
-                              ),
                             ],
-                          ],
-                        ),
-                        subtitle: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              t.artist,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(color: Colors.white, fontSize: 12),
-                            ),
-                            if (t.qualityLabel.isNotEmpty)
+                          ),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
                               Text(
-                                t.qualityLabel,
-                                maxLines: 1,
-                                style: TextStyle(
-                                  color: t.isHighQuality ? accent.withValues(alpha: .8) : Colors.white,
-                                  fontSize: 11,
-                                  fontWeight: t.isHighQuality ? FontWeight.w700 : null,
+                                _time(t.durationMs),
+                                style: const TextStyle(color: Colors.white, fontSize: 11),
+                              ),
+                              if (rating > 0) ...[
+                                Icon(Icons.star_rounded, size: 13, color: accent),
+                                Text('$rating', style: TextStyle(fontSize: 10, color: accent)),
+                                const SizedBox(width: 2),
+                              ],
+                              IconButton(
+                                visualDensity: VisualDensity.compact,
+                                tooltip: fav ? _t('Remove from favorites') : _t('Add to favorites'),
+                                onPressed: () => _toggleFavorite(t),
+                                icon: Icon(
+                                  fav ? Icons.favorite : Icons.favorite_border,
+                                  size: 17,
+                                  color: fav ? accent : Colors.white,
                                 ),
                               ),
-                          ],
-                        ),
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              _time(t.durationMs),
-                              style: const TextStyle(color: Colors.white, fontSize: 11),
-                            ),
-                            if (rating > 0) ...[
-                              Icon(Icons.star_rounded, size: 13, color: accent),
-                              Text('$rating', style: TextStyle(fontSize: 10, color: accent)),
-                              const SizedBox(width: 2),
                             ],
-                            IconButton(
-                              visualDensity: VisualDensity.compact,
-                              tooltip: fav ? _t('Remove from favorites') : _t('Add to favorites'),
-                              onPressed: () => _toggleFavorite(t),
-                              icon: Icon(
-                                fav ? Icons.favorite : Icons.favorite_border,
-                                size: 17,
-                                color: fav ? accent : Colors.white,
-                              ),
-                            ),
-                          ],
+                          ),
                         ),
                       );
                     },
