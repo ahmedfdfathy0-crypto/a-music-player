@@ -63,9 +63,10 @@ void main() {
       ),
     );
 
-    // Single click selects and focuses the table.
+    // Single click selects and focuses the table. The row also listens for
+    // double clicks, so the single tap resolves after the double-tap timeout.
     await tester.tap(find.text('Alpha'));
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 350));
     expect(selection.map((row) => row.id), ['a']);
 
     // Arrow down moves the cursor to the next row.
@@ -73,10 +74,12 @@ void main() {
     await tester.pump();
     expect(selection.map((row) => row.id), ['b']);
 
-    // Double click plays the row.
+    // Double click plays the row (the taps must be apart by the minimum
+    // double-tap time but closer than its timeout).
     await tester.tap(find.text('Beta'));
+    await tester.pump(const Duration(milliseconds: 50));
     await tester.tap(find.text('Beta'));
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 350));
     expect(played, ['b']);
   });
 }
