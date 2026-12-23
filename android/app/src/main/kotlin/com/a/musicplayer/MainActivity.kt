@@ -200,6 +200,22 @@ class MainActivity : FlutterActivity() {
                     )
                     result.success(null)
                 }
+                "downloadAudio" -> {
+                    val args = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
+                    val url = args["url"] as? String
+                    val title = args["title"] as? String ?: ""
+                    if (url.isNullOrBlank()) {
+                        result.error("BAD_ARGUMENT", "Missing URL.", null)
+                    } else {
+                        AudioDownloader.start(this, url, title)
+                        result.success(AudioDownloader.state())
+                    }
+                }
+                "getDownloadState" -> result.success(AudioDownloader.state())
+                "cancelAudioDownload" -> {
+                    AudioDownloader.cancel()
+                    result.success(AudioDownloader.state())
+                }
                 "playStream" -> {
                     val args = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
                     val url = args["url"] as? String
@@ -242,6 +258,10 @@ class MainActivity : FlutterActivity() {
                     result.success(null)
                 }
                 "getHistory" -> result.success(PlaybackService.instance?.historyState() ?: emptyMap<String, Any>())
+                "getGenres" -> Thread {
+                    val rows = scanGenres()
+                    runOnUiThread { result.success(rows) }
+                }.start()
                 "clearHistory" -> {
                     PlaybackService.instance?.clearHistory()
                     result.success(null)
@@ -422,6 +442,24 @@ class MainActivity : FlutterActivity() {
                     }
                     (args["ratings"] as? String)?.let {
                         editor.putString("ratings", it)
+                    }
+                    (args["playlists"] as? String)?.let {
+                        editor.putString("playlists", it)
+                    }
+                    (args["namedQueues"] as? String)?.let {
+                        editor.putString("named_queues", it)
+                    }
+                    (args["audiobookMode"] as? Boolean)?.let {
+                        editor.putBoolean("audiobook_mode", it)
+                    }
+                    (args["bookPositions"] as? String)?.let {
+                        editor.putString("book_positions", it)
+                    }
+                    (args["tagOverrides"] as? String)?.let {
+                        editor.putString("tag_overrides", it)
+                    }
+                    (args["parametricEq"] as? String)?.let {
+                        editor.putString("parametric_eq", it)
                     }
                     (args["skippedUpdate"] as? String)?.let {
                         editor.putString("skipped_update", it)
@@ -642,6 +680,12 @@ class MainActivity : FlutterActivity() {
         "updateInbox" to (prefs.getString("update_inbox", "[]") ?: "[]"),
         "outputDspMemory" to (prefs.getString("output_dsp_memory", "{}") ?: "{}"),
         "ratings" to (prefs.getString("ratings", "{}") ?: "{}"),
+        "playlists" to (prefs.getString("playlists", "[]") ?: "[]"),
+        "namedQueues" to (prefs.getString("named_queues", "[]") ?: "[]"),
+        "audiobookMode" to prefs.getBoolean("audiobook_mode", false),
+        "bookPositions" to (prefs.getString("book_positions", "{}") ?: "{}"),
+        "tagOverrides" to (prefs.getString("tag_overrides", "{}") ?: "{}"),
+        "parametricEq" to (prefs.getString("parametric_eq", "[]") ?: "[]"),
         "skippedUpdate" to (prefs.getString("skipped_update", "") ?: ""),
         "autoDownloadUpdates" to prefs.getBoolean("auto_download_updates", false),
         "performanceProfile" to prefs.getInt("performance_profile", 1).coerceIn(0, 2),
@@ -726,7 +770,7 @@ class MainActivity : FlutterActivity() {
     /** Returns the cached library when possible so the app opens instantly. */
     private fun loadTracks(force: Boolean): List<Map<String, Any?>> {
         memoryTracks?.let { if (!force) return it }
-        val file = File(filesDir, "library_cache3.json")
+        val file = File(filesDir, "library_cache4.json")
         if (!force) {
             try {
                 if (file.exists()) {
@@ -761,6 +805,8 @@ class MainActivity : FlutterActivity() {
                 "dateAdded" to o.optLong("dateAdded"),
                 "mimeType" to o.optString("mimeType"),
                 "bitrateBps" to o.optLong("bitrateBps"),
+                "folder" to o.optString("folder"),
+                "year" to o.optInt("year"),
             )
         }
     }
@@ -779,10 +825,51 @@ class MainActivity : FlutterActivity() {
                     .put("durationMs", row["durationMs"])
                     .put("dateAdded", row["dateAdded"])
                     .put("mimeType", row["mimeType"])
-                    .put("bitrateBps", row["bitrateBps"]),
+                    .put("bitrateBps", row["bitrateBps"])
+                    .put("folder", row["folder"])
+                    .put("year", row["year"]),
             )
         }
         return arr
+    }
+
+    /**
+     * Genres and their track ids: MediaStore keeps genres in a separate table,
+     * so each genre is asked for its members.
+     */
+    private fun scanGenres(): List<Map<String, Any?>> {
+        val rows = mutableListOf<Map<String, Any?>>()
+        try {
+            contentResolver.query(
+                MediaStore.Audio.Genres.EXTERNAL_CONTENT_URI,
+                arrayOf(MediaStore.Audio.Genres._ID, MediaStore.Audio.Genres.NAME),
+                null, null, null,
+            )?.use { cursor ->
+                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Genres._ID)
+                val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Genres.NAME)
+                while (cursor.moveToNext()) {
+                    val genreId = cursor.getLong(idCol)
+                    val name = cursor.getString(nameCol)?.trim().orEmpty()
+                    if (name.isEmpty() || name.equals("<unknown>", true)) continue
+                    val members = mutableListOf<Long>()
+                    try {
+                        contentResolver.query(
+                            MediaStore.Audio.Genres.Members.getContentUri("external", genreId),
+                            arrayOf(MediaStore.Audio.Genres.Members._ID),
+                            null, null, null,
+                        )?.use { memberCursor ->
+                            val memberCol = memberCursor.getColumnIndexOrThrow(MediaStore.Audio.Genres.Members._ID)
+                            while (memberCursor.moveToNext()) members.add(memberCursor.getLong(memberCol))
+                        }
+                    } catch (_: Exception) {
+                    }
+                    if (members.isNotEmpty()) rows.add(mapOf("name" to name, "ids" to members))
+                }
+            }
+        } catch (_: Exception) {
+        }
+        rows.sortBy { (it["name"] as? String)?.lowercase() ?: "" }
+        return rows
     }
 
     private fun scanAudio(includeVideos: Boolean): List<Map<String, Any?>> {
@@ -796,10 +883,16 @@ class MainActivity : FlutterActivity() {
             MediaStore.Audio.Media.DURATION,
             MediaStore.Audio.Media.DATE_ADDED,
             MediaStore.Audio.Media.MIME_TYPE,
+            MediaStore.Audio.Media.YEAR,
         )
         // MediaStore's BITRATE column is available from Android 11 (API 30).
         val hasBitrateColumn = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
-        val projection = if (hasBitrateColumn) baseProjection + MediaStore.Audio.Media.BITRATE else baseProjection
+        // RELATIVE_PATH (Android 10+) gives the folder without touching the file system.
+        val hasRelativePath = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+        val pathColumn = if (hasRelativePath) MediaStore.Audio.Media.RELATIVE_PATH else MediaStore.Audio.Media.DATA
+        val extraProjection = arrayOf(pathColumn)
+        val projection = baseProjection + extraProjection +
+            (if (hasBitrateColumn) arrayOf(MediaStore.Audio.Media.BITRATE) else emptyArray())
         val rows = mutableListOf<Map<String, Any?>>()
         val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0 AND ${MediaStore.Audio.Media.DURATION} >= ?"
         val selectionArgs = arrayOf("30000")
@@ -809,9 +902,9 @@ class MainActivity : FlutterActivity() {
                 contentResolver.query(collection, projection, selection, selectionArgs, sortOrder)
             } catch (_: IllegalArgumentException) {
                 null
-            } ?: contentResolver.query(collection, baseProjection, selection, selectionArgs, sortOrder)
+            } ?: contentResolver.query(collection, baseProjection + extraProjection, selection, selectionArgs, sortOrder)
         } else {
-            contentResolver.query(collection, baseProjection, selection, selectionArgs, sortOrder)
+            contentResolver.query(collection, projection, selection, selectionArgs, sortOrder)
         } ?: return rows
         cursor.use {
             val idCol = it.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
@@ -822,10 +915,18 @@ class MainActivity : FlutterActivity() {
             val durationCol = it.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
             val dateAddedCol = it.getColumnIndex(MediaStore.Audio.Media.DATE_ADDED)
             val mimeTypeCol = it.getColumnIndex(MediaStore.Audio.Media.MIME_TYPE)
+            val yearCol = it.getColumnIndex(MediaStore.Audio.Media.YEAR)
+            val pathCol = it.getColumnIndex(pathColumn)
             val bitrateCol = if (hasBitrateColumn) it.getColumnIndex(MediaStore.Audio.Media.BITRATE) else -1
             while (it.moveToNext()) {
                 val audioId = it.getLong(idCol)
                 val uri = ContentUris.withAppendedId(collection, audioId).toString()
+                val rawPath = if (pathCol >= 0) it.getString(pathCol).orEmpty() else ""
+                val folder = when {
+                    rawPath.isEmpty() -> ""
+                    hasRelativePath -> rawPath.trimEnd('/')
+                    else -> File(rawPath).parent ?: ""
+                }
                 rows.add(mapOf(
                     "id" to uri,
                     "uri" to uri,
@@ -837,6 +938,8 @@ class MainActivity : FlutterActivity() {
                     "dateAdded" to if (dateAddedCol >= 0) it.getLong(dateAddedCol) else 0L,
                     "mimeType" to if (mimeTypeCol >= 0) it.getString(mimeTypeCol).orEmpty() else "",
                     "bitrateBps" to if (bitrateCol >= 0 && !it.isNull(bitrateCol)) it.getLong(bitrateCol) else 0L,
+                    "folder" to folder,
+                    "year" to if (yearCol >= 0) it.getInt(yearCol) else 0,
                 ))
             }
         }
@@ -898,8 +1001,11 @@ class MainActivity : FlutterActivity() {
 
     /** Cached lyrics live in filesDir/lyrics/<mediaId>.lrc across app restarts. */
     private fun lyricsCacheFile(uriString: String): File {
-        val id = Uri.parse(uriString).lastPathSegment
-            ?.replace(Regex("[^0-9A-Za-z_-]"), "_") ?: "unknown"
+        // Hash the whole URI: two files with the same name must never share lyrics.
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(uriString.toByteArray())
+        val id = digest.take(12)
+            .joinToString("") { (it.toInt() and 0xFF).toString(16).padStart(2, '0') }
         val dir = File(filesDir, "lyrics").apply { mkdirs() }
         return File(dir, "$id.lrc")
     }
@@ -922,12 +1028,23 @@ class MainActivity : FlutterActivity() {
         return null
     }
 
+    /** Removes file extensions and bracketed marketing suffixes from metadata. */
+    private fun cleanMetadata(value: String): String {
+        var v = value.trim()
+        v = v.replace(Regex("\\.[A-Za-z0-9]{2,4}$"), "")
+        v = v.replace(Regex("[\\[(].*?[\\])]"), " ")
+        v = v.replace(Regex("(?i)\\b(official|video|audio|lyrics?|hd|hq|mv|remaster(ed)?)\\b"), " ")
+        return v.replace(Regex("\\s+"), " ").trim(' ', '-', '_')
+    }
+
     /** lrclib first (synced LRC), then lyrics.ovh as a plain-text fallback. */
     private fun fetchOnlineLyrics(title: String, artist: String, durationMs: Long): String? {
         if (title.isBlank()) return null
         if (!hasInternet()) return "__err__:offline"
-        fromLrclib(title, artist, durationMs)?.let { return it }
-        return fromLyricsOvh(title, artist)
+        val cleanTitle = cleanMetadata(title).ifEmpty { title.trim() }
+        val cleanArtist = cleanMetadata(artist)
+        fromLrclib(cleanTitle, cleanArtist, durationMs)?.let { return it }
+        return fromLyricsOvh(cleanTitle, cleanArtist)
     }
 
     /** Whether any network currently reports internet access. */
@@ -951,32 +1068,48 @@ class MainActivity : FlutterActivity() {
                 lyricsFrom(JSONObject(body))?.let { return it }
             }
             // 2) Exact match often misses (feat., remaster, duration drift):
-            //    search and pick the row with the closest duration.
-            val search = httpText(
-                "https://lrclib.net/api/search?q=" +
-                    java.net.URLEncoder.encode("$artist $title", "UTF-8"),
-            ) ?: return null
-            val array = JSONArray(search)
-            var best: JSONObject? = null
-            var bestDelta = Long.MAX_VALUE
-            for (i in 0 until array.length()) {
-                val row = array.getJSONObject(i)
-                if (lyricsFrom(row) == null) continue
-                val rowDuration = (row.optDouble("duration", 0.0) * 1000).toLong()
-                val delta = if (durationMs > 0 && rowDuration > 0) {
-                    kotlin.math.abs(rowDuration - durationMs)
-                } else {
-                    0L
-                }
-                if (delta < bestDelta) {
-                    bestDelta = delta
-                    best = row
-                }
+            //    search several query shapes and score the results.
+            val queries = listOf("$artist $title", "$title $artist", title).distinct()
+            for (query in queries) {
+                val search = runCatching {
+                    httpText(
+                        "https://lrclib.net/api/search?q=" +
+                            java.net.URLEncoder.encode(query, "UTF-8"),
+                    )
+                }.getOrNull() ?: continue
+                val best = bestMatch(JSONArray(search), title, artist, durationMs)
+                if (best != null) return lyricsFrom(best)
             }
-            return best?.let { lyricsFrom(it) }
+            return null
         } catch (_: Exception) {
             return null
         }
+    }
+
+    /** Picks the row whose title/artist/duration best match the local track. */
+    private fun bestMatch(rows: JSONArray, title: String, artist: String, durationMs: Long): JSONObject? {
+        val t = title.lowercase()
+        val a = artist.lowercase()
+        var best: JSONObject? = null
+        var bestScore = Double.MAX_VALUE
+        for (i in 0 until rows.length()) {
+            val row = rows.getJSONObject(i)
+            if (lyricsFrom(row) == null) continue
+            val name = row.optString("trackName").lowercase()
+            val rowArtist = row.optString("artistName").lowercase()
+            var score = 0.0
+            if (!name.contains(t) && !t.contains(name)) score += 4
+            if (a.isNotBlank() && !rowArtist.contains(a) && !a.contains(rowArtist)) score += 2
+            val rowDuration = (row.optDouble("duration", 0.0) * 1000).toLong()
+            if (durationMs > 0 && rowDuration > 0) {
+                score += kotlin.math.abs(rowDuration - durationMs) / 10_000.0
+            }
+            if (score < bestScore) {
+                bestScore = score
+                best = row
+            }
+        }
+        return best
     }
 
     private fun lyricsFrom(json: JSONObject): String? {

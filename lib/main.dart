@@ -61,6 +61,12 @@ class AppSettings {
     this.updateInbox = '[]',
     this.outputDspMemory = '{}',
     this.ratings = '{}',
+    this.playlists = '[]',
+    this.namedQueues = '[]',
+    this.audiobookMode = false,
+    this.bookPositions = '{}',
+    this.tagOverrides = '{}',
+    this.parametricEq = '[]',
     this.favorites = const <String>{},
   });
 
@@ -125,6 +131,24 @@ class AppSettings {
 
   /// Star ratings as JSON: track id → 1..5.
   final String ratings;
+
+  /// Persistent playlists as JSON: [{name, ids: [...]}].
+  final String playlists;
+
+  /// Named saved queues as JSON: [{name, tracks: [...]}].
+  final String namedQueues;
+
+  /// Keeps skip silence on and remembers the position of every audiobook.
+  final bool audiobookMode;
+
+  /// Last position per track id for audiobook mode, as JSON.
+  final String bookPositions;
+
+  /// Display overrides per track id as JSON: {id: {title, artist, album}}.
+  final String tagOverrides;
+
+  /// Parametric EQ bands as JSON: [{freq, gain, q}].
+  final String parametricEq;
   final Set<String> favorites;
 
   static const accents = <Color>[
@@ -198,6 +222,12 @@ class AppSettings {
     String? updateInbox,
     String? outputDspMemory,
     String? ratings,
+    String? playlists,
+    String? namedQueues,
+    bool? audiobookMode,
+    String? bookPositions,
+    String? tagOverrides,
+    String? parametricEq,
     Set<String>? favorites,
   }) => AppSettings(
     accentIndex: accentIndex ?? this.accentIndex,
@@ -230,6 +260,12 @@ class AppSettings {
     updateInbox: updateInbox ?? this.updateInbox,
     outputDspMemory: outputDspMemory ?? this.outputDspMemory,
     ratings: ratings ?? this.ratings,
+    playlists: playlists ?? this.playlists,
+    namedQueues: namedQueues ?? this.namedQueues,
+    audiobookMode: audiobookMode ?? this.audiobookMode,
+    bookPositions: bookPositions ?? this.bookPositions,
+    tagOverrides: tagOverrides ?? this.tagOverrides,
+    parametricEq: parametricEq ?? this.parametricEq,
     favorites: favorites ?? this.favorites,
   );
 
@@ -263,6 +299,12 @@ class AppSettings {
     updateInbox: '${map['updateInbox'] ?? '[]'}',
     outputDspMemory: '${map['outputDspMemory'] ?? '{}'}',
     ratings: '${map['ratings'] ?? '{}'}',
+    playlists: '${map['playlists'] ?? '[]'}',
+    namedQueues: '${map['namedQueues'] ?? '[]'}',
+    audiobookMode: map['audiobookMode'] == true,
+    bookPositions: '${map['bookPositions'] ?? '{}'}',
+    tagOverrides: '${map['tagOverrides'] ?? '{}'}',
+    parametricEq: '${map['parametricEq'] ?? '[]'}',
     favorites: ((map['favorites'] as List?) ?? const [])
         .map((e) => '$e')
         .toSet(),
@@ -295,6 +337,12 @@ class AppSettings {
     'updateInbox': updateInbox,
     'outputDspMemory': outputDspMemory,
     'ratings': ratings,
+    'playlists': playlists,
+    'namedQueues': namedQueues,
+    'audiobookMode': audiobookMode,
+    'bookPositions': bookPositions,
+    'tagOverrides': tagOverrides,
+    'parametricEq': parametricEq,
     'favorites': favorites.toList(),
   };
 }
@@ -688,11 +736,19 @@ class Track {
     this.mimeType = '',
     this.bitrateBps = 0,
     this.dateAdded = 0,
+    this.folder = '',
+    this.year = 0,
   });
 
   final String id, title, artist, uri, album;
   final int durationMs, bitrateBps, albumId, dateAdded;
   final String mimeType;
+
+  /// Parent folder as reported by MediaStore ('' when unknown).
+  final String folder;
+
+  /// Release year from the media database (0 when unknown).
+  final int year;
 
   factory Track.fromMap(Map<dynamic, dynamic> m) => Track(
     id: '${m['id'] ?? m['uri']}',
@@ -705,6 +761,8 @@ class Track {
     mimeType: '${m['mimeType'] ?? ''}',
     bitrateBps: (m['bitrateBps'] as num?)?.toInt() ?? 0,
     dateAdded: (m['dateAdded'] as num?)?.toInt() ?? 0,
+    folder: '${m['folder'] ?? ''}',
+    year: (m['year'] as num?)?.toInt() ?? 0,
   );
 
   Map<String, dynamic> toMap() => {
@@ -716,6 +774,22 @@ class Track {
     'album': album,
     'albumId': albumId,
   };
+
+  /// Same track with display metadata replaced (used by in-app tag edits).
+  Track withTags({String? title, String? artist, String? album}) => Track(
+    id: id,
+    title: title ?? this.title,
+    artist: artist ?? this.artist,
+    uri: uri,
+    durationMs: durationMs,
+    album: album ?? this.album,
+    albumId: albumId,
+    mimeType: mimeType,
+    bitrateBps: bitrateBps,
+    dateAdded: dateAdded,
+    folder: folder,
+    year: year,
+  );
 
   String get qualityLabel {
     final mime = mimeType.toLowerCase();
@@ -752,6 +826,8 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
   static final Map<String, Future<Uint8List?>> _artCache = {};
 
   List<Track> _tracks = [];
+  List<Track> _rawTracks = [];
+  String _lastTagOverrideSource = '';
   Map<dynamic, dynamic> _state = {};
   int _tab = 0;
   bool _isTv = false;
@@ -761,9 +837,13 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
   String? _error;
   String? _lastPlayerError;
   String _lastTrackId = '';
+  final Map<String, int> _bookPositionsLive = {};
+  bool _wasPlaying = false;
   int _filter = 0;
   List<Map<String, dynamic>> _recent = [];
   Map<String, int> _playCounts = {};
+  Map<String, int> _dailyPlays = {};
+  int _listenedMs = 0;
   Timer? _ticker;
   Timer? _updateTimer;
   Map<String, dynamic>? _availableUpdate;
@@ -788,6 +868,8 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
   Map<String, dynamic> _output = {};
   String? _lastAutoOutput;
   String? _lastOutputKey;
+  Map<String, dynamic> _downloadState = {};
+  Timer? _downloadPoll;
   Color? _moodColor;
   Map<String, dynamic> _dsp = {
     'processed': false,
@@ -840,6 +922,8 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     _refreshDsp();
     _loadIsland();
     _detectOutput();
+    _lastTagOverrideSource = _settings.tagOverrides;
+    widget.settings.addListener(_onSettingsChanged);
     WidgetsBinding.instance.addObserver(this);
     _startTicker();
     _loadTvMode();
@@ -892,6 +976,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
         state == AppLifecycleState.hidden) {
       // No polling while the UI is in the background: the native session
       // keeps playing, and the UI catches up on resume.
+      if (_settings.audiobookMode) _persistBookPositions();
       _ticker?.cancel();
       _ticker = null;
     }
@@ -899,6 +984,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    widget.settings.removeListener(_onSettingsChanged);
     WidgetsBinding.instance.removeObserver(this);
     _ticker?.cancel();
     _updateTimer?.cancel();
@@ -921,7 +1007,8 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
           [];
       if (!mounted) return;
       setState(() {
-        _tracks = rows.map((e) => Track.fromMap(e as Map)).toList();
+        _rawTracks = rows.map((e) => Track.fromMap(e as Map)).toList();
+        _tracks = _applyTagOverrides(_rawTracks);
         _loading = false;
       });
       _refreshHistory();
@@ -948,6 +1035,14 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
       if (!mounted || s == null) return;
       final error = s['error']?.toString();
       final trackId = '${s['trackId'] ?? ''}';
+      final playing = s['isPlaying'] == true;
+      if (_settings.audiobookMode) {
+        final oldId = '${_state['trackId'] ?? ''}';
+        final oldPos = (_state['positionMs'] as num?)?.toInt() ?? 0;
+        if (oldId.isNotEmpty && oldPos > 0) _bookPositionsLive[oldId] = oldPos;
+        if (_wasPlaying && !playing) _persistBookPositions();
+      }
+      _wasPlaying = playing;
       // Skip the rebuild when nothing changed (typical while paused).
       if (!_sameState(_state, s)) setState(() => _state = s);
       if (s['islandStudioRequest'] == true && !_islandStudioOpen) {
@@ -957,8 +1052,10 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
       }
       if (trackId != _lastTrackId) {
         _lastTrackId = trackId;
+        if (_settings.audiobookMode) _persistBookPositions();
         _refreshHistory();
         _loadMood();
+        if (_settings.audiobookMode) _restoreBookPosition(trackId);
       }
       if (error != null && error.isNotEmpty && error != _lastPlayerError) {
         _lastPlayerError = error;
@@ -982,12 +1079,15 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
       if (!mounted || map == null) return;
       final recent = jsonDecode('${map['recent'] ?? '[]'}') as List<dynamic>;
       final counts = jsonDecode('${map['counts'] ?? '{}'}') as Map<String, dynamic>;
+      final daily = jsonDecode('${map['daily'] ?? '{}'}') as Map<String, dynamic>;
       setState(() {
         _recent = recent
             .whereType<Map>()
             .map((e) => Map<String, dynamic>.from(e))
             .toList();
         _playCounts = counts.map((k, v) => MapEntry(k, (v as num).toInt()));
+        _dailyPlays = daily.map((k, v) => MapEntry(k, (v as num).toInt()));
+        _listenedMs = (map['listenedMs'] as num?)?.toInt() ?? 0;
       });
     } catch (_) {}
   }
@@ -1592,10 +1692,31 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     } catch (_) {}
   }
 
+  static const _eqBandFrequencies = <double>[31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
+
+  /// Evaluates peaking filters at the 10 graphic-EQ band centers, so a
+  /// parametric profile can drive the existing 10-band DSP chain.
+  List<double> _parametricGains(List<({double fc, double gain, double q})> filters) {
+    final gains = <double>[];
+    for (final f in _eqBandFrequencies) {
+      var db = 0.0;
+      for (final filter in filters) {
+        final a = pow(10, filter.gain / 40).toDouble();
+        final w0 = filter.fc;
+        final sq = w0 * w0 - f * f;
+        final numTerm = (sq * sq + pow(a * w0 * f / filter.q, 2)).toDouble();
+        final denTerm = (sq * sq + pow(w0 * f / (a * filter.q), 2)).toDouble();
+        if (denTerm <= 0) continue;
+        db += 10 * log(numTerm / denTerm) / ln10;
+      }
+      gains.add(db.clamp(-12.0, 12.0));
+    }
+    return gains;
+  }
+
   /// Applies an AutoEQ/APO parametric profile to the 10-band graphic EQ by
   /// evaluating the parametric magnitude response at each band frequency.
   List<double>? _autoEqGains(String text) {
-    const bandFrequencies = <double>[31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
     final reg = RegExp(
       r'Filter\s*\d+:\s*(ON|OFF)\s+(\w+)\s+Fc\s+([\d.]+)\s*Hz\s+Gain\s+(-?[\d.]+)\s*dB(?:\s+Q\s+([\d.]+))?',
       caseSensitive: false,
@@ -1611,21 +1732,249 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
       ));
     }
     if (filters.isEmpty) return null;
-    final gains = <double>[];
-    for (final f in bandFrequencies) {
-      var db = 0.0;
-      for (final filter in filters) {
-        final a = pow(10, filter.gain / 40).toDouble();
-        final w0 = filter.fc;
-        final sq = w0 * w0 - f * f;
-        final numTerm = (sq * sq + pow(a * w0 * f / filter.q, 2)).toDouble();
-        final denTerm = (sq * sq + pow(w0 * f / (a * filter.q), 2)).toDouble();
-        if (denTerm <= 0) continue;
-        db += 10 * log(numTerm / denTerm) / ln10;
+    return _parametricGains(filters);
+  }
+
+  List<({double fc, double gain, double q})> _parametricBands() {
+    try {
+      final decoded = jsonDecode(_settings.parametricEq);
+      if (decoded is List) {
+        return [
+          for (final band in decoded.whereType<Map>())
+            (
+              fc: ((band['freq'] as num?)?.toDouble() ?? 1000).clamp(20.0, 20000.0),
+              gain: ((band['gain'] as num?)?.toDouble() ?? 0).clamp(-12.0, 12.0),
+              q: ((band['q'] as num?)?.toDouble() ?? 1).clamp(0.3, 10.0),
+            ),
+        ];
       }
-      gains.add(db.clamp(-12.0, 12.0));
-    }
-    return gains;
+    } catch (_) {}
+    return [];
+  }
+
+  String _hz(double value) => value >= 1000
+      ? '${(value / 1000).toStringAsFixed(value >= 10000 ? 0 : 1)} kHz'
+      : '${value.round()} Hz';
+
+  Future<void> _openParametricEq() async {
+    var bands = _parametricBands();
+    final accent = _settings.accent;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF0B0B0D),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheet) => StatefulBuilder(
+        builder: (sheet, setSheet) {
+          final gains = _parametricGains(bands);
+          return SizedBox(
+            height: MediaQuery.of(context).size.height * 0.8,
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 14, 8, 2),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          _t('PARAMETRIC EQ'),
+                          style: const TextStyle(fontWeight: FontWeight.w800, letterSpacing: 1.2),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: _t('Add band'),
+                        onPressed: () => setSheet(() {
+                          bands = [...bands, (fc: 1000.0, gain: 0.0, q: 1.0)];
+                        }),
+                        icon: const Icon(Icons.add_rounded, size: 20),
+                      ),
+                      IconButton(
+                        tooltip: _t('Reset bands'),
+                        onPressed: () => setSheet(() => bands = []),
+                        icon: const Icon(Icons.restart_alt_rounded, size: 20),
+                      ),
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 18),
+                  child: Row(
+                    children: [
+                      for (final g in gains)
+                        Expanded(
+                          child: Container(
+                            margin: const EdgeInsets.symmetric(horizontal: 1.5),
+                            height: 6 + 30 * ((g + 12) / 24),
+                            decoration: BoxDecoration(
+                              color: g == 0 ? Colors.white12 : accent.withValues(alpha: .75),
+                              borderRadius: BorderRadius.circular(2),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Expanded(
+                  child: bands.isEmpty
+                      ? Center(
+                          child: Text(
+                            _t('No bands. Add one to start.'),
+                            style: const TextStyle(color: Colors.white),
+                          ),
+                        )
+                      : ListView.builder(
+                          padding: const EdgeInsets.fromLTRB(18, 4, 18, 12),
+                          itemCount: bands.length,
+                          itemBuilder: (_, i) {
+                            final band = bands[i];
+                            return Container(
+                              margin: const EdgeInsets.only(bottom: 8),
+                              padding: const EdgeInsets.fromLTRB(12, 6, 4, 6),
+                              decoration: BoxDecoration(
+                                color: _panel,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(color: Colors.white10),
+                              ),
+                              child: Column(
+                                children: [
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          '${_hz(band.fc)} · ${band.gain >= 0 ? '+' : ''}${band.gain.toStringAsFixed(1)} dB · Q ${band.q.toStringAsFixed(2)}',
+                                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                                        ),
+                                      ),
+                                      IconButton(
+                                        visualDensity: VisualDensity.compact,
+                                        icon: const Icon(Icons.close_rounded, size: 16),
+                                        onPressed: () => setSheet(() {
+                                          bands = [...bands]..removeAt(i);
+                                        }),
+                                      ),
+                                    ],
+                                  ),
+                                  Row(
+                                    children: [
+                                      SizedBox(
+                                        width: 64,
+                                        child: Text(_t('Frequency'),
+                                            style: const TextStyle(fontSize: 10, color: Colors.white)),
+                                      ),
+                                      Expanded(
+                                        child: Slider(
+                                          value: (log(band.fc / 20) / log(1000)).clamp(0.0, 1.0),
+                                          onChanged: (v) => setSheet(() {
+                                            bands = [...bands]..[i] = (
+                                              fc: (20 * pow(1000, v)).toDouble(),
+                                              gain: band.gain,
+                                              q: band.q,
+                                            );
+                                          }),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  Row(
+                                    children: [
+                                      SizedBox(
+                                        width: 64,
+                                        child: Text(_t('Gain'),
+                                            style: const TextStyle(fontSize: 10, color: Colors.white)),
+                                      ),
+                                      Expanded(
+                                        child: Slider(
+                                          value: band.gain,
+                                          min: -12,
+                                          max: 12,
+                                          onChanged: (v) => setSheet(() {
+                                            bands = [...bands]..[i] = (
+                                              fc: band.fc,
+                                              gain: v,
+                                              q: band.q,
+                                            );
+                                          }),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  Row(
+                                    children: [
+                                      SizedBox(
+                                        width: 64,
+                                        child: Text(_t('Q width'),
+                                            style: const TextStyle(fontSize: 10, color: Colors.white)),
+                                      ),
+                                      Expanded(
+                                        child: Slider(
+                                          value: band.q,
+                                          min: 0.3,
+                                          max: 10,
+                                          onChanged: (v) => setSheet(() {
+                                            bands = [...bands]..[i] = (
+                                              fc: band.fc,
+                                              gain: band.gain,
+                                              q: v,
+                                            );
+                                          }),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+                ),
+                SafeArea(
+                  top: false,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(18, 0, 18, 10),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            _t('Bands are mapped onto the 10-band equalizer.'),
+                            style: const TextStyle(fontSize: 10, color: Colors.white, height: 1.3),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        FilledButton.icon(
+                          onPressed: bands.isEmpty
+                              ? null
+                              : () async {
+                                  await _setDsp({
+                                    'eqGains': _parametricGains(bands),
+                                    'eqEnabled': true,
+                                    'processed': true,
+                                  });
+                                  _updateSettings(
+                                    _settings.copyWith(
+                                      parametricEq: jsonEncode([
+                                        for (final b in bands)
+                                          {'freq': b.fc, 'gain': b.gain, 'q': b.q},
+                                      ]),
+                                    ),
+                                  );
+                                  if (sheet.mounted) Navigator.pop(sheet);
+                                },
+                          icon: const Icon(Icons.tune_rounded, size: 16),
+                          label: Text(_t('Apply to EQ')),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
   }
 
   Future<void> _importAutoEq() async {
@@ -1754,6 +2103,8 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     final forgotten = _tracks.where((t) => (counts[t.id] ?? 0) == 0).toList()..shuffle();
     final long = _tracks.where((t) => t.durationMs >= 6 * 60 * 1000).toList()
       ..sort((a, b) => b.durationMs.compareTo(a.durationMs));
+    final books = _tracks.where((t) => t.durationMs >= 15 * 60 * 1000).toList()
+      ..sort((a, b) => b.durationMs.compareTo(a.durationMs));
     final seen = <String>{};
     final duplicates = <Track>[];
     for (final t in _tracks) {
@@ -1769,6 +2120,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
       MapEntry('Most played', mostPlayed),
       MapEntry('Forgotten', forgotten),
       MapEntry('Long tracks', long),
+      MapEntry('Books', books),
       MapEntry('Duplicates', duplicates),
       MapEntry('Missing album', missing),
       MapEntry('Favorites', favorites),
@@ -1852,6 +2204,80 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
   }
 
   // -- local assistant -----------------------------------------------------
+
+  Future<void> _openUrlMusic() async {
+    final controller = TextEditingController();
+    final choice = await showDialog<Map<String, String>>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: _panel,
+        title: Text(_t('Music from the internet'), style: const TextStyle(fontSize: 16)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: controller,
+              decoration: const InputDecoration(hintText: 'https://example.com/song.mp3'),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              _t('Direct audio links only (MP3, M4A, OGG, FLAC). YouTube and Spotify cannot be downloaded here.'),
+              style: const TextStyle(fontSize: 11, color: Colors.white, height: 1.4),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(_t('Cancel'))),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, {'action': 'play', 'url': controller.text.trim()}),
+            child: Text(_t('Play')),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, {'action': 'download', 'url': controller.text.trim()}),
+            child: Text(_t('Download to phone')),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    final url = choice?['url'] ?? '';
+    if (url.isEmpty) return;
+    final title = Uri.parse(url).pathSegments.isEmpty ? 'Audio' : Uri.parse(url).pathSegments.last;
+    if (choice?['action'] == 'play') {
+      try {
+        await _playerChannel.invokeMethod('playStream', {'url': url, 'title': title});
+        await _refreshState();
+      } catch (_) {}
+      return;
+    }
+    try {
+      final state = await _playerChannel.invokeMapMethod<String, dynamic>(
+        'downloadAudio',
+        {'url': url, 'title': title},
+      );
+      if (mounted && state != null) setState(() => _downloadState = state);
+      _downloadPoll?.cancel();
+      _downloadPoll = Timer.periodic(const Duration(milliseconds: 600), (_) => _pollDownload());
+    } catch (_) {}
+  }
+
+  Future<void> _pollDownload() async {
+    try {
+      final state = await _playerChannel.invokeMapMethod<String, dynamic>('getDownloadState');
+      if (!mounted || state == null) return;
+      setState(() => _downloadState = state);
+      final status = '${state['status'] ?? ''}';
+      if (status == 'done' || status == 'error') {
+        _downloadPoll?.cancel();
+        if (status == 'done') {
+          _reportError('${_t('Saved to the phone')}: ${state['savedName'] ?? ''}');
+          _loadLibrary(force: true);
+        } else {
+          _reportError('${state['error'] ?? ''}');
+        }
+      }
+    } catch (_) {}
+  }
 
   Future<void> _openAssistant() async {
     await showModalBottomSheet<void>(
@@ -2496,6 +2922,1007 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     );
   }
 
+  // -- playlists, saved queues, browsing and recap -------------------------
+
+  void _onSettingsChanged() {
+    final source = _settings.tagOverrides;
+    if (source == _lastTagOverrideSource) return;
+    _lastTagOverrideSource = source;
+    if (!mounted || _rawTracks.isEmpty) return;
+    setState(() => _tracks = _applyTagOverrides(_rawTracks));
+  }
+
+  Map<String, Map<String, String>> _tagOverrideMap() {
+    try {
+      final decoded = jsonDecode(_settings.tagOverrides);
+      if (decoded is Map) {
+        return {
+          for (final entry in decoded.entries)
+            if (entry.value is Map)
+              '${entry.key}': {
+                for (final value in (entry.value as Map).entries)
+                  '${value.key}': '${value.value}',
+              },
+        };
+      }
+    } catch (_) {}
+    return {};
+  }
+
+  List<Track> _applyTagOverrides(List<Track> tracks) {
+    final overrides = _tagOverrideMap();
+    if (overrides.isEmpty) return tracks;
+    return tracks.map((track) {
+      final override = overrides[track.id];
+      if (override == null) return track;
+      String? clean(String key) {
+        final value = override[key]?.trim() ?? '';
+        return value.isEmpty ? null : value;
+      }
+      return track.withTags(
+        title: clean('title'),
+        artist: clean('artist'),
+        album: clean('album'),
+      );
+    }).toList();
+  }
+
+  Future<void> _editTags(Track track) async {
+    final title = TextEditingController(text: track.title);
+    final artist = TextEditingController(text: track.artist);
+    final album = TextEditingController(text: track.album);
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: _panel,
+        title: Text(_t('Edit tags'), style: const TextStyle(fontSize: 16)),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: title,
+                decoration: InputDecoration(labelText: _t('Title')),
+              ),
+              TextField(
+                controller: artist,
+                decoration: InputDecoration(labelText: _t('Artist')),
+              ),
+              TextField(
+                controller: album,
+                decoration: InputDecoration(labelText: _t('Album')),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                _t('Changed inside A only; your audio files are not modified.'),
+                style: const TextStyle(fontSize: 11, color: Colors.white, height: 1.4),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, 'reset'),
+            child: Text(_t('Reset')),
+          ),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(_t('Cancel'))),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, 'save'),
+            child: Text(_t('Save')),
+          ),
+        ],
+      ),
+    );
+    final values = {
+      'title': title.text.trim(),
+      'artist': artist.text.trim(),
+      'album': album.text.trim(),
+    };
+    title.dispose();
+    artist.dispose();
+    album.dispose();
+    if (result == null || !mounted) return;
+    final overrides = _tagOverrideMap();
+    if (result == 'reset') {
+      overrides.remove(track.id);
+    } else {
+      final original = _rawTracks.where((t) => t.id == track.id).toList();
+      final base = original.isEmpty ? track : original.first;
+      final entry = <String, String>{};
+      if (values['title'] != base.title) entry['title'] = values['title']!;
+      if (values['artist'] != base.artist) entry['artist'] = values['artist']!;
+      if (values['album'] != base.album) entry['album'] = values['album']!;
+      if (entry.isEmpty) {
+        overrides.remove(track.id);
+      } else {
+        overrides[track.id] = entry;
+      }
+    }
+    _updateSettings(_settings.copyWith(tagOverrides: jsonEncode(overrides)));
+  }
+
+  List<Map<String, dynamic>> _playlistList() {
+    try {
+      final decoded = jsonDecode(_settings.playlists);
+      if (decoded is List) {
+        return [
+          for (final e in decoded.whereType<Map>())
+            if ('${e['name'] ?? ''}'.trim().isNotEmpty)
+              {
+                'name': '${e['name']}',
+                'ids': [for (final id in (e['ids'] as List? ?? const [])) '$id'],
+              },
+        ];
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  void _savePlaylists(List<Map<String, dynamic>> list) =>
+      _updateSettings(_settings.copyWith(playlists: jsonEncode(list)));
+
+  List<Track> _playlistTracks(Map<String, dynamic> playlist) {
+    final ids = {for (final id in (playlist['ids'] as List)) '$id'};
+    return _tracks.where((t) => ids.contains(t.id)).toList();
+  }
+
+  List<Map<String, dynamic>> _namedQueueList() {
+    try {
+      final decoded = jsonDecode(_settings.namedQueues);
+      if (decoded is List) {
+        return [
+          for (final e in decoded.whereType<Map>())
+            if ('${e['name'] ?? ''}'.trim().isNotEmpty)
+              {
+                'name': '${e['name']}',
+                'tracks': [
+                  for (final row in (e['tracks'] as List? ?? const []))
+                    if (row is Map) Map<String, dynamic>.from(row),
+                ],
+              },
+        ];
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  void _saveNamedQueues(List<Map<String, dynamic>> list) =>
+      _updateSettings(_settings.copyWith(namedQueues: jsonEncode(list)));
+
+  Future<String?> _askName(String title, {String initial = ''}) async {
+    final controller = TextEditingController(text: initial);
+    final name = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: _panel,
+        title: Text(title, style: const TextStyle(fontSize: 16)),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: InputDecoration(hintText: _t('Name')),
+          onSubmitted: (v) => Navigator.pop(ctx, v),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(_t('Cancel'))),
+          TextButton(onPressed: () => Navigator.pop(ctx, controller.text), child: Text(_t('Save'))),
+        ],
+      ),
+    );
+    controller.dispose();
+    final trimmed = name?.trim() ?? '';
+    return trimmed.isEmpty ? null : trimmed;
+  }
+
+  Future<void> _addToPlaylist(Track track) async {
+    final playlists = _playlistList();
+    String? choice = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: _panel,
+      showDragHandle: true,
+      builder: (sheet) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              dense: true,
+              title: Text(_t('Add to playlist'), style: const TextStyle(fontWeight: FontWeight.w700)),
+            ),
+            for (final playlist in playlists)
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.queue_music_rounded),
+                title: Text('${playlist['name']}'),
+                subtitle: Text(
+                  '${(playlist['ids'] as List).length} ${_t('tracks')}',
+                  style: const TextStyle(fontSize: 11),
+                ),
+                onTap: () => Navigator.pop(sheet, '${playlist['name']}'),
+              ),
+            ListTile(
+              dense: true,
+              leading: Icon(Icons.add_rounded, color: _settings.accent),
+              title: Text(_t('New playlist')),
+              onTap: () => Navigator.pop(sheet, '__new__'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (choice == null || !mounted) return;
+    var list = _playlistList();
+    if (choice == '__new__') {
+      final name = await _askName(_t('New playlist'));
+      if (name == null || !mounted) return;
+      choice = name;
+      list.add({'name': name, 'ids': <String>[]});
+    }
+    final index = list.indexWhere((p) => p['name'] == choice);
+    if (index < 0) return;
+    final ids = List<String>.from(list[index]['ids'] as List);
+    if (ids.contains(track.id)) {
+      _reportError('${_t('Already in playlist')}: $choice');
+      return;
+    }
+    ids.add(track.id);
+    list[index] = {'name': choice, 'ids': ids};
+    _savePlaylists(list);
+    _reportError('${_t('Added to')} $choice');
+  }
+
+  Future<void> _openPlaylists() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF0B0B0D),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheet) => StatefulBuilder(
+        builder: (sheet, setSheet) {
+          var playlists = _playlistList();
+          var queues = _namedQueueList();
+          Future<void> saveCurrentQueue() async {
+            List<dynamic> rows = [];
+            try {
+              rows = await _playerChannel.invokeMethod<List<dynamic>>('getQueue') ?? [];
+            } catch (_) {}
+            if (rows.isEmpty) {
+              _reportError(_t('Empty queue.'));
+              return;
+            }
+            final name = await _askName(_t('Save queue as'));
+            if (name == null || !mounted) return;
+            final byId = {for (final t in _tracks) t.id: t};
+            final tracks = [
+              for (final row in rows)
+                if (row is Map)
+                  byId['${row['id']}']?.toMap() ?? Map<String, dynamic>.from(row),
+            ];
+            queues = _namedQueueList()..removeWhere((q) => q['name'] == name);
+            queues.insert(0, {'name': name, 'tracks': tracks});
+            _saveNamedQueues(queues);
+            setSheet(() {});
+          }
+
+          return SizedBox(
+            height: MediaQuery.of(context).size.height * 0.72,
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 14, 8, 4),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          _t('PLAYLISTS'),
+                          style: const TextStyle(fontWeight: FontWeight.w800, letterSpacing: 1.2),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: _t('New playlist'),
+                        onPressed: () async {
+                          final name = await _askName(_t('New playlist'));
+                          if (name == null || !mounted) return;
+                          final list = _playlistList()..add({'name': name, 'ids': <String>[]});
+                          _savePlaylists(list);
+                          setSheet(() {});
+                        },
+                        icon: const Icon(Icons.add_rounded, size: 20),
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: ListView(
+                    padding: const EdgeInsets.only(bottom: 20),
+                    children: [
+                      if (playlists.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                          child: Text(
+                            _t('No playlists yet. Create one and add tracks from a track menu.'),
+                            style: const TextStyle(color: Colors.white, fontSize: 12),
+                          ),
+                        ),
+                      for (final playlist in playlists)
+                        ListTile(
+                          dense: true,
+                          leading: Icon(Icons.queue_music_rounded, color: _settings.accent),
+                          title: Text('${playlist['name']}'),
+                          subtitle: Text(
+                            '${(playlist['ids'] as List).length} ${_t('tracks')}',
+                            style: const TextStyle(fontSize: 11),
+                          ),
+                          onTap: () async {
+                            await _openPlaylistDetail('${playlist['name']}');
+                            if (mounted) setSheet(() {});
+                          },
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              IconButton(
+                                tooltip: _t('Play all'),
+                                icon: const Icon(Icons.play_arrow_rounded, size: 20),
+                                onPressed: () {
+                                  final tracks = _playlistTracks(playlist);
+                                  if (tracks.isEmpty) {
+                                    _reportError(_t('Playlist is empty or its tracks are gone.'));
+                                    return;
+                                  }
+                                  Navigator.pop(sheet);
+                                  _playTracks(tracks, 0);
+                                },
+                              ),
+                              PopupMenuButton<String>(
+                                icon: const Icon(Icons.more_vert_rounded, size: 18),
+                                onSelected: (action) async {
+                                  final list = _playlistList();
+                                  final i = list.indexWhere((p) => p['name'] == playlist['name']);
+                                  if (i < 0) return;
+                                  if (action == 'rename') {
+                                    final name = await _askName(
+                                      _t('Rename playlist'),
+                                      initial: '${playlist['name']}',
+                                    );
+                                    if (name == null || !mounted) return;
+                                    list[i] = {'name': name, 'ids': list[i]['ids']};
+                                  } else if (action == 'delete') {
+                                    final ok = await _confirm(_t('Delete playlist?'));
+                                    if (!ok || !mounted) return;
+                                    list.removeAt(i);
+                                  }
+                                  _savePlaylists(list);
+                                  setSheet(() {});
+                                },
+                                itemBuilder: (_) => [
+                                  PopupMenuItem(value: 'rename', child: Text(_t('Rename'))),
+                                  PopupMenuItem(value: 'delete', child: Text(_t('Delete'))),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      const Divider(height: 18, color: Colors.white12),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(18, 0, 8, 2),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                _t('SAVED QUEUES'),
+                                style: const TextStyle(fontWeight: FontWeight.w800, letterSpacing: 1.2),
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: _t('Save queue as'),
+                              onPressed: saveCurrentQueue,
+                              icon: const Icon(Icons.bookmark_add_outlined, size: 20),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (queues.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 6),
+                          child: Text(
+                            _t('Save the current queue to come back to it later.'),
+                            style: const TextStyle(color: Colors.white, fontSize: 12),
+                          ),
+                        ),
+                      for (final queue in queues)
+                        ListTile(
+                          dense: true,
+                          leading: const Icon(Icons.bookmarks_outlined),
+                          title: Text('${queue['name']}'),
+                          subtitle: Text(
+                            '${(queue['tracks'] as List).length} ${_t('tracks')}',
+                            style: const TextStyle(fontSize: 11),
+                          ),
+                          onTap: () {
+                            final tracks = (queue['tracks'] as List).cast<Map<String, dynamic>>();
+                            if (tracks.isEmpty) return;
+                            Navigator.pop(sheet);
+                            _playTracksRaw(tracks);
+                          },
+                          trailing: IconButton(
+                            icon: const Icon(Icons.close_rounded, size: 16),
+                            onPressed: () async {
+                              final ok = await _confirm(_t('Delete saved queue?'));
+                              if (!ok || !mounted) return;
+                              final list = _namedQueueList()
+                                ..removeWhere((q) => q['name'] == queue['name']);
+                              _saveNamedQueues(list);
+                              setSheet(() {});
+                            },
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _openPlaylistDetail(String name) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF0B0B0D),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheet) => StatefulBuilder(
+        builder: (sheet, setSheet) {
+          final list = _playlistList();
+          final index = list.indexWhere((p) => p['name'] == name);
+          if (index < 0) return const SizedBox.shrink();
+          final playlist = list[index];
+          final tracks = _playlistTracks(playlist);
+          final missing = (playlist['ids'] as List).length - tracks.length;
+          return SizedBox(
+            height: MediaQuery.of(context).size.height * 0.7,
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 14, 8, 4),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              name,
+                              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            Text(
+                              '${tracks.length} ${_t('tracks')}'
+                              '${missing > 0 ? ' · $missing ${_t('missing')}' : ''}',
+                              style: const TextStyle(fontSize: 11, color: Colors.white),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (tracks.isNotEmpty)
+                        TextButton.icon(
+                          onPressed: () {
+                            Navigator.pop(sheet);
+                            _playTracks(tracks, 0);
+                          },
+                          icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                          label: Text(_t('Play all')),
+                        ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: tracks.isEmpty
+                      ? Center(
+                          child: Text(
+                            _t('Playlist is empty or its tracks are gone.'),
+                            style: const TextStyle(color: Colors.white),
+                          ),
+                        )
+                      : ListView.builder(
+                          padding: const EdgeInsets.only(bottom: 20),
+                          itemCount: tracks.length,
+                          itemBuilder: (_, i) {
+                            final track = tracks[i];
+                            return ListTile(
+                              dense: true,
+                              leading: _Artwork(albumId: track.albumId, size: 36, art: _albumArt),
+                              title: Text(
+                                track.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 13),
+                              ),
+                              subtitle: Text(
+                                track.artist,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 11),
+                              ),
+                              onTap: () {
+                                Navigator.pop(sheet);
+                                _playTracks(tracks, i);
+                              },
+                              trailing: IconButton(
+                                icon: const Icon(Icons.remove_circle_outline_rounded, size: 18),
+                                onPressed: () {
+                                  final updated = _playlistList();
+                                  final j = updated.indexWhere((p) => p['name'] == name);
+                                  if (j < 0) return;
+                                  final ids = List<String>.from(updated[j]['ids'] as List)
+                                    ..remove(track.id);
+                                  updated[j] = {'name': name, 'ids': ids};
+                                  _savePlaylists(updated);
+                                  setSheet(() {});
+                                },
+                              ),
+                            );
+                          },
+                        ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _playTracksRaw(List<Map<String, dynamic>> tracks) async {
+    try {
+      await _playerChannel.invokeMethod('playQueue', {
+        'tracks': tracks,
+        'startIndex': 0,
+      });
+      await _refreshState();
+    } catch (_) {}
+  }
+
+  Future<bool> _confirm(String message) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: _panel,
+        content: Text(message),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(_t('Cancel'))),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text(_t('Delete'))),
+        ],
+      ),
+    );
+    return ok ?? false;
+  }
+
+  Future<List<Map<String, dynamic>>> _loadGenres() async {
+    try {
+      final rows = await _playerChannel.invokeMethod<List<dynamic>>('getGenres') ?? [];
+      return [
+        for (final row in rows)
+          if (row is Map) Map<String, dynamic>.from(row),
+      ];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<void> _openBrowse() async {
+    var mode = 0; // 0 folders, 1 years, 2 genres
+    final genres = await _loadGenres();
+    if (!mounted) return;
+    // MediaStore ids are the last segment of every track URI.
+    final byMediaId = <String, Track>{
+      for (final t in _tracks)
+        if (t.uri.split('/').last.isNotEmpty) t.uri.split('/').last: t,
+    };
+    final genreGroups = <String, List<Track>>{};
+    for (final genre in genres) {
+      final tracks = [
+        for (final id in (genre['ids'] as List? ?? const []))
+          if (byMediaId['$id'] != null) byMediaId['$id']!,
+      ];
+      if (tracks.isNotEmpty) genreGroups['${genre['name']}'] = tracks;
+    }
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF0B0B0D),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheet) => StatefulBuilder(
+        builder: (sheet, setSheet) {
+          final groups = <String, List<Track>>{};
+          if (mode == 1) {
+            for (final t in _tracks) {
+              if (t.year > 0) groups.putIfAbsent('$t.year', () => []).add(t);
+            }
+          } else if (mode == 2) {
+            groups.addAll(genreGroups);
+          } else {
+            for (final t in _tracks) {
+              final folder = t.folder.trim().isEmpty ? _t('Unknown folder') : t.folder;
+              groups.putIfAbsent(folder, () => []).add(t);
+            }
+          }
+          final entries = groups.entries.toList()
+            ..sort((a, b) => mode == 1
+                ? b.key.compareTo(a.key)
+                : a.key.toLowerCase().compareTo(b.key.toLowerCase()));
+          return SizedBox(
+            height: MediaQuery.of(context).size.height * 0.7,
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 14, 18, 4),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          _t('BROWSE'),
+                          style: const TextStyle(fontWeight: FontWeight.w800, letterSpacing: 1.2),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 18),
+                  child: SegmentedButton<int>(
+                    segments: [
+                      ButtonSegment(value: 0, label: Text(_t('Folders'))),
+                      ButtonSegment(value: 1, label: Text(_t('Years'))),
+                      ButtonSegment(value: 2, label: Text(_t('Genres'))),
+                    ],
+                    selected: {mode},
+                    style: SegmentedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      selectedBackgroundColor: _settings.accent.withValues(alpha: .22),
+                    ),
+                    onSelectionChanged: (v) => setSheet(() => mode = v.first),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Expanded(
+                  child: entries.isEmpty
+                      ? Center(
+                          child: Text(
+                            _t('Nothing here yet.'),
+                            style: const TextStyle(color: Colors.white),
+                          ),
+                        )
+                      : ListView.builder(
+                          padding: const EdgeInsets.only(bottom: 20),
+                          itemCount: entries.length,
+                          itemBuilder: (_, i) {
+                            final entry = entries[i];
+                            final label = mode == 0
+                                ? (entry.key.split('/').last.isEmpty
+                                    ? entry.key
+                                    : entry.key.split('/').last)
+                                : entry.key;
+                            final parent = mode != 0 || !entry.key.contains('/')
+                                ? ''
+                                : entry.key.substring(0, entry.key.lastIndexOf('/'));
+                            return ListTile(
+                              dense: true,
+                              leading: Icon(
+                                mode == 1
+                                    ? Icons.calendar_month_rounded
+                                    : mode == 2
+                                    ? Icons.category_rounded
+                                    : Icons.folder_rounded,
+                                color: _settings.accent,
+                              ),
+                              title: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+                              subtitle: Text(
+                                parent.isEmpty
+                                    ? '${entry.value.length} ${_t('tracks')}'
+                                    : '$parent · ${entry.value.length} ${_t('tracks')}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 11),
+                              ),
+                              onTap: () {
+                                Navigator.pop(sheet);
+                                _openSmartList(label, entry.value);
+                              },
+                              trailing: IconButton(
+                                icon: const Icon(Icons.play_arrow_rounded),
+                                onPressed: () {
+                                  Navigator.pop(sheet);
+                                  _playTracks(entry.value, 0);
+                                },
+                              ),
+                            );
+                          },
+                        ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _openRecap() async {
+    final counts = _playCounts;
+    final totalPlays = counts.values.fold<int>(0, (sum, v) => sum + v);
+    final listenedMs = _listenedMs;
+    final byId = {for (final t in _tracks) t.id: t};
+    final artists = <String, int>{};
+    final albums = <String, int>{};
+    for (final entry in counts.entries) {
+      final track = byId[entry.key];
+      if (track == null) continue;
+      artists.update(track.artist, (v) => v + entry.value, ifAbsent: () => entry.value);
+      if (track.album.trim().isNotEmpty) {
+        albums.update(track.album, (v) => v + entry.value, ifAbsent: () => entry.value);
+      }
+    }
+    List<MapEntry<String, int>> top(Map<String, int> map) =>
+        (map.entries.toList()..sort((a, b) => b.value.compareTo(a.value))).take(5).toList();
+    final topTracks = (counts.entries.where((e) => byId.containsKey(e.key)).toList()
+          ..sort((a, b) => b.value.compareTo(a.value)))
+        .take(5)
+        .toList();
+    final hours = <int, int>{};
+    for (final row in _recent) {
+      final at = (row['at'] as num?)?.toInt() ?? 0;
+      if (at <= 0) continue;
+      final hour = DateTime.fromMillisecondsSinceEpoch(at).hour;
+      hours.update(hour, (v) => v + 1, ifAbsent: () => 1);
+    }
+    final topHour = hours.entries.isEmpty
+        ? null
+        : hours.entries.reduce((a, b) => a.value >= b.value ? a : b).key;
+    final today = DateTime.now();
+    final onThisDay = _recent.where((row) {
+      final at = (row['at'] as num?)?.toInt() ?? 0;
+      if (at <= 0) return false;
+      final d = DateTime.fromMillisecondsSinceEpoch(at);
+      return d.month == today.month && d.day == today.day && d.year < today.year;
+    }).toList();
+    final days = <String, int>{};
+    for (var i = 13; i >= 0; i--) {
+      final d = today.subtract(Duration(days: i));
+      final key = '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+      days[key] = _dailyPlays[key] ?? 0;
+    }
+    final maxDay = days.values.fold<int>(1, (m, v) => v > m ? v : m);
+    final years = <String, int>{};
+    for (final entry in _dailyPlays.entries) {
+      final year = entry.key.length >= 4 ? entry.key.substring(0, 4) : entry.key;
+      years.update(year, (v) => v + entry.value, ifAbsent: () => entry.value);
+    }
+    final yearRows = years.entries.toList()..sort((a, b) => b.key.compareTo(a.key));
+    final libraryShare = _tracks.isEmpty ? 0.0 : counts.length / _tracks.length;
+    final achievements = <MapEntry<String, bool>>[
+      MapEntry(_t('First play'), totalPlays > 0),
+      MapEntry(_t('100 plays'), totalPlays >= 100),
+      MapEntry(_t('500 plays'), totalPlays >= 500),
+      MapEntry(_t('One hour'), listenedMs >= 3600000),
+      MapEntry(_t('10 hours'), listenedMs >= 36000000),
+      MapEntry(_t('10 artists'), artists.length >= 10),
+      MapEntry(_t('Half the library'), libraryShare >= 0.5),
+      MapEntry(_t('Night owl'), topHour != null && (topHour >= 22 || topHour < 5)),
+    ];
+    final accent = _settings.accent;
+    Widget section(String title) => Padding(
+      padding: const EdgeInsets.fromLTRB(2, 14, 2, 6),
+      child: Text(
+        title,
+        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: accent, letterSpacing: 1.1),
+      ),
+    );
+    Widget statRow(String label, String value) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        children: [
+          Expanded(child: Text(label, style: const TextStyle(fontSize: 13))),
+          Text(value, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+        ],
+      ),
+    );
+    Widget ranked(String title, List<MapEntry<String, int>> rows) => Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (var i = 0; i < rows.length; i++)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 2),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 18,
+                  child: Text(
+                    '${i + 1}',
+                    style: TextStyle(fontSize: 12, color: accent, fontWeight: FontWeight.w800),
+                  ),
+                ),
+                Expanded(
+                  child: Text(title == 'tracks' ? (byId[rows[i].key]?.title ?? rows[i].key) : rows[i].key,
+                      maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
+                ),
+                Text('${rows[i].value}', style: const TextStyle(fontSize: 12, color: Colors.white)),
+              ],
+            ),
+          ),
+      ],
+    );
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF0B0B0D),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheet) => SizedBox(
+        height: MediaQuery.of(context).size.height * 0.8,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(18, 14, 18, 24),
+          children: [
+            Row(
+              children: [
+                Icon(Icons.insights_rounded, color: accent),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    _t('LISTENING RECAP'),
+                    style: const TextStyle(fontWeight: FontWeight.w800, letterSpacing: 1.2),
+                  ),
+                ),
+                IconButton(
+                  tooltip: _t('Clear history'),
+                  onPressed: () async {
+                    final ok = await _confirm(_t('Clear listening history?'));
+                    if (!ok || !mounted) return;
+                    try {
+                      await _playerChannel.invokeMethod('clearHistory');
+                    } catch (_) {}
+                    await _refreshHistory();
+                    if (sheet.mounted) Navigator.pop(sheet);
+                    if (mounted) _openRecap();
+                  },
+                  icon: const Icon(Icons.delete_outline_rounded, size: 20),
+                ),
+              ],
+            ),
+            section(_t('OVERVIEW')),
+            statRow(_t('Total plays'), '$totalPlays'),
+            statRow(_t('Tracks played'), '${counts.length} / ${_tracks.length}'),
+            statRow(_t('Listening time'), _duration(listenedMs)),
+            if (topHour != null) statRow(_t('Favorite hour'), '${topHour.toString().padLeft(2, '0')}:00'),
+            if (yearRows.isNotEmpty) ...[
+              section(_t('BY YEAR')),
+              for (final row in yearRows) statRow(row.key, '${row.value}'),
+            ],
+            section(_t('ACHIEVEMENTS')),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                for (final achievement in achievements)
+                  Chip(
+                    avatar: Icon(
+                      achievement.value ? Icons.check_circle_rounded : Icons.lock_outline_rounded,
+                      size: 15,
+                      color: achievement.value ? accent : Colors.white,
+                    ),
+                    label: Text(
+                      achievement.key,
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: achievement.value ? Colors.white : Colors.white70,
+                      ),
+                    ),
+                    backgroundColor: achievement.value
+                        ? accent.withValues(alpha: .18)
+                        : Colors.white10,
+                    side: BorderSide.none,
+                    visualDensity: VisualDensity.compact,
+                  ),
+              ],
+            ),
+            if (onThisDay.isNotEmpty) ...[
+              section(_t('ON THIS DAY')),
+              for (final row in onThisDay)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 2),
+                  child: Text(
+                    '${row['title'] ?? ''} · ${DateTime.fromMillisecondsSinceEpoch((row['at'] as num).toInt()).year}',
+                    style: const TextStyle(fontSize: 13),
+                  ),
+                ),
+            ],
+            section(_t('LAST 14 DAYS')),
+            SizedBox(
+              height: 56,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  for (final entry in days.entries)
+                    Expanded(
+                      child: Tooltip(
+                        message: '${entry.key} · ${entry.value}',
+                        child: Container(
+                          margin: const EdgeInsets.symmetric(horizontal: 2),
+                          height: 8 + 44 * (entry.value / maxDay),
+                          decoration: BoxDecoration(
+                            color: entry.value == 0 ? Colors.white12 : accent.withValues(alpha: .8),
+                            borderRadius: BorderRadius.circular(3),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            if (topTracks.isNotEmpty) ...[
+              section(_t('TOP TRACKS')),
+              ranked('tracks', [for (final e in topTracks) MapEntry(e.key, e.value)]),
+            ],
+            if (artists.isNotEmpty) ...[
+              section(_t('TOP ARTISTS')),
+              ranked('artists', top(artists)),
+            ],
+            if (albums.isNotEmpty) ...[
+              section(_t('TOP ALBUMS')),
+              ranked('albums', top(albums)),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  String _duration(int milliseconds) {
+    final d = Duration(milliseconds: milliseconds.clamp(0, 1 << 31).toInt());
+    if (d.inHours > 0) return '${d.inHours} h ${d.inMinutes % 60} min';
+    if (d.inMinutes > 0) return '${d.inMinutes} min';
+    return '${d.inSeconds} s';
+  }
+
+  // -- audiobook memory ----------------------------------------------------
+
+  Map<String, int> _bookMap() {
+    final map = <String, int>{};
+    try {
+      final decoded = jsonDecode(_settings.bookPositions);
+      if (decoded is Map) {
+        map.addAll(decoded.map((k, v) => MapEntry('$k', (v as num?)?.toInt() ?? 0)));
+      }
+    } catch (_) {}
+    map.addAll(_bookPositionsLive);
+    return map;
+  }
+
+  void _persistBookPositions() {
+    final map = _bookMap();
+    _updateSettings(_settings.copyWith(bookPositions: jsonEncode(map)));
+  }
+
+  Future<void> _restoreBookPosition(String trackId) async {
+    if (trackId.isEmpty) return;
+    final saved = _bookMap()[trackId] ?? 0;
+    final current = (_state['positionMs'] as num?)?.toInt() ?? 0;
+    if (saved <= 5000 || current > 3000) return;
+    try {
+      await _playerChannel.invokeMethod('seekTo', saved);
+      _reportError('${_t('Resumed at')} ${_time(saved)}');
+    } catch (_) {}
+  }
+
   Future<Uint8List?> _albumArt(int albumId) {
     final key = '$albumId';
     final existing = _artCache[key];
@@ -3007,6 +4434,27 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                         onSelected: (_) => setState(() => _filter = 3),
                         visualDensity: VisualDensity.compact,
                       ),
+                      const SizedBox(width: 6),
+                      ActionChip(
+                        avatar: Icon(Icons.queue_music_rounded, size: 15, color: accent),
+                        label: Text(_t('Playlists')),
+                        onPressed: _openPlaylists,
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      const SizedBox(width: 6),
+                      ActionChip(
+                        avatar: Icon(Icons.folder_open_rounded, size: 15, color: accent),
+                        label: Text(_t('Browse')),
+                        onPressed: _openBrowse,
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      const SizedBox(width: 6),
+                      ActionChip(
+                        avatar: Icon(Icons.insights_rounded, size: 15, color: accent),
+                        label: Text(_t('Recap')),
+                        onPressed: _openRecap,
+                        visualDensity: VisualDensity.compact,
+                      ),
                     ],
                   ),
                 ),
@@ -3271,6 +4719,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     'Most played' => Icons.local_fire_department_rounded,
     'Forgotten' => Icons.history_toggle_off_rounded,
     'Long tracks' => Icons.timer_outlined,
+    'Books' => Icons.menu_book_rounded,
     'Duplicates' => Icons.content_copy_rounded,
     'Missing album' => Icons.album_outlined,
     'Rated' => Icons.star_rounded,
@@ -3757,6 +5206,22 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               onTap: () {
                 Navigator.of(sheet).pop();
                 _showRatingDialog(track);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.queue_music_rounded),
+              title: Text(_t('Add to playlist')),
+              onTap: () {
+                Navigator.of(sheet).pop();
+                _addToPlaylist(track);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.edit_note_rounded),
+              title: Text(_t('Edit tags')),
+              onTap: () {
+                Navigator.of(sheet).pop();
+                _editTags(track);
               },
             ),
             ListTile(
@@ -4373,6 +5838,24 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
             ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
+              title: Text(_t('Audiobook mode')),
+              subtitle: Text(
+                _t('Keeps skip silence on and resumes every book where you left it'),
+                style: const TextStyle(fontSize: 11, color: Colors.white),
+              ),
+              value: _settings.audiobookMode,
+              onChanged: (v) {
+                _updateSettings(_settings.copyWith(audiobookMode: v));
+                if (v) {
+                  final id = '${_state['trackId'] ?? ''}';
+                  final pos = (_state['positionMs'] as num?)?.toInt() ?? 0;
+                  if (id.isNotEmpty && pos > 0) _bookPositionsLive[id] = pos;
+                  if (!skipSilence) _setSkipSilence(true);
+                }
+              },
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
               title: Text(_t('Karaoke · reduce vocals')),
               subtitle: Text(
                 _t('Cancels the centered voice while keeping the bass'),
@@ -4679,13 +6162,23 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
         ],
       ),
       const SizedBox(height: 4),
-      Align(
-        alignment: AlignmentDirectional.centerStart,
-        child: TextButton.icon(
-          onPressed: _importAutoEq,
-          icon: const Icon(Icons.upload_file_rounded, size: 16),
-          label: Text(_t('Import AutoEQ'), style: const TextStyle(fontSize: 12)),
-        ),
+      Wrap(
+        spacing: 6,
+        children: [
+          TextButton.icon(
+            onPressed: _importAutoEq,
+            icon: const Icon(Icons.upload_file_rounded, size: 16),
+            label: Text(_t('Import AutoEQ'), style: const TextStyle(fontSize: 12)),
+          ),
+          TextButton.icon(
+            onPressed: _openParametricEq,
+            icon: const Icon(Icons.tune_rounded, size: 16),
+            label: Text(
+              '${_t('Parametric EQ')} · ${_parametricBands().length}',
+              style: const TextStyle(fontSize: 12),
+            ),
+          ),
+        ],
       ),
       Row(
         children: [
@@ -5056,6 +6549,25 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                 _tab = 0;
               }),
             ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              title: Text(_t('Playlists'), style: TextStyle(fontSize: 13)),
+              subtitle: Text('${_playlistList().length}', style: const TextStyle(fontSize: 11, color: Colors.white)),
+              trailing: const Icon(Icons.queue_music_rounded, size: 18, color: Colors.white),
+              onTap: _openPlaylists,
+            ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              title: Text(_t('Listening recap'), style: TextStyle(fontSize: 13)),
+              subtitle: Text(
+                _t('Plays, top artists and the last 14 days'),
+                style: const TextStyle(fontSize: 11, color: Colors.white),
+              ),
+              trailing: const Icon(Icons.insights_rounded, size: 18, color: Colors.white),
+              onTap: _openRecap,
+            ),
             const SizedBox(height: 6),
             Row(
               children: [
@@ -5131,6 +6643,38 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               icon: const Icon(Icons.add_rounded, size: 17),
               label: Text(_t('Add station')),
             ),
+            TextButton.icon(
+              onPressed: _openUrlMusic,
+              icon: const Icon(Icons.link_rounded, size: 17),
+              label: Text(_t('Play or download a link')),
+            ),
+            if ('${_downloadState['status']}' == 'downloading')
+              Row(
+                children: [
+                  Expanded(
+                    child: LinearProgressIndicator(
+                      value: ((_downloadState['progress'] as num?)?.toInt() ?? 0) > 0
+                          ? ((_downloadState['progress'] as num).toInt() / 100)
+                          : null,
+                      minHeight: 3,
+                      color: accent,
+                      backgroundColor: Colors.white10,
+                    ),
+                  ),
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    tooltip: _t('Cancel'),
+                    onPressed: () async {
+                      try {
+                        final state = await _playerChannel
+                            .invokeMapMethod<String, dynamic>('cancelAudioDownload');
+                        if (mounted && state != null) setState(() => _downloadState = state);
+                      } catch (_) {}
+                    },
+                    icon: const Icon(Icons.stop_circle_outlined, size: 16),
+                  ),
+                ],
+              ),
           ],
         ),
         const SizedBox(height: 12),
@@ -5598,13 +7142,17 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
             const SizedBox(height: 10),
             Row(
               children: [
-                const CircleAvatar(
+                CircleAvatar(
                   radius: 14,
-                  backgroundColor: Color(0xFF2A0B0A),
-                  child: Text(
-                    'A',
-                    style: TextStyle(color: Color(0xFFE10600), fontWeight: FontWeight.w800, fontSize: 13),
-                  ),
+                  backgroundColor: const Color(0xFF2A0B0A),
+                  child: ClipOval(
+                     child: Image.asset(
+                       'assets/brand/a_launcher.png',
+                       width: 28,
+                       height: 28,
+                       fit: BoxFit.cover,
+                     ),
+                   ),
                 ),
                 const SizedBox(width: 8),
                 Expanded(
@@ -6380,6 +7928,83 @@ const _arabic = <String, String>{
   'Rated': 'مُقيَّمة',
   'Share track': 'مشاركة المقطع',
   'Sharing…': 'جاري المشاركة…',
+  // Library pack: playlists, saved queues, browsing (2.0.9)
+  'tracks': 'مقاطع',
+  'Name': 'الاسم',
+  'Rename': 'إعادة تسمية',
+  'Delete': 'حذف',
+  'Add to playlist': 'إضافة إلى قائمة تشغيل',
+  'New playlist': 'قائمة تشغيل جديدة',
+  'Already in playlist': 'موجودة بالفعل في',
+  'Added to': 'أُضيفت إلى',
+  'PLAYLISTS': 'قوائم التشغيل',
+  'Playlists': 'قوائم التشغيل',
+  'No playlists yet. Create one and add tracks from a track menu.':
+      'لا توجد قوائم تشغيل بعد. أنشئ واحدة وأضف المقاطع من قائمة المقطع.',
+  'Playlist is empty or its tracks are gone.': 'قائمة التشغيل فارغة أو مقاطعها لم تعد موجودة.',
+  'Rename playlist': 'إعادة تسمية القائمة',
+  'Delete playlist?': 'حذف قائمة التشغيل؟',
+  'SAVED QUEUES': 'الطوابير المحفوظة',
+  'Save queue as': 'حفظ الطابور باسم',
+  'Save the current queue to come back to it later.': 'احفظ الطابور الحالي للعودة إليه لاحقًا.',
+  'Delete saved queue?': 'حذف الطابور المحفوظ؟',
+  'Browse': 'تصفّح',
+  'Recap': 'الملخّص',
+  'BROWSE': 'التصفح',
+  'Folders': 'المجلدات',
+  'Years': 'السنوات',
+  'Genres': 'الأنواع',
+  // Parametric EQ (2.0.9)
+  'Parametric EQ': 'المعادل البارامتري',
+  'PARAMETRIC EQ': 'المعادل البارامتري',
+  'Add band': 'إضافة نطاق',
+  'Reset bands': 'تصفير النطاقات',
+  'No bands. Add one to start.': 'لا توجد نطاقات. أضف واحدًا للبدء.',
+  'Frequency': 'التردد',
+  'Gain': 'الرفع',
+  'Q width': 'عرض Q',
+  'Apply to EQ': 'تطبيق على المعادل',
+  'Bands are mapped onto the 10-band equalizer.':
+      'تُحوَّل النطاقات إلى منحنى معادل العشرة نطاقات.',
+  'Unknown folder': 'مجلد غير معروف',
+  // Personal pack: listening recap (2.0.9)
+  'LISTENING RECAP': 'ملخّص الاستماع',
+  'Clear history': 'مسح السجل',
+  'Clear listening history?': 'مسح سجل الاستماع؟',
+  'OVERVIEW': 'نظرة عامة',
+  'Total plays': 'إجمالي مرات التشغيل',
+  'Tracks played': 'المقاطع المشغّلة',
+  'Listening time': 'مدة الاستماع',
+  'Listening recap': 'ملخّص الاستماع',
+  'Plays, top artists and the last 14 days': 'مرات التشغيل وأعلى الفنانين وآخر 14 يومًا',
+  'Favorite hour': 'الساعة المفضلة',
+  'ON THIS DAY': 'في مثل هذا اليوم',
+  'LAST 14 DAYS': 'آخر 14 يومًا',
+  'TOP TRACKS': 'الأكثر تشغيلًا',
+  'TOP ARTISTS': 'أعلى الفنانين',
+  'TOP ALBUMS': 'أعلى الألبومات',
+  'missing': 'مفقود',
+  'BY YEAR': 'حسب السنة',
+  'ACHIEVEMENTS': 'الإنجازات',
+  'First play': 'أول تشغيل',
+  '100 plays': '100 تشغيل',
+  '500 plays': '500 تشغيل',
+  'One hour': 'ساعة استماع',
+  '10 hours': '10 ساعات استماع',
+  '10 artists': '10 فنانين',
+  'Half the library': 'نصف المكتبة',
+  'Night owl': 'بومة الليل',
+  // Audiobook mode (2.0.9)
+  'Audiobook mode': 'وضع الكتب الصوتية',
+  'Keeps skip silence on and resumes every book where you left it':
+      'يُبقي تخطي الصمت مفعّلًا ويستأنف كل كتاب من حيث توقفت',
+  'Resumed at': 'استُؤنف من',
+  'Books': 'الكتب الصوتية',
+  // Tag editor (2.0.9)
+  'Edit tags': 'تعديل الوسوم',
+  'Reset': 'إعادة ضبط',
+  'Changed inside A only; your audio files are not modified.':
+      'التغيير داخل تطبيق A فقط؛ ملفات الصوت نفسها لا تتغيّر.',
   // Bulk lyrics (2.0.7)
   'LYRICS': 'الكلمات',
   'Auto-download lyrics': 'تنزيل الكلمات تلقائيًا',
@@ -6418,6 +8043,14 @@ const _arabic = <String, String>{
   'Pause': 'إيقاف مؤقت',
   'Play': 'تشغيل',
   'Paste lyrics': 'لصق الكلمات',
+  'Copy lyrics': 'نسخ الكلمات',
+  'Lyrics copied': 'تم نسخ الكلمات',
+  'Music from the internet': 'موسيقى من الإنترنت',
+  'Direct audio links only (MP3, M4A, OGG, FLAC). YouTube and Spotify cannot be downloaded here.':
+      'روابط صوت مباشرة فقط (MP3، M4A، OGG، FLAC). لا يمكن تنزيل يوتيوب أو سبوتيفاي هنا.',
+  'Download to phone': 'تنزيل للهاتف',
+  'Saved to the phone': 'حُفظ في الهاتف',
+  'Play or download a link': 'تشغيل أو تنزيل رابط',
   'Search lyrics on Google': 'البحث عن الكلمات في Google',
   'Top': 'الأعلى',
   'Playback': 'التشغيل',
@@ -7155,6 +8788,22 @@ class _LyricsSheetState extends State<_LyricsSheet> {
                 tooltip: widget.tr('Paste lyrics'),
                 onPressed: _pasteLyrics,
                 icon: const Icon(Icons.content_paste_rounded, size: 19),
+              ),
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                tooltip: widget.tr('Copy lyrics'),
+                onPressed: () {
+                  final text = _raw ?? _lines.map((l) => l.text).join('\n');
+                  if (text.trim().isEmpty) return;
+                  Clipboard.setData(ClipboardData(text: text));
+                  ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                    SnackBar(
+                      content: Text(widget.tr('Lyrics copied')),
+                      behavior: SnackBarBehavior.floating,
+                    ),
+                  );
+                },
+                icon: const Icon(Icons.copy_rounded, size: 19),
               ),
               IconButton(
                 visualDensity: VisualDensity.compact,

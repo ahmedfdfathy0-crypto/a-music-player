@@ -287,6 +287,7 @@ class PlaybackService : MediaSessionService() {
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 AWidgetProvider.refreshAll(this@PlaybackService)
+                preferences.edit().putBoolean("queue_playing", player.playWhenReady).apply()
                 if (isPlaying) MusicIslandService.refresh(this@PlaybackService)
                 if (isPlaying && hapticBass) {
                     mainHandler.removeCallbacks(hapticTick)
@@ -367,6 +368,14 @@ class PlaybackService : MediaSessionService() {
                 val url = intent?.getStringExtra("apk_url")
                 val version = intent?.getStringExtra("apk_version") ?: ""
                 if (!url.isNullOrBlank()) UpdateManager.startDownload(this, url, version)
+            }
+        }
+        if (intent == null) {
+            // START_STICKY restart after the system killed the process: resume
+            // only if the user had not paused before the kill.
+            if (preferences.getBoolean("queue_playing", false) && player.mediaItemCount > 0) {
+                player.prepare()
+                player.play()
             }
         }
         return START_STICKY
@@ -952,9 +961,17 @@ class PlaybackService : MediaSessionService() {
             }
             val counts = JSONObject(preferences.getString("play_counts", "{}"))
             counts.put(id, counts.optInt(id) + 1)
+            val day = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+                .format(java.util.Date())
+            val daily = JSONObject(preferences.getString("daily_json", "{}"))
+            daily.put(day, daily.optInt(day) + 1)
+            val listened = preferences.getLong("listened_ms", 0L) +
+                (if (player.duration > 0) player.duration else 0L)
             preferences.edit()
                 .putString("recent_json", next.toString())
                 .putString("play_counts", counts.toString())
+                .putString("daily_json", daily.toString())
+                .putLong("listened_ms", listened)
                 .apply()
         } catch (_: Exception) {
         }
@@ -963,11 +980,18 @@ class PlaybackService : MediaSessionService() {
     fun historyState(): Map<String, Any> = mapOf(
         "recent" to (preferences.getString("recent_json", "[]") ?: "[]"),
         "counts" to (preferences.getString("play_counts", "{}") ?: "{}"),
+        "daily" to (preferences.getString("daily_json", "{}") ?: "{}"),
+        "listenedMs" to preferences.getLong("listened_ms", 0L),
     )
 
     fun clearHistory() {
         lastHistoryId = null
-        preferences.edit().remove("recent_json").remove("play_counts").apply()
+        preferences.edit()
+            .remove("recent_json")
+            .remove("play_counts")
+            .remove("daily_json")
+            .remove("listened_ms")
+            .apply()
     }
 
     private fun nextQueueItem(): MediaItem? {
@@ -1042,6 +1066,7 @@ class PlaybackService : MediaSessionService() {
                 .putString("queue_json", arr.toString())
                 .putInt("queue_index", player.currentMediaItemIndex)
                 .putLong("queue_position", player.currentPosition.coerceAtLeast(0L))
+                .putBoolean("queue_playing", player.playWhenReady)
                 .apply()
         } catch (_: Exception) {
         }
@@ -1052,6 +1077,7 @@ class PlaybackService : MediaSessionService() {
         preferences.edit()
             .putInt("queue_index", player.currentMediaItemIndex)
             .putLong("queue_position", player.currentPosition.coerceAtLeast(0L))
+            .putBoolean("queue_playing", player.playWhenReady)
             .apply()
     }
 
