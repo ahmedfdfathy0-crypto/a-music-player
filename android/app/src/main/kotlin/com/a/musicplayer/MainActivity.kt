@@ -29,9 +29,18 @@ class MainActivity : FlutterActivity() {
     private var pendingExport: String? = null
     private var pendingRestore: MethodChannel.Result? = null
     private var pendingPlaylistImport: MethodChannel.Result? = null
+    private var pendingCueImport: MethodChannel.Result? = null
     private val backupRequestCode = 4201
     private val restoreRequestCode = 4202
     private val playlistRequestCode = 4203
+    private val cueRequestCode = 4206
+    private val tagRequestCode = 4204
+    private val coverRequestCode = 4205
+    private val writePermissionRequestCode = 4206
+    private var pendingTagResult: MethodChannel.Result? = null
+    private var pendingTagUri: Uri? = null
+    private var pendingTagValues: android.content.ContentValues? = null
+    private var pendingCoverResult: MethodChannel.Result? = null
     private var pendingForceRescan = false
     private var memoryTracks: List<Map<String, Any?>>? = null
 
@@ -116,7 +125,9 @@ class MainActivity : FlutterActivity() {
                     else {
                         val minutes = (call.argument<Number>("minutes") ?: 0).toInt()
                         val endOfTrack = call.argument<Boolean>("endOfTrack") ?: false
-                        service.setSleepTimer(minutes, endOfTrack)
+                        val afterTracks = (call.argument<Number>("afterTracks") ?: 0).toInt()
+                        val endOfAlbum = call.argument<Boolean>("endOfAlbum") ?: false
+                        service.setSleepTimer(minutes, endOfTrack, afterTracks, endOfAlbum)
                         result.success(service.playerState())
                     }
                 }
@@ -171,6 +182,54 @@ class MainActivity : FlutterActivity() {
                                 type = "image/png"
                                 putExtra(Intent.EXTRA_STREAM, uri)
                                 if (text.isNotBlank()) putExtra(Intent.EXTRA_TEXT, text)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            startActivity(Intent.createChooser(send, "Share"))
+                            result.success(null)
+                        } catch (e: Exception) {
+                            result.error("SHARE_FAILED", e.message, null)
+                        }
+                    }
+                }
+                "trimAudio" -> {
+                    val args = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
+                    val uri = Uri.parse(args["uri"] as? String ?: "")
+                    val start = (args["startMs"] as? Number)?.toLong() ?: 0L
+                    val end = (args["endMs"] as? Number)?.toLong() ?: 0L
+                    val format = args["format"] as? String ?: "wav"
+                    if (uri.toString().isBlank() || end <= start) {
+                        result.error("BAD_ARGUMENT", "Invalid range.", null)
+                    } else {
+                        Thread {
+                            var path: String? = null
+                            var message: String? = null
+                            try {
+                                path = TrimExporter.export(this, uri, start, end, format)
+                            } catch (e: Exception) {
+                                message = e.message ?: "Export failed."
+                            }
+                            runOnUiThread {
+                                if (path != null) result.success(path)
+                                else result.error("TRIM_FAILED", message, null)
+                            }
+                        }.start()
+                    }
+                }
+                "shareFile" -> {
+                    val path = call.arguments as? String
+                    val file = if (path == null) null else File(path)
+                    if (file == null || !file.exists()) {
+                        result.error("NO_FILE", "File not found.", null)
+                    } else {
+                        try {
+                            val uri = androidx.core.content.FileProvider.getUriForFile(
+                                this,
+                                "$packageName.fileprovider",
+                                file,
+                            )
+                            val send = Intent(Intent.ACTION_SEND).apply {
+                                type = if (file.extension == "wav") "audio/wav" else "audio/mp4"
+                                putExtra(Intent.EXTRA_STREAM, uri)
                                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                             }
                             startActivity(Intent.createChooser(send, "Share"))
@@ -310,8 +369,12 @@ class MainActivity : FlutterActivity() {
                             karaokeAmount = (args["karaokeAmount"] as? Number)?.toFloat() ?: (current["karaokeAmount"] as Double).toFloat(),
                             subBass = (args["subBass"] as? Number)?.toFloat() ?: (current["subBass"] as Double).toFloat(),
                             noiseGate = (args["noiseGate"] as? Number)?.toFloat() ?: (current["noiseGate"] as Double).toFloat(),
+                            denoise = (args["denoise"] as? Number)?.toFloat() ?: (current["denoise"] as Double).toFloat(),
                             crossfeed = (args["crossfeed"] as? Number)?.toFloat() ?: (current["crossfeed"] as Double).toFloat(),
                             nightMode = args["nightMode"] as? Boolean ?: current["nightMode"] as Boolean,
+                            bassFrequency = (args["bassFrequency"] as? Number)?.toFloat() ?: (current["bassFrequency"] as Double).toFloat(),
+                            bassHarmonics = (args["bassHarmonics"] as? Number)?.toFloat() ?: (current["bassHarmonics"] as Double).toFloat(),
+                            balance = (args["balance"] as? Number)?.toFloat() ?: (current["balance"] as Double).toFloat(),
                         )
                         result.success(service.dspState())
                     }
@@ -328,6 +391,16 @@ class MainActivity : FlutterActivity() {
                         val speed = (args["speed"] as? Number)?.toFloat() ?: (current["speed"] as Double).toFloat()
                         val lockPitch = args["lockPitch"] as? Boolean ?: current["lockPitch"] as Boolean
                         service.updatePlaybackSpeed(speed, lockPitch)
+                        (args["crossfadeMs"] as? Number)?.let { service.setCrossfade(it.toInt()) }
+                        (args["gapless"] as? Boolean)?.let { service.setGapless(it) }
+                        val replayGain = args["replayGain"] as? Boolean
+                        val replayGainAlbum = args["replayGainAlbum"] as? Boolean
+                        if (replayGain != null || replayGainAlbum != null) {
+                            service.setReplayGain(
+                                replayGain ?: current["replayGain"] as Boolean,
+                                replayGainAlbum ?: current["replayGainAlbum"] as Boolean,
+                            )
+                        }
                         result.success(service.dspState())
                     }
                 }
@@ -440,6 +513,9 @@ class MainActivity : FlutterActivity() {
                     (args["lyricsKnown"] as? String)?.let {
                         editor.putString("lyrics_known", it)
                     }
+                    (args["lyricsOffsetMs"] as? Number)?.let {
+                        editor.putInt("lyrics_offset_ms", it.toInt().coerceIn(-10000, 10000))
+                    }
                     (args["deviceProfile"] as? String)?.let {
                         editor.putString("device_profile", it)
                     }
@@ -451,6 +527,9 @@ class MainActivity : FlutterActivity() {
                     }
                     (args["ratings"] as? String)?.let {
                         editor.putString("ratings", it)
+                    }
+                    (args["deviceLayout"] as? Number)?.let {
+                        editor.putInt("device_layout", it.toInt().coerceIn(0, 2))
                     }
                     (args["playlists"] as? String)?.let {
                         editor.putString("playlists", it)
@@ -467,8 +546,17 @@ class MainActivity : FlutterActivity() {
                     (args["tagOverrides"] as? String)?.let {
                         editor.putString("tag_overrides", it)
                     }
+                    (args["coverOverrides"] as? String)?.let {
+                        editor.putString("cover_overrides", it)
+                    }
                     (args["parametricEq"] as? String)?.let {
                         editor.putString("parametric_eq", it)
+                    }
+                    (args["libraryTools"] as? Boolean)?.let {
+                        editor.putBoolean("library_tools", it)
+                    }
+                    (args["cueAlbums"] as? String)?.let {
+                        editor.putString("cue_albums", it)
                     }
                     (args["skippedUpdate"] as? String)?.let {
                         editor.putString("skipped_update", it)
@@ -593,6 +681,25 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                 }
+                "pickCueFiles" -> {
+                    if (pendingCueImport != null) {
+                        result.error("IMPORT_PENDING", "Another import is in progress.", null)
+                    } else {
+                        pendingCueImport = result
+                        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = "*/*"
+                            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                        }
+                        try {
+                            @Suppress("DEPRECATION")
+                            startActivityForResult(intent, cueRequestCode)
+                        } catch (e: Exception) {
+                            pendingCueImport = null
+                            result.error("NO_PICKER", e.message, null)
+                        }
+                    }
+                }
                 "importPlaylistFile" -> {
                     if (pendingPlaylistImport != null) {
                         result.error("IMPORT_PENDING", "Another import is in progress.", null)
@@ -635,6 +742,28 @@ class MainActivity : FlutterActivity() {
                             result.error("NO_APP", e.message, null)
                         }
                     }
+                }
+                "updateMediaTags" -> updateMediaTags(
+                    call.arguments as? Map<*, *> ?: emptyMap<Any, Any>(),
+                    result,
+                )
+                "pickCoverImage" -> pickCoverImage(result)
+                "getCacheInfo" -> {
+                    val lyricsFiles = File(filesDir, "lyrics").listFiles() ?: emptyArray()
+                    val library = libraryCacheFile()
+                    result.success(
+                        mapOf(
+                            "lyricsBytes" to lyricsFiles.sumOf { it.length() },
+                            "lyricsCount" to lyricsFiles.size,
+                            "libraryBytes" to (if (library.exists()) library.length() else 0L),
+                        ),
+                    )
+                }
+                "clearCaches" -> {
+                    File(filesDir, "lyrics").deleteRecursively()
+                    libraryCacheFile().delete()
+                    memoryTracks = null
+                    result.success(null)
                 }
                 "openUrl" -> {
                     val url = call.arguments as? String
@@ -698,6 +827,58 @@ class MainActivity : FlutterActivity() {
             } else {
                 result?.success(null)
             }
+        } else if (requestCode == cueRequestCode) {
+            val result = pendingCueImport
+            pendingCueImport = null
+            val rows = mutableListOf<Map<String, Any?>>()
+            if (resultCode == RESULT_OK) {
+                val uris = mutableListOf<Uri>()
+                data?.clipData?.let { clip ->
+                    for (i in 0 until clip.itemCount) uris.add(clip.getItemAt(i).uri)
+                }
+                data?.data?.let { uris.add(it) }
+                for (uri in uris.distinct()) {
+                    try {
+                        val name = contentResolver.query(
+                            uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                            null, null, null,
+                        )?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: uri.lastPathSegment ?: "cue"
+                        val text = contentResolver.openInputStream(uri)
+                            ?.bufferedReader()?.use { it.readText() }
+                        if (text != null && text.length <= 1_000_000) {
+                            rows.add(mapOf("name" to name, "text" to text))
+                        }
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+            result?.success(rows)
+        } else if (requestCode == tagRequestCode) {
+            if (resultCode == RESULT_OK) {
+                finishPendingTagWrite()
+            } else {
+                val result = pendingTagResult
+                clearPendingTag()
+                result?.success("cancelled")
+            }
+        } else if (requestCode == coverRequestCode) {
+            val result = pendingCoverResult
+            pendingCoverResult = null
+            val source = data?.data
+            if (resultCode == RESULT_OK && source != null) {
+                try {
+                    val directory = File(filesDir, "covers").apply { mkdirs() }
+                    val target = File(directory, "cover_${System.currentTimeMillis()}.img")
+                    contentResolver.openInputStream(source)?.use { input ->
+                        target.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    result?.success(target.absolutePath)
+                } catch (e: Exception) {
+                    result?.error("COPY_FAILED", e.message, null)
+                }
+            } else {
+                result?.success(null)
+            }
         }
     }
 
@@ -706,6 +887,111 @@ class MainActivity : FlutterActivity() {
         return uiMode == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION ||
             packageManager.hasSystemFeature(PackageManager.FEATURE_TELEVISION) ||
             packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+    }
+
+    /**
+     * Writes title/artist/album into MediaStore. Android 10+ asks the user
+     * for per-file write consent instead of demanding all-files access.
+     */
+    private fun updateMediaTags(args: Map<*, *>, result: MethodChannel.Result) {
+        val uriString = args["uri"] as? String
+        if (uriString.isNullOrBlank()) {
+            result.error("NO_URI", "Track has no URI.", null)
+            return
+        }
+        val uri = Uri.parse(uriString)
+        val values = android.content.ContentValues().apply {
+            (args["title"] as? String)?.let { put(MediaStore.Audio.Media.TITLE, it) }
+            (args["artist"] as? String)?.let { put(MediaStore.Audio.Media.ARTIST, it) }
+            (args["album"] as? String)?.let { put(MediaStore.Audio.Media.ALBUM, it) }
+        }
+        if (values.size() == 0) {
+            result.success("unchanged")
+            return
+        }
+        try {
+            val rows = contentResolver.update(uri, values, null, null)
+            result.success(if (rows > 0) "ok" else "unchanged")
+        } catch (error: SecurityException) {
+            pendingTagResult = result
+            pendingTagUri = uri
+            pendingTagValues = values
+            when {
+                Build.VERSION.SDK_INT >= 30 -> {
+                    try {
+                        val pending = MediaStore.createWriteRequest(contentResolver, listOf(uri))
+                        startIntentSenderForResult(pending.intentSender, tagRequestCode, null, 0, 0, 0)
+                    } catch (e: Exception) {
+                        clearPendingTag()
+                        result.error("WRITE_FAILED", e.message, null)
+                    }
+                }
+                Build.VERSION.SDK_INT == 29 -> {
+                    val sender = (error as? android.app.RecoverableSecurityException)
+                        ?.userAction?.actionIntent?.intentSender
+                    if (sender == null) {
+                        clearPendingTag()
+                        result.error("WRITE_FAILED", error.message, null)
+                    } else {
+                        startIntentSenderForResult(sender, tagRequestCode, null, 0, 0, 0)
+                    }
+                }
+                else -> {
+                    if (ContextCompat.checkSelfPermission(
+                            this,
+                            Manifest.permission.WRITE_EXTERNAL_STORAGE,
+                        ) == PackageManager.PERMISSION_GRANTED
+                    ) {
+                        clearPendingTag()
+                        result.error("WRITE_FAILED", error.message, null)
+                    } else {
+                        requestPermissions(
+                            arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE),
+                            writePermissionRequestCode,
+                        )
+                    }
+                }
+            }
+        } catch (error: Exception) {
+            result.error("WRITE_FAILED", error.message, null)
+        }
+    }
+
+    private fun clearPendingTag() {
+        pendingTagResult = null
+        pendingTagUri = null
+        pendingTagValues = null
+    }
+
+    private fun finishPendingTagWrite() {
+        val result = pendingTagResult ?: return
+        val uri = pendingTagUri ?: return
+        val values = pendingTagValues ?: return
+        clearPendingTag()
+        try {
+            val rows = contentResolver.update(uri, values, null, null)
+            result.success(if (rows > 0) "ok" else "unchanged")
+        } catch (e: Exception) {
+            result.error("WRITE_FAILED", e.message, null)
+        }
+    }
+
+    private fun pickCoverImage(result: MethodChannel.Result) {
+        if (pendingCoverResult != null) {
+            result.error("PICKER_BUSY", "An image picker is already open.", null)
+            return
+        }
+        pendingCoverResult = result
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+        }
+        try {
+            startActivityForResult(intent, coverRequestCode)
+        } catch (e: Exception) {
+            pendingCoverResult = null
+            result.error("NO_PICKER", e.message, null)
+        }
     }
 
     private fun settingsSnapshot(prefs: android.content.SharedPreferences): Map<String, Any> = mapOf(
@@ -727,16 +1013,21 @@ class MainActivity : FlutterActivity() {
         "lyricsArtStyle" to (prefs.getString("lyrics_art_style", "{}") ?: "{}"),
         "autoLyrics" to prefs.getBoolean("auto_lyrics", false),
         "lyricsKnown" to (prefs.getString("lyrics_known", "") ?: ""),
+        "lyricsOffsetMs" to prefs.getInt("lyrics_offset_ms", 0).coerceIn(-10000, 10000),
         "deviceProfile" to (prefs.getString("device_profile", "Automatic") ?: "Automatic"),
         "updateInbox" to (prefs.getString("update_inbox", "[]") ?: "[]"),
         "outputDspMemory" to (prefs.getString("output_dsp_memory", "{}") ?: "{}"),
         "ratings" to (prefs.getString("ratings", "{}") ?: "{}"),
+        "deviceLayout" to prefs.getInt("device_layout", 0),
         "playlists" to (prefs.getString("playlists", "[]") ?: "[]"),
         "namedQueues" to (prefs.getString("named_queues", "[]") ?: "[]"),
         "audiobookMode" to prefs.getBoolean("audiobook_mode", false),
         "bookPositions" to (prefs.getString("book_positions", "{}") ?: "{}"),
         "tagOverrides" to (prefs.getString("tag_overrides", "{}") ?: "{}"),
+        "coverOverrides" to (prefs.getString("cover_overrides", "{}") ?: "{}"),
         "parametricEq" to (prefs.getString("parametric_eq", "[]") ?: "[]"),
+        "libraryTools" to prefs.getBoolean("library_tools", true),
+        "cueAlbums" to (prefs.getString("cue_albums", "[]") ?: "[]"),
         "skippedUpdate" to (prefs.getString("skipped_update", "") ?: ""),
         "autoDownloadUpdates" to prefs.getBoolean("auto_download_updates", false),
         "performanceProfile" to prefs.getInt("performance_profile", 1).coerceIn(0, 2),
@@ -769,9 +1060,17 @@ class MainActivity : FlutterActivity() {
         "karaokeAmount" to 0.8,
         "subBass" to 0.0,
         "noiseGate" to 0.0,
+        "denoise" to 0.0,
         "crossfeed" to 0.0,
         "nightMode" to false,
+        "bassFrequency" to 105.0,
+        "bassHarmonics" to 0.0,
+        "balance" to 0.0,
         "skipSilence" to false,
+        "crossfadeMs" to 0,
+        "gapless" to true,
+        "replayGain" to false,
+        "replayGainAlbum" to false,
         "speed" to 1.0,
         "lockPitch" to true,
     )
@@ -808,6 +1107,16 @@ class MainActivity : FlutterActivity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == writePermissionRequestCode) {
+            if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+                finishPendingTagWrite()
+            } else {
+                val result = pendingTagResult
+                clearPendingTag()
+                result?.error("WRITE_PERMISSION_DENIED", "Storage write access is needed.", null)
+            }
+            return
+        }
         if (requestCode != this.requestCode) return
         val result = pendingTrackResult ?: return
         pendingTrackResult = null
@@ -819,9 +1128,11 @@ class MainActivity : FlutterActivity() {
     }
 
     /** Returns the cached library when possible so the app opens instantly. */
+    private fun libraryCacheFile(): File = File(filesDir, "library_cache5.json")
+
     private fun loadTracks(force: Boolean): List<Map<String, Any?>> {
         memoryTracks?.let { if (!force) return it }
-        val file = File(filesDir, "library_cache4.json")
+        val file = libraryCacheFile()
         if (!force) {
             try {
                 if (file.exists()) {
@@ -858,6 +1169,7 @@ class MainActivity : FlutterActivity() {
                 "bitrateBps" to o.optLong("bitrateBps"),
                 "folder" to o.optString("folder"),
                 "year" to o.optInt("year"),
+                "fileName" to o.optString("fileName"),
             )
         }
     }
@@ -878,7 +1190,8 @@ class MainActivity : FlutterActivity() {
                     .put("mimeType", row["mimeType"])
                     .put("bitrateBps", row["bitrateBps"])
                     .put("folder", row["folder"])
-                    .put("year", row["year"]),
+                    .put("year", row["year"])
+                    .put("fileName", row["fileName"]),
             )
         }
         return arr
@@ -935,6 +1248,7 @@ class MainActivity : FlutterActivity() {
             MediaStore.Audio.Media.DATE_ADDED,
             MediaStore.Audio.Media.MIME_TYPE,
             MediaStore.Audio.Media.YEAR,
+            MediaStore.Audio.Media.DISPLAY_NAME,
         )
         // MediaStore's BITRATE column is available from Android 11 (API 30).
         val hasBitrateColumn = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
@@ -967,6 +1281,7 @@ class MainActivity : FlutterActivity() {
             val dateAddedCol = it.getColumnIndex(MediaStore.Audio.Media.DATE_ADDED)
             val mimeTypeCol = it.getColumnIndex(MediaStore.Audio.Media.MIME_TYPE)
             val yearCol = it.getColumnIndex(MediaStore.Audio.Media.YEAR)
+            val fileNameCol = it.getColumnIndex(MediaStore.Audio.Media.DISPLAY_NAME)
             val pathCol = it.getColumnIndex(pathColumn)
             val bitrateCol = if (hasBitrateColumn) it.getColumnIndex(MediaStore.Audio.Media.BITRATE) else -1
             while (it.moveToNext()) {
@@ -991,6 +1306,7 @@ class MainActivity : FlutterActivity() {
                     "bitrateBps" to if (bitrateCol >= 0 && !it.isNull(bitrateCol)) it.getLong(bitrateCol) else 0L,
                     "folder" to folder,
                     "year" to if (yearCol >= 0) it.getInt(yearCol) else 0,
+                    "fileName" to if (fileNameCol >= 0) it.getString(fileNameCol).orEmpty() else "",
                 ))
             }
         }

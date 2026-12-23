@@ -4,4 +4,6 @@
     <files-path name="updates" path="updates/" />
     <!-- Now-playing cards shared as images. -->
     <cache-path name="shared" path="shared/" />
+    <!-- Trimmed clips exported from the library. -->
+    <files-path name="exports" path="exports/" />
 </paths>

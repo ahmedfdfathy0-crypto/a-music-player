@@ -20,6 +20,8 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import kotlin.math.min
+import kotlin.math.pow
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -73,6 +75,11 @@ class PlaybackService : MediaSessionService() {
     @Volatile private var dspConfiguration = DspConfiguration()
     @Volatile private var speed = 1f
     @Volatile private var lockPitch = true
+    @Volatile private var crossfadeMs = 0
+    @Volatile private var gapless = true
+    @Volatile private var replayGainEnabled = false
+    @Volatile private var replayGainAlbum = false
+    private val replayGainToken = java.util.concurrent.atomic.AtomicInteger(0)
     @Volatile private var lastError: String? = null
     private var lastFailedMediaId: String? = null
     private var resumeAfterDisconnect = false
@@ -168,6 +175,9 @@ class PlaybackService : MediaSessionService() {
     @Volatile private var sleepDeadlineMs = 0L
     @Volatile private var sleepEndsAtTrackEnd = false
     @Volatile private var sleepMinutes = 0
+    @Volatile private var sleepAfterTracks = 0
+    @Volatile private var sleepAtAlbumEnd = false
+    private var sleepAlbumKey: String? = null
     private val sleepTick = object : Runnable {
         override fun run() {
             if (!::player.isInitialized) return
@@ -175,6 +185,18 @@ class PlaybackService : MediaSessionService() {
                 val duration = player.duration
                 val remaining = if (duration > 0) duration - player.currentPosition else -1L
                 if (remaining in 0..FADE_MS) {
+                    player.volume = (remaining.toFloat() / FADE_MS.toFloat()).coerceIn(0f, 1f)
+                }
+                mainHandler.postDelayed(this, 250L)
+                return
+            }
+            if (sleepAfterTracks > 0 || sleepAtAlbumEnd) {
+                // Fade the final track of the count or album, then pause on
+                // the transition.
+                val duration = player.duration
+                val remaining = if (duration > 0) duration - player.currentPosition else -1L
+                val lastOne = sleepAfterTracks == 1 || (sleepAtAlbumEnd && nextItemStartsNewAlbum())
+                if (lastOne && remaining in 0..FADE_MS) {
                     player.volume = (remaining.toFloat() / FADE_MS.toFloat()).coerceIn(0f, 1f)
                 }
                 mainHandler.postDelayed(this, 250L)
@@ -190,6 +212,30 @@ class PlaybackService : MediaSessionService() {
                 }
                 else -> mainHandler.postDelayed(this, 1000L)
             }
+        }
+    }
+
+    // Applies the crossfade envelope from the playback position: fade in at
+    // the start of a track and out before its end. ExoPlayer's gapless
+    // transition means the two fades meet without a silent gap.
+    private val crossfadeTick = object : Runnable {
+        override fun run() {
+            if (::player.isInitialized) {
+                val fade = crossfadeMs
+                if (fade > 0 && player.isPlaying) {
+                    val position = player.currentPosition
+                    val duration = player.duration
+                    val gain = when {
+                        position < fade -> position.toFloat() / fade
+                        duration > 0 && duration - position < fade -> (duration - position).toFloat() / fade
+                        else -> 1f
+                    }
+                    dspProcessor.transitionGain = gain.coerceIn(0f, 1f)
+                } else {
+                    dspProcessor.transitionGain = 1f
+                }
+            }
+            if (crossfadeMs > 0) mainHandler.postDelayed(this, 100L)
         }
     }
 
@@ -263,6 +309,8 @@ class PlaybackService : MediaSessionService() {
             )
             .build()
         player.setWakeMode(C.WAKE_MODE_LOCAL)
+        player.pauseAtEndOfMediaItems = !gapless
+        if (crossfadeMs > 0) mainHandler.post(crossfadeTick)
         silenceProcessor.setEnabled(preferences.getBoolean("skip_silence", false))
         applySpectrumGate()
         player.shuffleModeEnabled = savedShuffleEnabled
@@ -279,9 +327,17 @@ class PlaybackService : MediaSessionService() {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 saveQueue()
                 recordHistory(mediaItem)
+                applyReplayGain(mediaItem)
                 AWidgetProvider.refreshAll(this@PlaybackService)
-                if (sleepEndsAtTrackEnd && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
-                    expireSleepTimer()
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+                    if (sleepEndsAtTrackEnd) expireSleepTimer()
+                    if (sleepAfterTracks > 0) {
+                        sleepAfterTracks--
+                        if (sleepAfterTracks == 0) expireSleepTimer()
+                    }
+                    if (sleepAtAlbumEnd && albumKey(mediaItem) != sleepAlbumKey) {
+                        expireSleepTimer()
+                    }
                 }
             }
 
@@ -335,6 +391,7 @@ class PlaybackService : MediaSessionService() {
             .setCallback(sessionCallback)
             .build()
         restoreQueue()
+        applyReplayGain(player.currentMediaItem)
         registerDeviceReceiver()
         vibrator = getSystemService(android.content.Context.VIBRATOR_SERVICE) as? android.os.Vibrator
         hapticBass = preferences.getBoolean("haptic_bass", false)
@@ -469,12 +526,20 @@ class PlaybackService : MediaSessionService() {
             karaokeAmount = preferences.getFloat("dsp_karaoke_amount", 0.8f),
             subBass = preferences.getFloat("dsp_sub_bass", 0f),
             noiseGate = preferences.getFloat("dsp_noise_gate", 0f),
+            denoise = preferences.getFloat("dsp_denoise", 0f),
             crossfeed = preferences.getFloat("dsp_crossfeed", 0f),
             nightMode = preferences.getBoolean("dsp_night_mode", false),
+            bassFrequency = preferences.getFloat("dsp_bass_frequency", 105f),
+            bassHarmonics = preferences.getFloat("dsp_bass_harmonics", 0f),
+            balance = preferences.getFloat("dsp_balance", 0f),
         )
         dspProcessor.setConfiguration(dspConfiguration)
-        speed = preferences.getFloat("playback_speed", 1f).coerceIn(0.75f, 1.25f)
+        speed = preferences.getFloat("playback_speed", 1f).coerceIn(0.5f, 3f)
         lockPitch = preferences.getBoolean("lock_pitch", true)
+        crossfadeMs = preferences.getInt("crossfade_ms", 0).coerceIn(0, 12000)
+        gapless = preferences.getBoolean("gapless", true)
+        replayGainEnabled = preferences.getBoolean("replay_gain", false)
+        replayGainAlbum = preferences.getBoolean("replay_gain_album", false)
         savedShuffleEnabled = preferences.getBoolean("shuffle_enabled", false)
         savedRepeatMode = preferences.getInt("repeat_mode", Player.REPEAT_MODE_OFF)
             .coerceIn(Player.REPEAT_MODE_OFF, Player.REPEAT_MODE_ALL)
@@ -500,8 +565,12 @@ class PlaybackService : MediaSessionService() {
         karaokeAmount: Float,
         subBass: Float = dspConfiguration.subBass,
         noiseGate: Float = dspConfiguration.noiseGate,
+        denoise: Float = dspConfiguration.denoise,
         crossfeed: Float = dspConfiguration.crossfeed,
         nightMode: Boolean = dspConfiguration.nightMode,
+        bassFrequency: Float = dspConfiguration.bassFrequency,
+        bassHarmonics: Float = dspConfiguration.bassHarmonics,
+        balance: Float = dspConfiguration.balance,
     ) {
         val formatChanged = resample96k != dspConfiguration.resample96k ||
             upmix71 != dspConfiguration.upmix71
@@ -525,8 +594,12 @@ class PlaybackService : MediaSessionService() {
             karaokeAmount = karaokeAmount,
             subBass = subBass,
             noiseGate = noiseGate,
+            denoise = denoise,
             crossfeed = crossfeed,
             nightMode = nightMode,
+            bassFrequency = bassFrequency,
+            bassHarmonics = bassHarmonics,
+            balance = balance,
         )
         dspConfiguration = next
         dspProcessor.setConfiguration(next)
@@ -550,8 +623,12 @@ class PlaybackService : MediaSessionService() {
             .putFloat("dsp_karaoke_amount", next.karaokeAmount)
             .putFloat("dsp_sub_bass", next.subBass)
             .putFloat("dsp_noise_gate", next.noiseGate)
+            .putFloat("dsp_denoise", next.denoise)
             .putFloat("dsp_crossfeed", next.crossfeed)
             .putBoolean("dsp_night_mode", next.nightMode)
+            .putFloat("dsp_bass_frequency", next.bassFrequency)
+            .putFloat("dsp_bass_harmonics", next.bassHarmonics)
+            .putFloat("dsp_balance", next.balance)
             .apply()
         // The output format is fixed when the audio pipeline is configured,
         // so restart the current item to apply resampler/upmix changes.
@@ -565,8 +642,65 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    fun setCrossfade(milliseconds: Int) {
+        crossfadeMs = milliseconds.coerceIn(0, 12000)
+        preferences.edit().putInt("crossfade_ms", crossfadeMs).apply()
+        mainHandler.removeCallbacks(crossfadeTick)
+        if (crossfadeMs == 0) {
+            dspProcessor.transitionGain = 1f
+        } else {
+            mainHandler.post(crossfadeTick)
+        }
+    }
+
+    fun setGapless(enabled: Boolean) {
+        gapless = enabled
+        if (::player.isInitialized) player.pauseAtEndOfMediaItems = !enabled
+        preferences.edit().putBoolean("gapless", enabled).apply()
+    }
+
+    fun setReplayGain(enabled: Boolean, album: Boolean) {
+        replayGainEnabled = enabled
+        replayGainAlbum = album
+        preferences.edit()
+            .putBoolean("replay_gain", enabled)
+            .putBoolean("replay_gain_album", album)
+            .apply()
+        applyReplayGain(if (::player.isInitialized) player.currentMediaItem else null)
+    }
+
+    /**
+     * Reads the ReplayGain tag of the current file off the main thread and
+     * hands the linear gain to the DSP. A stale read never wins: the token is
+     * checked before applying.
+     */
+    private fun applyReplayGain(item: MediaItem?) {
+        val token = replayGainToken.incrementAndGet()
+        if (!replayGainEnabled || item == null) {
+            dspProcessor.replayGainLinear = 1f
+            return
+        }
+        val uri = item.localConfiguration?.uri
+        if (uri == null) {
+            dspProcessor.replayGainLinear = 1f
+            return
+        }
+        val album = replayGainAlbum
+        Thread {
+            val info = ReplayGainReader.read(this, uri, album)
+            var linear = 1f
+            if (info != null) {
+                linear = 10.0.pow(info.gainDb / 20.0).toFloat()
+                val peak = info.peak
+                if (peak != null) linear = min(linear, 0.98f / peak)
+                linear = linear.coerceIn(0.05f, 4f)
+            }
+            if (token == replayGainToken.get()) dspProcessor.replayGainLinear = linear
+        }.start()
+    }
+
     fun updatePlaybackSpeed(value: Float, pitchLocked: Boolean) {
-        speed = value.coerceIn(0.75f, 1.25f)
+        speed = value.coerceIn(0.5f, 3f)
         lockPitch = pitchLocked
         if (::player.isInitialized) {
             player.playbackParameters = PlaybackParameters(speed, if (lockPitch) 1f else speed)
@@ -721,23 +855,48 @@ class PlaybackService : MediaSessionService() {
     }
 
     /**
-     * Sets or cancels the sleep timer. [minutes] <= 0 cancels.
-     * [endOfTrack] stops at the end of the current track instead of a deadline.
+     * Sets or cancels the sleep timer. Every mode at 0/false cancels.
+     * [endOfTrack] stops at the end of the current track, [afterTracks] after
+     * that many more tracks and [endOfAlbum] when the album changes.
      */
-    fun setSleepTimer(minutes: Int, endOfTrack: Boolean) {
+    fun setSleepTimer(
+        minutes: Int,
+        endOfTrack: Boolean,
+        afterTracks: Int = 0,
+        endOfAlbum: Boolean = false,
+    ) {
         mainHandler.removeCallbacks(sleepTick)
         if (::player.isInitialized) player.volume = 1f
-        if (minutes <= 0 && !endOfTrack) {
+        val tracks = afterTracks.coerceIn(0, 999)
+        if (minutes <= 0 && !endOfTrack && tracks == 0 && !endOfAlbum) {
             sleepDeadlineMs = 0L
             sleepEndsAtTrackEnd = false
             sleepMinutes = 0
+            sleepAfterTracks = 0
+            sleepAtAlbumEnd = false
+            sleepAlbumKey = null
             return
         }
         sleepMinutes = minutes
         sleepEndsAtTrackEnd = endOfTrack
-        sleepDeadlineMs = if (endOfTrack) 0L
+        sleepAfterTracks = tracks
+        sleepAtAlbumEnd = endOfAlbum
+        sleepAlbumKey = if (endOfAlbum && ::player.isInitialized) albumKey(player.currentMediaItem) else null
+        sleepDeadlineMs = if (endOfTrack || tracks > 0 || endOfAlbum) 0L
             else SystemClock.elapsedRealtime() + minutes * 60_000L
         mainHandler.post(sleepTick)
+    }
+
+    private fun albumKey(item: MediaItem?): String {
+        val album = item?.mediaMetadata?.albumTitle?.toString().orEmpty()
+        return album.ifBlank { item?.mediaMetadata?.artist?.toString().orEmpty() }
+    }
+
+    private fun nextItemStartsNewAlbum(): Boolean {
+        if (!::player.isInitialized) return true
+        val index = player.nextMediaItemIndex
+        if (index == C.INDEX_UNSET) return true
+        return albumKey(player.getMediaItemAt(index)) != albumKey(player.currentMediaItem)
     }
 
     private fun expireSleepTimer() {
@@ -745,6 +904,9 @@ class PlaybackService : MediaSessionService() {
         sleepDeadlineMs = 0L
         sleepEndsAtTrackEnd = false
         sleepMinutes = 0
+        sleepAfterTracks = 0
+        sleepAtAlbumEnd = false
+        sleepAlbumKey = null
         if (::player.isInitialized) {
             player.pause()
             player.volume = 1f
@@ -756,6 +918,11 @@ class PlaybackService : MediaSessionService() {
             if (!::player.isInitialized || player.duration <= 0) -1L
             else (player.duration - player.currentPosition).coerceAtLeast(0L)
         }
+        sleepAfterTracks == 1 || (sleepAtAlbumEnd && nextItemStartsNewAlbum()) -> {
+            if (!::player.isInitialized || player.duration <= 0) -1L
+            else (player.duration - player.currentPosition).coerceAtLeast(0L)
+        }
+        sleepAfterTracks > 0 || sleepAtAlbumEnd -> -1L
         sleepDeadlineMs > 0L -> (sleepDeadlineMs - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
         else -> -1L
     }
@@ -803,9 +970,17 @@ class PlaybackService : MediaSessionService() {
         "karaokeAmount" to dspConfiguration.karaokeAmount.toDouble(),
         "subBass" to dspConfiguration.subBass.toDouble(),
         "noiseGate" to dspConfiguration.noiseGate.toDouble(),
+        "denoise" to dspConfiguration.denoise.toDouble(),
         "crossfeed" to dspConfiguration.crossfeed.toDouble(),
         "nightMode" to dspConfiguration.nightMode,
+        "bassFrequency" to dspConfiguration.bassFrequency.toDouble(),
+        "bassHarmonics" to dspConfiguration.bassHarmonics.toDouble(),
+        "balance" to dspConfiguration.balance.toDouble(),
         "skipSilence" to preferences.getBoolean("skip_silence", false),
+        "crossfadeMs" to crossfadeMs,
+        "gapless" to gapless,
+        "replayGain" to replayGainEnabled,
+        "replayGainAlbum" to replayGainAlbum,
         "speed" to speed.toDouble(),
         "lockPitch" to lockPitch,
     )
@@ -828,6 +1003,17 @@ class PlaybackService : MediaSessionService() {
             .setMediaId(row["id"] as? String ?: row["uri"] as? String ?: "")
             .setUri(row["uri"] as? String ?: "")
             .setMediaMetadata(withArt)
+            .apply {
+                // CUE virtual tracks: play only this slice of the album file.
+                val clipStart = (row["cueStartMs"] as? Number)?.toLong() ?: -1L
+                val clipEnd = (row["cueEndMs"] as? Number)?.toLong() ?: -1L
+                if (clipStart > 0 || clipEnd > 0) {
+                    val clipping = MediaItem.ClippingConfiguration.Builder()
+                    if (clipStart > 0) clipping.setStartPositionMs(clipStart)
+                    if (clipEnd > clipStart && clipEnd > 0) clipping.setEndPositionMs(clipEnd)
+                    setClippingConfiguration(clipping.build())
+                }
+            }
             .build()
     }
 
@@ -887,11 +1073,16 @@ class PlaybackService : MediaSessionService() {
         val current = player.currentMediaItemIndex
         return (0 until player.mediaItemCount).map { i ->
             val item = player.getMediaItemAt(i)
+            val clip = item.clippingConfiguration
             mapOf(
                 "index" to i,
                 "id" to item.mediaId,
                 "title" to (item.mediaMetadata.title?.toString() ?: ""),
                 "artist" to (item.mediaMetadata.artist?.toString() ?: ""),
+                "uri" to (item.localConfiguration?.uri?.toString() ?: ""),
+                "album" to (item.mediaMetadata.albumTitle?.toString() ?: ""),
+                "cueStartMs" to clip.startPositionMs,
+                "cueEndMs" to clip.endPositionMs,
                 "isCurrent" to (i == current),
             )
         }
@@ -1022,9 +1213,12 @@ class PlaybackService : MediaSessionService() {
             "nextArtist" to (nextQueueItem()?.mediaMetadata?.artist?.toString() ?: ""),
             "error" to lastError,
             "remoteUrl" to remoteUrl(),
-            "sleepActive" to (sleepEndsAtTrackEnd || sleepDeadlineMs > 0L),
+            "sleepActive" to (sleepEndsAtTrackEnd || sleepDeadlineMs > 0L ||
+                sleepAfterTracks > 0 || sleepAtAlbumEnd),
             "sleepMinutes" to sleepMinutes,
             "sleepEndsAtTrackEnd" to sleepEndsAtTrackEnd,
+            "sleepAfterTracks" to sleepAfterTracks,
+            "sleepEndsAtAlbum" to sleepAtAlbumEnd,
             "sleepRemainingMs" to sleepRemainingMs(),
             "powerSaveMode" to (getSystemService(android.os.PowerManager::class.java)?.isPowerSaveMode ?: false),
             "batteryPct" to batteryPct(),
@@ -1053,14 +1247,17 @@ class PlaybackService : MediaSessionService() {
             val arr = JSONArray()
             for (i in 0 until player.mediaItemCount) {
                 val item = player.getMediaItemAt(i)
-                arr.put(
-                    JSONObject()
-                        .put("id", item.mediaId)
-                        .put("uri", item.localConfiguration?.uri?.toString() ?: "")
-                        .put("title", item.mediaMetadata.title?.toString() ?: "")
-                        .put("artist", item.mediaMetadata.artist?.toString() ?: "")
-                        .put("album", item.mediaMetadata.albumTitle?.toString() ?: ""),
-                )
+                val clip = item.clippingConfiguration
+                val row = JSONObject()
+                    .put("id", item.mediaId)
+                    .put("uri", item.localConfiguration?.uri?.toString() ?: "")
+                    .put("title", item.mediaMetadata.title?.toString() ?: "")
+                    .put("artist", item.mediaMetadata.artist?.toString() ?: "")
+                    .put("album", item.mediaMetadata.albumTitle?.toString() ?: "")
+                if (clip.startPositionMs > 0 || clip.endPositionMs > 0) {
+                    row.put("cueStartMs", clip.startPositionMs).put("cueEndMs", clip.endPositionMs)
+                }
+                arr.put(row)
             }
             preferences.edit()
                 .putString("queue_json", arr.toString())
@@ -1089,7 +1286,7 @@ class PlaybackService : MediaSessionService() {
                 val row = arr.getJSONObject(i)
                 val uri = row.optString("uri")
                 if (uri.isEmpty()) return@mapNotNull null
-                MediaItem.Builder()
+                val builder = MediaItem.Builder()
                     .setMediaId(row.optString("id"))
                     .setUri(uri)
                     .setMediaMetadata(
@@ -1099,7 +1296,15 @@ class PlaybackService : MediaSessionService() {
                             .setAlbumTitle(row.optString("album"))
                             .build(),
                     )
-                    .build()
+                val clipStart = if (row.has("cueStartMs")) row.optLong("cueStartMs") else -1L
+                val clipEnd = if (row.has("cueEndMs")) row.optLong("cueEndMs") else -1L
+                if (clipStart > 0 || clipEnd > 0) {
+                    val clipping = MediaItem.ClippingConfiguration.Builder()
+                    if (clipStart > 0) clipping.setStartPositionMs(clipStart)
+                    if (clipEnd > clipStart && clipEnd > 0) clipping.setEndPositionMs(clipEnd)
+                    builder.setClippingConfiguration(clipping.build())
+                }
+                builder.build()
             }
             if (items.isEmpty()) return
             val index = preferences.getInt("queue_index", 0).coerceIn(0, items.lastIndex)
@@ -1127,6 +1332,7 @@ class PlaybackService : MediaSessionService() {
         mainHandler.removeCallbacks(abTick)
         mainHandler.removeCallbacks(sleepTick)
         mainHandler.removeCallbacks(saveTick)
+        mainHandler.removeCallbacks(crossfadeTick)
         saveQueue()
         instance = null
         mediaSession?.run { player.release(); release() }

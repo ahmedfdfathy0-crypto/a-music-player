@@ -41,8 +41,12 @@ data class DspConfiguration(
     val karaokeAmount: Float = 0.8f,
     val subBass: Float = 0f,
     val noiseGate: Float = 0f,
+    val denoise: Float = 0f,
     val crossfeed: Float = 0f,
     val nightMode: Boolean = false,
+    val bassFrequency: Float = 105f,
+    val bassHarmonics: Float = 0f,
+    val balance: Float = 0f,
 )
 
 /**
@@ -81,7 +85,11 @@ class AMusicDspProcessor : BaseAudioProcessor() {
             karaokeAmount = value.karaokeAmount.coerceIn(-1f, 1f),
             subBass = value.subBass.coerceIn(0f, 1f),
             noiseGate = value.noiseGate.coerceIn(0f, 1f),
+            denoise = value.denoise.coerceIn(0f, 1f),
             crossfeed = value.crossfeed.coerceIn(0f, 1f),
+            bassFrequency = value.bassFrequency.coerceIn(60f, 180f),
+            bassHarmonics = value.bassHarmonics.coerceIn(0f, 1f),
+            balance = value.balance.coerceIn(-1f, 1f),
         )
     }
 
@@ -138,6 +146,15 @@ class AMusicDspProcessor : BaseAudioProcessor() {
     private var gateGain = 1f
     private var gateThreshold = 0f
     private var gateSmooth = 0f
+
+    // Smart denoise: adaptive expander that follows the noise floor.
+    private var dnEnv = 0f
+    private var dnFloor = 0f
+    private var dnGain = 1f
+    private var dnAttack = 0f
+    private var dnRelease = 0f
+    private var dnFloorDown = 0f
+    private var dnFloorUp = 0f
 
     // Crossfeed and night-mode compressor.
     private var cfBufL = FloatArray(64)
@@ -201,6 +218,12 @@ class AMusicDspProcessor : BaseAudioProcessor() {
 
     @Volatile var bassEnergy = 0f
         private set
+
+    /** Smooth fade between tracks (crossfade); 1 = full level. */
+    @Volatile var transitionGain = 1f
+
+    /** Linear ReplayGain of the current track; 1 = untouched. */
+    @Volatile var replayGainLinear = 1f
 
     fun spectrumSnapshot(): FloatArray = spectrum.copyOf()
 
@@ -289,7 +312,7 @@ class AMusicDspProcessor : BaseAudioProcessor() {
         outputSampleRate = if (activeResample) 96000 else sampleRate
         outputChannelCount = if (activeUpmix) UPMIX_CHANNELS else channelCount
 
-        bassAlpha = (1.0 - exp(-2.0 * PI * 105.0 / sampleRate)).toFloat()
+        bassAlpha = (1.0 - exp(-2.0 * PI * config.bassFrequency / sampleRate)).toFloat()
         mudAlpha = (1.0 - exp(-2.0 * PI * 260.0 / sampleRate)).toFloat()
         dcAlpha = (1.0 - exp(-2.0 * PI * 24.0 / sampleRate)).toFloat()
         limiterAttack = (1.0 - exp(-1.0 / (sampleRate * 0.0015))).toFloat()
@@ -378,7 +401,9 @@ class AMusicDspProcessor : BaseAudioProcessor() {
             return
         }
         val effectsActive = config.processed || wetMix > 0f
-        if (!effectsActive && !activeResample && !activeUpmix) {
+        if (!effectsActive && !activeResample && !activeUpmix &&
+            transitionGain >= 1f && replayGainLinear == 1f
+        ) {
             output.put(inputBuffer)
             output.flip()
             return
@@ -403,6 +428,11 @@ class AMusicDspProcessor : BaseAudioProcessor() {
                 val mix = advanceWetMix(config.processed)
                 l = leftIn + (frameResult[0] - leftIn) * mix
                 r = rightIn + (frameResult[1] - rightIn) * mix
+            }
+            val gain = transitionGain * replayGainLinear
+            if (gain != 1f) {
+                l *= gain
+                r *= gain
             }
             if (activeResample) {
                 pushResampler(l, r)
@@ -432,12 +462,19 @@ class AMusicDspProcessor : BaseAudioProcessor() {
         presenceRight.configure(sampleRate, 3200.0, 0.8, presenceDb)
         bassAmount = config.bass * 1.2f
         mudAmount = config.clarity * 0.13f + config.bass * 0.06f
-        // 50 Hz one-pole for the sub-bass layer, cascaded from the 105 Hz band.
-        subAlpha = (1.0 - exp(-2.0 * PI * 50.0 / sampleRate)).toFloat()
+        bassAlpha = (1.0 - exp(-2.0 * PI * config.bassFrequency / sampleRate)).toFloat()
+        // Sub-bass sits an octave under the chosen bass band.
+        subAlpha = (1.0 - exp(-2.0 * PI * (config.bassFrequency / 2.0) / sampleRate)).toFloat()
         subAmount = config.subBass * 1.5f
         // Gentle downward gate: threshold -26 dBFS at 100%, 8 ms smoothing.
         gateThreshold = config.noiseGate * 0.05f
         gateSmooth = (1.0 - exp(-1.0 / (sampleRate * 0.008))).toFloat()
+        // Smart denoise: 2 ms attack, 120 ms release; the noise floor drops
+        // fast and rises very slowly so music does not lift it.
+        dnAttack = (1.0 - exp(-1.0 / (sampleRate * 0.002))).toFloat()
+        dnRelease = (1.0 - exp(-1.0 / (sampleRate * 0.12))).toFloat()
+        dnFloorDown = (1.0 - exp(-1.0 / (sampleRate * 0.8))).toFloat()
+        dnFloorUp = (1.0 - exp(-1.0 / (sampleRate * 12.0))).toFloat()
         // Crossfeed: ~0.3 ms interaural delay, 700 Hz low-pass.
         cfAlpha = (1.0 - exp(-2.0 * PI * 700.0 / sampleRate)).toFloat()
         cfDelay = (sampleRate * 0.0003).toInt().coerceIn(1, cfBufL.size - 1)
@@ -471,7 +508,23 @@ class AMusicDspProcessor : BaseAudioProcessor() {
         var left = leftIn
         var right = if (channelCount == 2) rightIn else leftIn
 
-        // Noise gate first, so boosted lows never amplify hiss between phrases.
+        // Smart denoise: expander with a tracked noise floor, so quiet hiss
+        // between phrases is pulled down without chopping the music.
+        if (config.denoise > 0f) {
+            val level = max(abs(left), abs(right))
+            dnEnv += (level - dnEnv) * (if (level > dnEnv) dnAttack else dnRelease)
+            if (dnEnv < dnFloor) dnFloor += (dnEnv - dnFloor) * dnFloorDown
+            else dnFloor += (dnEnv - dnFloor) * dnFloorUp
+            val threshold = dnFloor * (2.6f - 1.6f * config.denoise) + 0.0005f
+            val ratio = 1f + 3f * config.denoise
+            val target = if (dnEnv >= threshold) 1f
+            else ((dnEnv / threshold).coerceIn(0.02f, 1f)).pow(1f / ratio)
+            dnGain += (target - dnGain) * (if (target < dnGain) dnAttack else dnRelease)
+            left *= dnGain
+            right *= dnGain
+        }
+
+        // Noise gate next, so boosted lows never amplify hiss between phrases.
         if (config.noiseGate > 0f) {
             val level = max(abs(left), abs(right))
             gateEnv = if (level > gateEnv) level else gateEnv + (level - gateEnv) * gateSmooth
@@ -495,7 +548,17 @@ class AMusicDspProcessor : BaseAudioProcessor() {
             if (channelCount == 2) right += bassLowRight * bassAmount
         }
 
-        // Sub-bass: a 50 Hz layer under the 105 Hz bass band.
+        // Harmonic bass: adds the upper harmonics of the low band so bass
+        // stays audible on small speakers without a louder sub.
+        if (config.bassHarmonics > 0f) {
+            val drive = 2.5f
+            left += (tanh(bassLowLeft * drive) - bassLowLeft) * config.bassHarmonics * 0.5f
+            if (channelCount == 2) {
+                right += (tanh(bassLowRight * drive) - bassLowRight) * config.bassHarmonics * 0.5f
+            }
+        }
+
+        // Sub-bass: a layer an octave under the bass band.
         if (config.subBass > 0f) {
             subLowLeft += subAlpha * (bassLowLeft - subLowLeft)
             if (channelCount == 2) subLowRight += subAlpha * (bassLowRight - subLowRight)
@@ -615,6 +678,12 @@ class AMusicDspProcessor : BaseAudioProcessor() {
             val makeup = 1.6f
             left *= compGain * makeup
             right *= compGain * makeup
+        }
+
+        // Manual left/right balance: -1 is fully left, +1 fully right.
+        if (channelCount == 2 && config.balance != 0f) {
+            left *= (1f - config.balance).coerceIn(0f, 1f)
+            right *= (1f + config.balance).coerceIn(0f, 1f)
         }
 
         feedSpectrum(frameResult[0], frameResult[1])

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
 import 'dart:ui' as ui show ImageByteFormat;
 import 'dart:ui' show ImageFilter;
@@ -11,6 +12,8 @@ import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+
+import 'cue.dart';
 
 const _panel = Color(0xFF111111);
 const _panelHigh = Color(0xFF181818);
@@ -57,6 +60,7 @@ class AppSettings {
     this.lyricsArtStyle = '{}',
     this.autoLyrics = false,
     this.lyricsKnown = '',
+    this.lyricsOffsetMs = 0,
     this.deviceProfile = 'Automatic',
     this.updateInbox = '[]',
     this.outputDspMemory = '{}',
@@ -66,7 +70,11 @@ class AppSettings {
     this.audiobookMode = false,
     this.bookPositions = '{}',
     this.tagOverrides = '{}',
+    this.coverOverrides = '{}',
     this.parametricEq = '[]',
+    this.libraryTools = true,
+    this.cueAlbums = '[]',
+    this.deviceLayout = 0,
     this.favorites = const <String>{},
   });
 
@@ -120,6 +128,9 @@ class AppSettings {
   /// Comma-separated track ids already attempted by the auto downloader.
   final String lyricsKnown;
 
+  /// Shifts synced lyrics in milliseconds: positive makes lines appear later.
+  final int lyricsOffsetMs;
+
   /// Output profile: 'Automatic' or a headphone/speaker model name.
   final String deviceProfile;
 
@@ -147,8 +158,19 @@ class AppSettings {
   /// Display overrides per track id as JSON: {id: {title, artist, album}}.
   final String tagOverrides;
 
+  /// Cover overrides per album id as JSON: {albumId: imagePath}.
+  final String coverOverrides;
+
   /// Parametric EQ bands as JSON: [{freq, gain, q}].
   final String parametricEq;
+
+  /// Shows the new library tools (playlists, browse, tag editor, recap).
+  final bool libraryTools;
+
+  /// Imported CUE albums as JSON (base track id + virtual track ranges).
+  final String cueAlbums;
+  /// Chosen screen layout: 0 auto by width, 1 phone, 2 tablet.
+  final int deviceLayout;
   final Set<String> favorites;
 
   static const accents = <Color>[
@@ -218,6 +240,7 @@ class AppSettings {
     String? lyricsArtStyle,
     bool? autoLyrics,
     String? lyricsKnown,
+    int? lyricsOffsetMs,
     String? deviceProfile,
     String? updateInbox,
     String? outputDspMemory,
@@ -227,7 +250,11 @@ class AppSettings {
     bool? audiobookMode,
     String? bookPositions,
     String? tagOverrides,
+    String? coverOverrides,
     String? parametricEq,
+    bool? libraryTools,
+    String? cueAlbums,
+    int? deviceLayout,
     Set<String>? favorites,
   }) => AppSettings(
     accentIndex: accentIndex ?? this.accentIndex,
@@ -256,6 +283,7 @@ class AppSettings {
     lyricsArtStyle: lyricsArtStyle ?? this.lyricsArtStyle,
     autoLyrics: autoLyrics ?? this.autoLyrics,
     lyricsKnown: lyricsKnown ?? this.lyricsKnown,
+    lyricsOffsetMs: lyricsOffsetMs ?? this.lyricsOffsetMs,
     deviceProfile: deviceProfile ?? this.deviceProfile,
     updateInbox: updateInbox ?? this.updateInbox,
     outputDspMemory: outputDspMemory ?? this.outputDspMemory,
@@ -265,7 +293,11 @@ class AppSettings {
     audiobookMode: audiobookMode ?? this.audiobookMode,
     bookPositions: bookPositions ?? this.bookPositions,
     tagOverrides: tagOverrides ?? this.tagOverrides,
+    coverOverrides: coverOverrides ?? this.coverOverrides,
     parametricEq: parametricEq ?? this.parametricEq,
+    libraryTools: libraryTools ?? this.libraryTools,
+    cueAlbums: cueAlbums ?? this.cueAlbums,
+    deviceLayout: deviceLayout ?? this.deviceLayout,
     favorites: favorites ?? this.favorites,
   );
 
@@ -295,6 +327,7 @@ class AppSettings {
     lyricsArtStyle: '${map['lyricsArtStyle'] ?? '{}'}',
     autoLyrics: map['autoLyrics'] == true,
     lyricsKnown: '${map['lyricsKnown'] ?? ''}',
+    lyricsOffsetMs: ((map['lyricsOffsetMs'] as num?)?.toInt() ?? 0).clamp(-10000, 10000).toInt(),
     deviceProfile: '${map['deviceProfile'] ?? 'Automatic'}',
     updateInbox: '${map['updateInbox'] ?? '[]'}',
     outputDspMemory: '${map['outputDspMemory'] ?? '{}'}',
@@ -304,7 +337,11 @@ class AppSettings {
     audiobookMode: map['audiobookMode'] == true,
     bookPositions: '${map['bookPositions'] ?? '{}'}',
     tagOverrides: '${map['tagOverrides'] ?? '{}'}',
+    coverOverrides: '${map['coverOverrides'] ?? '{}'}',
     parametricEq: '${map['parametricEq'] ?? '[]'}',
+    libraryTools: map['libraryTools'] != false,
+    cueAlbums: '${map['cueAlbums'] ?? '[]'}',
+    deviceLayout: ((map['deviceLayout'] as num?)?.toInt() ?? 0).clamp(0, 2),
     favorites: ((map['favorites'] as List?) ?? const [])
         .map((e) => '$e')
         .toSet(),
@@ -333,6 +370,7 @@ class AppSettings {
     'lyricsArtStyle': lyricsArtStyle,
     'autoLyrics': autoLyrics,
     'lyricsKnown': lyricsKnown,
+    'lyricsOffsetMs': lyricsOffsetMs,
     'deviceProfile': deviceProfile,
     'updateInbox': updateInbox,
     'outputDspMemory': outputDspMemory,
@@ -342,7 +380,11 @@ class AppSettings {
     'audiobookMode': audiobookMode,
     'bookPositions': bookPositions,
     'tagOverrides': tagOverrides,
+    'coverOverrides': coverOverrides,
     'parametricEq': parametricEq,
+    'libraryTools': libraryTools,
+    'cueAlbums': cueAlbums,
+    'deviceLayout': deviceLayout,
     'favorites': favorites.toList(),
   };
 }
@@ -618,6 +660,11 @@ ThemeData _appTheme(AppSettings settings) {
     colorScheme: ColorScheme.dark(primary: accent, surface: _panel),
     fontFamily: 'sans-serif',
     appBarTheme: const AppBarTheme(backgroundColor: Colors.black, elevation: 0),
+    pageTransitionsTheme: const PageTransitionsTheme(
+      builders: {
+        TargetPlatform.android: ZoomPageTransitionsBuilder(),
+      },
+    ),
     sliderTheme: SliderThemeData(activeTrackColor: accent, thumbColor: accent),
     switchTheme: SwitchThemeData(
       thumbColor: WidgetStateProperty.resolveWith(
@@ -738,6 +785,9 @@ class Track {
     this.dateAdded = 0,
     this.folder = '',
     this.year = 0,
+    this.fileName = '',
+    this.cueStartMs = -1,
+    this.cueEndMs = -1,
   });
 
   final String id, title, artist, uri, album;
@@ -749,6 +799,13 @@ class Track {
 
   /// Release year from the media database (0 when unknown).
   final int year;
+
+  /// File name reported by MediaStore ('' when unknown).
+  final String fileName;
+
+  /// CUE virtual track: start/end inside [uri] in milliseconds (-1 = unused).
+  final int cueStartMs;
+  final int cueEndMs;
 
   factory Track.fromMap(Map<dynamic, dynamic> m) => Track(
     id: '${m['id'] ?? m['uri']}',
@@ -763,6 +820,9 @@ class Track {
     dateAdded: (m['dateAdded'] as num?)?.toInt() ?? 0,
     folder: '${m['folder'] ?? ''}',
     year: (m['year'] as num?)?.toInt() ?? 0,
+    fileName: '${m['fileName'] ?? ''}',
+    cueStartMs: (m['cueStartMs'] as num?)?.toInt() ?? -1,
+    cueEndMs: (m['cueEndMs'] as num?)?.toInt() ?? -1,
   );
 
   Map<String, dynamic> toMap() => {
@@ -773,6 +833,8 @@ class Track {
     'durationMs': durationMs,
     'album': album,
     'albumId': albumId,
+    if (cueStartMs >= 0) 'cueStartMs': cueStartMs,
+    if (cueEndMs >= 0) 'cueEndMs': cueEndMs,
   };
 
   /// Same track with display metadata replaced (used by in-app tag edits).
@@ -789,6 +851,9 @@ class Track {
     dateAdded: dateAdded,
     folder: folder,
     year: year,
+    fileName: fileName,
+    cueStartMs: cueStartMs,
+    cueEndMs: cueEndMs,
   );
 
   String get qualityLabel {
@@ -840,6 +905,11 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
   final Map<String, int> _bookPositionsLive = {};
   bool _wasPlaying = false;
   int _filter = 0;
+  // Advanced search: 0/'' means "any".
+  int _advDuration = 0;
+  String _advFormat = '';
+  int _advBitrate = 0;
+  int _advYear = 0;
   List<Map<String, dynamic>> _recent = [];
   Map<String, int> _playCounts = {};
   Map<String, int> _dailyPlays = {};
@@ -891,14 +961,31 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     'karaokeAmount': 0.8,
     'subBass': 0.0,
     'noiseGate': 0.0,
+    'denoise': 0.0,
     'crossfeed': 0.0,
     'nightMode': false,
     'skipSilence': false,
+    'crossfadeMs': 0,
+    'gapless': true,
+    'replayGain': false,
+    'replayGainAlbum': false,
+    'bassFrequency': 105.0,
+    'bassHarmonics': 0.0,
+    'balance': 0.0,
     'speed': 1.0,
     'lockPitch': true,
   };
 
   AppSettings get _settings => widget.settings.value;
+
+  /// Chosen layout: explicit phone/tablet choice, otherwise automatic.
+  /// Uses Android's own tablet rule (smallest width >= 600dp), which is
+  /// accurate for phones in landscape and for foldables too.
+  bool get _wideLayout {
+    if (_settings.deviceLayout == 1) return false;
+    if (_settings.deviceLayout == 2) return true;
+    return MediaQuery.sizeOf(context).shortestSide >= 600;
+  }
 
   /// Active performance profile: 0 saver, 1 balanced, 2 visual.
   /// Adaptive mode falls back to the saver profile on system power save or low battery.
@@ -1527,6 +1614,9 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
           accent: _settings.accent,
           tr: _t,
           art: _albumArt,
+          offsetMs: _settings.lyricsOffsetMs,
+          onOffsetChanged: (v) =>
+              _updateSettings(_settings.copyWith(lyricsOffsetMs: v)),
         ),
       ),
     );
@@ -2035,11 +2125,18 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     } catch (_) {}
   }
 
-  Future<void> _setSleepTimer(int minutes, {bool endOfTrack = false}) async {
+  Future<void> _setSleepTimer(
+    int minutes, {
+    bool endOfTrack = false,
+    int afterTracks = 0,
+    bool endOfAlbum = false,
+  }) async {
     try {
       await _playerChannel.invokeMethod('setSleepTimer', {
         'minutes': minutes,
         'endOfTrack': endOfTrack,
+        'afterTracks': afterTracks,
+        'endOfAlbum': endOfAlbum,
       });
       await _refreshState();
     } catch (_) {}
@@ -3078,6 +3175,18 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     return {};
   }
 
+  Map<String, String> _coverOverrideMap() {
+    try {
+      final decoded = jsonDecode(_settings.coverOverrides);
+      if (decoded is Map) {
+        return {
+          for (final entry in decoded.entries) '${entry.key}': '${entry.value}',
+        };
+      }
+    } catch (_) {}
+    return {};
+  }
+
   List<Track> _applyTagOverrides(List<Track> tracks) {
     final overrides = _tagOverrideMap();
     if (overrides.isEmpty) return tracks;
@@ -3123,7 +3232,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               ),
               const SizedBox(height: 8),
               Text(
-                _t('Changed inside A only; your audio files are not modified.'),
+                _t('Save keeps the change inside A; Save to library writes title, artist and album to the media database.'),
                 style: const TextStyle(fontSize: 11, color: Colors.white, height: 1.4),
               ),
             ],
@@ -3139,6 +3248,10 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
             onPressed: () => Navigator.pop(ctx, 'save'),
             child: Text(_t('Save')),
           ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, 'library'),
+            child: Text(_t('Save to library')),
+          ),
         ],
       ),
     );
@@ -3151,6 +3264,31 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     artist.dispose();
     album.dispose();
     if (result == null || !mounted) return;
+    if (result == 'library') {
+      try {
+        final outcome = await _settingsChannel.invokeMethod<String>(
+          'updateMediaTags',
+          {
+            'uri': track.uri,
+            'title': values['title'],
+            'artist': values['artist'],
+            'album': values['album'],
+          },
+        );
+        if (!mounted) return;
+        if (outcome == 'ok' || outcome == 'unchanged') {
+          final overrides = _tagOverrideMap()..remove(track.id);
+          _updateSettings(_settings.copyWith(tagOverrides: jsonEncode(overrides)));
+          await _loadLibrary(force: true);
+          _reportError(_t('Tags updated in the library'));
+        } else {
+          _reportError(_t('No changes were made.'));
+        }
+      } catch (_) {
+        _reportError(_t('Could not update tags.'));
+      }
+      return;
+    }
     final overrides = _tagOverrideMap();
     if (result == 'reset') {
       overrides.remove(track.id);
@@ -3168,6 +3306,127 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
       }
     }
     _updateSettings(_settings.copyWith(tagOverrides: jsonEncode(overrides)));
+  }
+
+  Future<void> _changeCover(Track track) async {
+    try {
+      final path = await _settingsChannel.invokeMethod<String>('pickCoverImage');
+      if (path == null || path.isEmpty || !mounted) return;
+      final covers = _coverOverrideMap();
+      covers['${track.albumId}'] = path;
+      _artCache.clear();
+      _updateSettings(_settings.copyWith(coverOverrides: jsonEncode(covers)));
+      setState(() {});
+      _reportError(_t('Cover updated'));
+    } catch (_) {}
+  }
+
+  Future<void> _trimExport(Track track) async {
+    final duration = track.durationMs > 0
+        ? track.durationMs
+        : (_state['durationMs'] as num?)?.toInt() ?? 0;
+    if (duration < 1000) {
+      _reportError(_t('Duration unknown for this track.'));
+      return;
+    }
+    var range = RangeValues(0, duration.toDouble());
+    var format = 'm4a';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialog) {
+          final start = range.start.round();
+          final end = range.end.round();
+          return AlertDialog(
+            backgroundColor: _panel,
+            title: Text(_t('Trim and export'), style: const TextStyle(fontSize: 16)),
+            content: SizedBox(
+              width: double.maxFinite,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${_time(start)} – ${_time(end)} · ${_time(end - start)}',
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  RangeSlider(
+                    values: range,
+                    min: 0,
+                    max: duration.toDouble(),
+                    onChanged: (v) => setDialog(() => range = v),
+                  ),
+                  Wrap(
+                    spacing: 6,
+                    children: [
+                      ChoiceChip(
+                        label: const Text('M4A'),
+                        selected: format == 'm4a',
+                        visualDensity: VisualDensity.compact,
+                        onSelected: (_) => setDialog(() => format = 'm4a'),
+                      ),
+                      ChoiceChip(
+                        label: const Text('WAV'),
+                        selected: format == 'wav',
+                        visualDensity: VisualDensity.compact,
+                        onSelected: (_) => setDialog(() => format = 'wav'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    _t('M4A keeps the original quality when the source is AAC; otherwise the clip is exported as WAV.'),
+                    style: const TextStyle(fontSize: 11, color: Colors.white, height: 1.4),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: Text(_t('Cancel'))),
+              TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text(_t('Export'))),
+            ],
+          );
+        },
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      final path = await _playerChannel.invokeMethod<String>('trimAudio', {
+        'uri': track.uri,
+        'startMs': range.start.round(),
+        'endMs': range.end.round(),
+        'format': format,
+      });
+      if (path == null || !mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: _panel,
+          title: Text(_t('Exported'), style: const TextStyle(fontSize: 16)),
+          content: SelectableText(path, style: const TextStyle(fontSize: 11)),
+          actions: [
+            TextButton(
+              onPressed: () {
+                Navigator.pop(ctx);
+                _playerChannel.invokeMethod('shareFile', path);
+              },
+              child: Text(_t('Share')),
+            ),
+            TextButton(onPressed: () => Navigator.pop(ctx), child: Text(_t('Close'))),
+          ],
+        ),
+      );
+    } catch (_) {
+      _reportError(_t('Could not export the clip.'));
+    }
+  }
+
+  Future<void> _removeCover(Track track) async {
+    final covers = _coverOverrideMap();
+    if (covers.remove('${track.albumId}') == null) return;
+    _artCache.clear();
+    _updateSettings(_settings.copyWith(coverOverrides: jsonEncode(covers)));
+    setState(() {});
   }
 
   List<Map<String, dynamic>> _playlistList() {
@@ -3473,16 +3732,33 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                             Navigator.pop(sheet);
                             _playTracksRaw(tracks);
                           },
-                          trailing: IconButton(
-                            icon: const Icon(Icons.close_rounded, size: 16),
-                            onPressed: () async {
-                              final ok = await _confirm(_t('Delete saved queue?'));
-                              if (!ok || !mounted) return;
-                              final list = _namedQueueList()
-                                ..removeWhere((q) => q['name'] == queue['name']);
-                              _saveNamedQueues(list);
+                          trailing: PopupMenuButton<String>(
+                            icon: const Icon(Icons.more_vert_rounded, size: 18),
+                            onSelected: (action) async {
+                              if (action == 'rename') {
+                                final name = await _askName(
+                                  _t('Rename'),
+                                  initial: '${queue['name']}',
+                                );
+                                if (name == null || !mounted) return;
+                                final list = _namedQueueList();
+                                final i = list.indexWhere((q) => q['name'] == queue['name']);
+                                if (i < 0) return;
+                                list[i] = {'name': name, 'tracks': list[i]['tracks']};
+                                _saveNamedQueues(list);
+                              } else {
+                                final ok = await _confirm(_t('Delete saved queue?'));
+                                if (!ok || !mounted) return;
+                                final list = _namedQueueList()
+                                  ..removeWhere((q) => q['name'] == queue['name']);
+                                _saveNamedQueues(list);
+                              }
                               setSheet(() {});
                             },
+                            itemBuilder: (_) => [
+                              PopupMenuItem(value: 'rename', child: Text(_t('Rename'))),
+                              PopupMenuItem(value: 'delete', child: Text(_t('Delete'))),
+                            ],
                           ),
                         ),
                     ],
@@ -3509,9 +3785,10 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
           final list = _playlistList();
           final index = list.indexWhere((p) => p['name'] == name);
           if (index < 0) return const SizedBox.shrink();
-          final playlist = list[index];
-          final tracks = _playlistTracks(playlist);
-          final missing = (playlist['ids'] as List).length - tracks.length;
+          final ids = List<String>.from(list[index]['ids'] as List);
+          final byId = {for (final t in _tracks) t.id: t};
+          final playable = [for (final id in ids) if (byId[id] != null) byId[id]!];
+          final missing = ids.length - playable.length;
           return SizedBox(
             height: MediaQuery.of(context).size.height * 0.7,
             child: Column(
@@ -3531,18 +3808,32 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                               overflow: TextOverflow.ellipsis,
                             ),
                             Text(
-                              '${tracks.length} ${_t('tracks')}'
+                              '${ids.length} ${_t('tracks')}'
                               '${missing > 0 ? ' · $missing ${_t('missing')}' : ''}',
                               style: const TextStyle(fontSize: 11, color: Colors.white),
                             ),
                           ],
                         ),
                       ),
-                      if (tracks.isNotEmpty)
+                      IconButton(
+                        tooltip: _t('Export M3U'),
+                        onPressed: playable.isEmpty
+                            ? null
+                            : () async {
+                                try {
+                                  await _settingsChannel.invokeMethod(
+                                    'shareText',
+                                    _m3uText(playable),
+                                  );
+                                } catch (_) {}
+                              },
+                        icon: const Icon(Icons.ios_share_rounded, size: 18),
+                      ),
+                      if (playable.isNotEmpty)
                         TextButton.icon(
                           onPressed: () {
                             Navigator.pop(sheet);
-                            _playTracks(tracks, 0);
+                            _playTracks(playable, 0);
                           },
                           icon: const Icon(Icons.play_arrow_rounded, size: 18),
                           label: Text(_t('Play all')),
@@ -3551,46 +3842,73 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                   ),
                 ),
                 Expanded(
-                  child: tracks.isEmpty
+                  child: ids.isEmpty
                       ? Center(
                           child: Text(
                             _t('Playlist is empty or its tracks are gone.'),
                             style: const TextStyle(color: Colors.white),
                           ),
                         )
-                      : ListView.builder(
+                      : ReorderableListView.builder(
+                          buildDefaultDragHandles: false,
                           padding: const EdgeInsets.only(bottom: 20),
-                          itemCount: tracks.length,
+                          itemCount: ids.length,
+                          onReorderItem: (from, to) {
+                            final updated = _playlistList();
+                            final j = updated.indexWhere((p) => p['name'] == name);
+                            if (j < 0) return;
+                            final next = List<String>.from(updated[j]['ids'] as List);
+                            if (to > from) to -= 1;
+                            final item = next.removeAt(from);
+                            next.insert(to.clamp(0, next.length), item);
+                            updated[j] = {'name': name, 'ids': next};
+                            _savePlaylists(updated);
+                            setSheet(() {});
+                          },
                           itemBuilder: (_, i) {
-                            final track = tracks[i];
+                            final id = ids[i];
+                            final track = byId[id];
                             return ListTile(
+                              key: ValueKey(id),
                               dense: true,
-                              leading: _Artwork(albumId: track.albumId, size: 36, art: _albumArt),
+                              leading: ReorderableDragStartListener(
+                                index: i,
+                                child: const Icon(
+                                  Icons.drag_handle_rounded,
+                                  color: Colors.white,
+                                  size: 20,
+                                ),
+                              ),
                               title: Text(
-                                track.title,
+                                track?.title ?? _t('Missing track'),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontSize: 13),
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  color: track == null ? Colors.white54 : Colors.white,
+                                ),
                               ),
                               subtitle: Text(
-                                track.artist,
+                                track?.artist ?? id,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(fontSize: 11),
                               ),
-                              onTap: () {
-                                Navigator.pop(sheet);
-                                _playTracks(tracks, i);
-                              },
+                              onTap: track == null
+                                  ? null
+                                  : () {
+                                      Navigator.pop(sheet);
+                                      _playTracks(playable, playable.indexOf(track));
+                                    },
                               trailing: IconButton(
                                 icon: const Icon(Icons.remove_circle_outline_rounded, size: 18),
                                 onPressed: () {
                                   final updated = _playlistList();
                                   final j = updated.indexWhere((p) => p['name'] == name);
                                   if (j < 0) return;
-                                  final ids = List<String>.from(updated[j]['ids'] as List)
-                                    ..remove(track.id);
-                                  updated[j] = {'name': name, 'ids': ids};
+                                  final next = List<String>.from(updated[j]['ids'] as List)
+                                    ..remove(id);
+                                  updated[j] = {'name': name, 'ids': next};
                                   _savePlaylists(updated);
                                   setSheet(() {});
                                 },
@@ -3603,6 +3921,61 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
             ),
           );
         },
+      ),
+    );
+  }
+
+  String _size(int bytes) {
+    if (bytes >= 1024 * 1024) return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+    if (bytes >= 1024) return '${(bytes / 1024).round()} KB';
+    return '$bytes B';
+  }
+
+  Future<void> _manageCaches() async {
+    Map<String, dynamic> info = {};
+    try {
+      info = await _settingsChannel.invokeMapMethod<String, dynamic>('getCacheInfo') ?? {};
+    } catch (_) {}
+    if (!mounted) return;
+    final lyricsBytes = (info['lyricsBytes'] as num?)?.toInt() ?? 0;
+    final lyricsCount = (info['lyricsCount'] as num?)?.toInt() ?? 0;
+    final libraryBytes = (info['libraryBytes'] as num?)?.toInt() ?? 0;
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: _panel,
+      showDragHandle: true,
+      builder: (sheet) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.cleaning_services_outlined),
+              title: Text(_t('Storage & cache')),
+              subtitle: Text(
+                '${_t('Lyrics')}: $lyricsCount · ${_size(lyricsBytes)}\n'
+                '${_t('Library cache')}: ${_size(libraryBytes)}',
+                style: const TextStyle(fontSize: 11),
+              ),
+            ),
+            ListTile(
+              leading: const Icon(Icons.delete_sweep_outlined),
+              title: Text(_t('Clear caches')),
+              subtitle: Text(
+                _t('Lyrics and library cache are rebuilt automatically.'),
+                style: const TextStyle(fontSize: 11),
+              ),
+              onTap: () async {
+                try {
+                  await _settingsChannel.invokeMethod('clearCaches');
+                } catch (_) {}
+                if (sheet.mounted) Navigator.pop(sheet);
+                await _loadLibrary(force: true);
+                if (mounted) _reportError(_t('Caches cleared.'));
+              },
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
       ),
     );
   }
@@ -3644,8 +4017,111 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     }
   }
 
+  // -- CUE albums ---------------------------------------------------------
+
+  List<Map<String, dynamic>> _cueAlbumList() {
+    try {
+      final decoded = jsonDecode(_settings.cueAlbums);
+      if (decoded is List) {
+        return [
+          for (final row in decoded.whereType<Map>()) Map<String, dynamic>.from(row),
+        ];
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  void _saveCueAlbums(List<Map<String, dynamic>> list) =>
+      _updateSettings(_settings.copyWith(cueAlbums: jsonEncode(list)));
+
+  Track _cueTrack(Track base, Map<String, dynamic> album, Map<String, dynamic> entry) {
+    final start = (entry['startMs'] as num?)?.toInt() ?? 0;
+    final end = (entry['endMs'] as num?)?.toInt() ?? -1;
+    final duration = end > start
+        ? end - start
+        : (base.durationMs > start ? base.durationMs - start : 0);
+    final title = '${entry['title'] ?? ''}'.trim();
+    final performer = '${entry['performer'] ?? ''}'.trim();
+    return Track(
+      id: '${base.id}#cue=${entry['number'] ?? start}',
+      title: title.isEmpty ? base.title : title,
+      artist: performer.isEmpty ? base.artist : performer,
+      uri: base.uri,
+      durationMs: duration,
+      album: '${album['name'] ?? base.album}',
+      albumId: base.albumId,
+      mimeType: base.mimeType,
+      bitrateBps: base.bitrateBps,
+      dateAdded: base.dateAdded,
+      folder: base.folder,
+      year: base.year,
+      fileName: base.fileName,
+      cueStartMs: start,
+      cueEndMs: end,
+    );
+  }
+
+  /// Imports .cue sheets picked by the user and matches each FILE entry to a
+  /// library track by file name.
+  Future<void> _importCue() async {
+    List<dynamic> rows = [];
+    try {
+      rows = await _settingsChannel.invokeMethod<List<dynamic>>('pickCueFiles') ?? [];
+    } catch (_) {}
+    if (rows.isEmpty || !mounted) return;
+    final byFileName = <String, Track>{};
+    for (final track in _tracks) {
+      final name = track.fileName.trim().toLowerCase();
+      if (name.isEmpty) continue;
+      byFileName.putIfAbsent(name, () => track);
+      final base = name.contains('.') ? name.substring(0, name.lastIndexOf('.')) : name;
+      byFileName.putIfAbsent(base, () => track);
+    }
+    final albums = _cueAlbumList();
+    var matched = 0;
+    for (final row in rows.whereType<Map>()) {
+      final text = '${row['text'] ?? ''}';
+      if (text.trim().isEmpty) continue;
+      for (final sheet in parseCue(text)) {
+        final file = sheet.fileName.split(RegExp(r'[\\/]')).last.toLowerCase();
+        final base = byFileName[file] ??
+            byFileName[file.contains('.') ? file.substring(0, file.lastIndexOf('.')) : file];
+        if (base == null) continue;
+        final name = sheet.album.trim().isEmpty
+            ? (base.album.trim().isEmpty ? base.title : base.album)
+            : sheet.album;
+        albums.removeWhere(
+          (album) => '${album['baseId']}' == base.id && '${album['fileName']}' == file,
+        );
+        albums.add({
+          'name': name,
+          'performer': sheet.performer,
+          'baseId': base.id,
+          'fileName': file,
+          'tracks': [
+            for (final track in sheet.tracks)
+              {
+                'number': track.number,
+                'title': track.title,
+                'performer': track.performer,
+                'startMs': track.startMs,
+                'endMs': track.endMs,
+              },
+          ],
+        });
+        matched++;
+      }
+    }
+    if (matched == 0) {
+      _reportError(_t('No CUE album matched your library files.'));
+      return;
+    }
+    _saveCueAlbums(albums);
+    _reportError('${_t('Imported')} $matched · ${albums.length}');
+  }
+
   Future<void> _openBrowse() async {
-    var mode = 0; // 0 folders, 1 years, 2 genres
+    var mode = 0; // 0 folders, 1 years, 2 genres, 3 albums, 4 artists, 5 CUE
     final genres = await _loadGenres();
     if (!mounted) return;
     // MediaStore ids are the last segment of every track URI.
@@ -3661,6 +4137,26 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
       ];
       if (tracks.isNotEmpty) genreGroups['${genre['name']}'] = tracks;
     }
+    // Albums keep tracks together by MediaStore album id (name otherwise).
+    final albumGroups = <String, List<Track>>{};
+    for (final t in _tracks) {
+      final key = t.albumId > 0
+          ? 'id:${t.albumId}'
+          : 'name:${t.album.trim().isEmpty ? '?' : t.album.toLowerCase()}';
+      albumGroups.putIfAbsent(key, () => []).add(t);
+    }
+    final albums = albumGroups.values.toList()
+      ..sort((a, b) {
+        final an = a.first.album.trim().isEmpty ? '?' : a.first.album.toLowerCase();
+        final bn = b.first.album.trim().isEmpty ? '?' : b.first.album.toLowerCase();
+        return an.compareTo(bn);
+      });
+    final artistGroups = <String, List<Track>>{};
+    for (final t in _tracks) {
+      artistGroups.putIfAbsent(t.artist.trim(), () => []).add(t);
+    }
+    final artists = artistGroups.entries.toList()
+      ..sort((a, b) => a.key.toLowerCase().compareTo(b.key.toLowerCase()));
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -3677,7 +4173,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
             }
           } else if (mode == 2) {
             groups.addAll(genreGroups);
-          } else {
+          } else if (mode == 0) {
             for (final t in _tracks) {
               final folder = t.folder.trim().isEmpty ? _t('Unknown folder') : t.folder;
               groups.putIfAbsent(folder, () => []).add(t);
@@ -3687,6 +4183,193 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
             ..sort((a, b) => mode == 1
                 ? b.key.compareTo(a.key)
                 : a.key.toLowerCase().compareTo(b.key.toLowerCase()));
+          Widget emptyState() => Center(
+            child: Text(
+              _t('Nothing here yet.'),
+              style: const TextStyle(color: Colors.white),
+            ),
+          );
+          Widget albumGrid() => albums.isEmpty
+              ? emptyState()
+              : GridView.builder(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: MediaQuery.sizeOf(context).width >= 600 ? 5 : 3,
+                    mainAxisSpacing: 12,
+                    crossAxisSpacing: 12,
+                    childAspectRatio: 0.75,
+                  ),
+                  itemCount: albums.length,
+                  itemBuilder: (_, i) {
+                    final tracks = albums[i];
+                    final first = tracks.first;
+                    final name = first.album.trim().isEmpty ? _t('Unknown album') : first.album;
+                    return InkWell(
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: () {
+                        Navigator.pop(sheet);
+                        _openSmartList(name, tracks);
+                      },
+                      onLongPress: () {
+                        Navigator.pop(sheet);
+                        _playTracks(tracks, 0);
+                      },
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: LayoutBuilder(
+                              builder: (context, constraints) {
+                                final size = min(constraints.maxWidth, constraints.maxHeight);
+                                return Align(
+                                  alignment: AlignmentDirectional.centerStart,
+                                  child: _Artwork(albumId: first.albumId, size: size, art: _albumArt),
+                                );
+                              },
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                          ),
+                          Text(
+                            '${tracks.length} ${_t('tracks')}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 10, color: Colors.white),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                );
+          Widget artistList() => artists.isEmpty
+              ? emptyState()
+              : ListView.builder(
+                  padding: const EdgeInsets.only(bottom: 20),
+                  itemCount: artists.length,
+                  itemBuilder: (_, i) {
+                    final entry = artists[i];
+                    final name = entry.key.trim().isEmpty ? _t('Unknown artist') : entry.key;
+                    final albumCount = {
+                      for (final t in entry.value)
+                        t.albumId > 0 ? 'id:${t.albumId}' : 'name:${t.album}',
+                    }.length;
+                    return ListTile(
+                      dense: true,
+                      leading: CircleAvatar(
+                        radius: 15,
+                        backgroundColor: _settings.accent.withValues(alpha: .16),
+                        child: Text(
+                          name.substring(0, 1).toUpperCase(),
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: _settings.accent,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      subtitle: Text(
+                        '${entry.value.length} ${_t('tracks')} · $albumCount ${_t('Albums')}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 11),
+                      ),
+                      onTap: () {
+                        Navigator.pop(sheet);
+                        _openSmartList(name, entry.value);
+                      },
+                      trailing: IconButton(
+                        icon: const Icon(Icons.play_arrow_rounded),
+                        onPressed: () {
+                          Navigator.pop(sheet);
+                          _playTracks(entry.value, 0);
+                        },
+                      ),
+                    );
+                  },
+                );
+          Widget cueList() {
+            final cueAlbums = _cueAlbumList();
+            final byTrackId = {for (final t in _tracks) t.id: t};
+            return cueAlbums.isEmpty
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 32),
+                      child: Text(
+                        _t('No CUE albums yet. Import a .cue file next to its audio file.'),
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: Colors.white, fontSize: 12),
+                      ),
+                    ),
+                  )
+                : ListView.builder(
+                    padding: const EdgeInsets.only(bottom: 20),
+                    itemCount: cueAlbums.length,
+                    itemBuilder: (_, i) {
+                      final album = cueAlbums[i];
+                      final base = byTrackId['${album['baseId']}'];
+                      final tracks = base == null
+                          ? <Track>[]
+                          : [
+                              for (final entry in (album['tracks'] as List? ?? const []))
+                                if (entry is Map)
+                                  _cueTrack(base, album, Map<String, dynamic>.from(entry)),
+                            ];
+                      final performer = '${album['performer'] ?? ''}'.trim();
+                      return ListTile(
+                        dense: true,
+                        leading: base == null
+                            ? const Icon(Icons.error_outline_rounded)
+                            : _Artwork(albumId: base.albumId, size: 36, art: _albumArt),
+                        title: Text(
+                          '${album['name'] ?? ''}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        subtitle: Text(
+                          '${performer.isEmpty ? '' : '$performer · '}'
+                          '${tracks.length} ${_t('tracks')}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 11),
+                        ),
+                        onTap: tracks.isEmpty
+                            ? null
+                            : () {
+                                Navigator.pop(sheet);
+                                _openSmartList('${album['name']}', tracks);
+                              },
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              icon: const Icon(Icons.play_arrow_rounded),
+                              onPressed: tracks.isEmpty
+                                  ? null
+                                  : () {
+                                      Navigator.pop(sheet);
+                                      _playTracks(tracks, 0);
+                                    },
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.close_rounded, size: 16),
+                              onPressed: () {
+                                final list = _cueAlbumList()..removeAt(i);
+                                _saveCueAlbums(list);
+                                setSheet(() {});
+                              },
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  );
+          }
           return SizedBox(
             height: MediaQuery.of(context).size.height * 0.7,
             child: Column(
@@ -3701,6 +4384,15 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                           style: const TextStyle(fontWeight: FontWeight.w800, letterSpacing: 1.2),
                         ),
                       ),
+                      if (mode == 5)
+                        IconButton(
+                          tooltip: _t('Import CUE'),
+                          onPressed: () async {
+                            await _importCue();
+                            if (mounted) setSheet(() {});
+                          },
+                          icon: const Icon(Icons.playlist_add_rounded, size: 20),
+                        ),
                     ],
                   ),
                 ),
@@ -3712,6 +4404,9 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                       ButtonSegment(value: 0, label: Text(_t('Folders'))),
                       ButtonSegment(value: 1, label: Text(_t('Years'))),
                       ButtonSegment(value: 2, label: Text(_t('Genres'))),
+                      ButtonSegment(value: 3, label: Text(_t('Albums'))),
+                      ButtonSegment(value: 4, label: Text(_t('Artists'))),
+                      ButtonSegment(value: 5, label: Text(_t('CUE'))),
                     ],
                     selected: {mode},
                     style: SegmentedButton.styleFrom(
@@ -3723,7 +4418,13 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                 ),
                 const SizedBox(height: 4),
                 Expanded(
-                  child: entries.isEmpty
+                  child: mode == 5
+                      ? cueList()
+                      : mode == 3
+                      ? albumGrid()
+                      : mode == 4
+                      ? artistList()
+                      : entries.isEmpty
                       ? Center(
                           child: Text(
                             _t('Nothing here yet.'),
@@ -4053,12 +4754,18 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
   }
 
   Future<Uint8List?> _albumArt(int albumId) {
-    final key = '$albumId';
+    final override = _coverOverrideMap()['$albumId'];
+    final key = '$albumId:${override ?? ''}';
     final existing = _artCache[key];
     if (existing != null) return existing;
     if (_artCache.length > 80) _artCache.clear();
     final future = () async {
       if (albumId <= 0) return null;
+      if (override != null) {
+        try {
+          return await File(override).readAsBytes();
+        } catch (_) {}
+      }
       try {
         return await _playerChannel.invokeMethod<Uint8List>(
           'getAlbumArt',
@@ -4102,12 +4809,81 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
 
   Set<String> get _recentIds => _recent.map((e) => '${e['id']}').toSet();
 
+  int get _advActive =>
+      (_advDuration > 0 ? 1 : 0) +
+      (_advFormat.isNotEmpty ? 1 : 0) +
+      (_advBitrate > 0 ? 1 : 0) +
+      (_advYear > 0 ? 1 : 0);
+
+  static String _formatLabel(String mime) {
+    final m = mime.toLowerCase();
+    if (m.contains('mpeg') || m.contains('mp3')) return 'MP3';
+    if (m.contains('flac')) return 'FLAC';
+    if (m.contains('opus')) return 'Opus';
+    if (m.contains('ogg') || m.contains('vorbis')) return 'OGG';
+    if (m.contains('wav')) return 'WAV';
+    if (m.contains('aac') || m.contains('mp4a') || m.contains('m4a')) return 'AAC';
+    if (m.isEmpty) return 'Other';
+    return 'Other';
+  }
+
+  bool _matchesAdvanced(Track t) {
+    final ms = t.durationMs;
+    switch (_advDuration) {
+      case 1:
+        if (ms >= 120000) return false;
+        break;
+      case 2:
+        if (ms < 120000 || ms >= 300000) return false;
+        break;
+      case 3:
+        if (ms < 300000 || ms >= 600000) return false;
+        break;
+      case 4:
+        if (ms < 600000) return false;
+        break;
+    }
+    if (_advFormat.isNotEmpty && _formatLabel(t.mimeType) != _advFormat) return false;
+    final bps = t.bitrateBps;
+    switch (_advBitrate) {
+      case 1:
+        if (bps >= 128000) return false;
+        break;
+      case 2:
+        if (bps < 128000 || bps >= 256000) return false;
+        break;
+      case 3:
+        if (bps < 256000 || bps >= 320000) return false;
+        break;
+      case 4:
+        if (bps < 320000) return false;
+        break;
+    }
+    final year = t.year;
+    switch (_advYear) {
+      case 1:
+        if (year == 0 || year >= 1990) return false;
+        break;
+      case 2:
+        if (year < 1990 || year >= 2010) return false;
+        break;
+      case 3:
+        if (year < 2010 || year >= 2020) return false;
+        break;
+      case 4:
+        if (year < 2020) return false;
+        break;
+    }
+    return true;
+  }
+
   List<Track> get _visible {
     final q = _search.text.trim().toLowerCase();
     final list = _tracks.where((t) {
       if (_filter == 1 && !_favorites.contains(t.id)) return false;
       if (_filter == 2 && !_recentIds.contains(t.id)) return false;
       if (_filter == 3 && (_playCounts[t.id] ?? 0) == 0) return false;
+      if (!_matchesAdvanced(t)) return false;
       if (q.isEmpty) return true;
       return t.title.toLowerCase().contains(q) ||
           t.artist.toLowerCase().contains(q) ||
@@ -4135,13 +4911,137 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
       case 4:
         list.sort((a, b) => b.dateAdded.compareTo(a.dateAdded));
         break;
+      case 5:
+        final ratings = _ratingMap();
+        list.sort((a, b) => (ratings[b.id] ?? 0).compareTo(ratings[a.id] ?? 0));
+        break;
+      case 6:
+        list.sort((a, b) => (_playCounts[b.id] ?? 0).compareTo(_playCounts[a.id] ?? 0));
+        break;
+      case 7:
+        final order = {for (var i = 0; i < _recent.length; i++) '${_recent[i]['id']}': i};
+        list.sort((a, b) => (order[a.id] ?? 1 << 30).compareTo(order[b.id] ?? 1 << 30));
+        break;
       default:
         list.sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
     }
     return list;
   }
 
-  static const _sortNames = ['Title', 'Artist', 'Album', 'Longest', 'Newest'];
+  Future<void> _openAdvancedSearch() async {
+    var duration = _advDuration;
+    var format = _advFormat;
+    var bitrate = _advBitrate;
+    var year = _advYear;
+    final formats = <String>{for (final t in _tracks) _formatLabel(t.mimeType)}.toList()..sort();
+    final applied = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: _panel,
+      showDragHandle: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) {
+          Widget group(String title, List<Widget> chips) => Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Colors.white),
+                ),
+                const SizedBox(height: 5),
+                Wrap(spacing: 6, runSpacing: 6, children: chips),
+              ],
+            ),
+          );
+          Widget chip(String label, bool selected, VoidCallback onTap) => ChoiceChip(
+            label: Text(label),
+            selected: selected,
+            selectedColor: _settings.accent.withValues(alpha: .25),
+            visualDensity: VisualDensity.compact,
+            onSelected: (_) => onTap(),
+          );
+          void clearAll() => setSheet(() {
+            duration = 0;
+            format = '';
+            bitrate = 0;
+            year = 0;
+          });
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      _t('Advanced search'),
+                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                    ),
+                    Text(
+                      _t('Narrows the track list below.'),
+                      style: const TextStyle(fontSize: 11, color: Colors.white),
+                    ),
+                    const SizedBox(height: 12),
+                    group(_t('Duration'), [
+                      chip(_t('Any'), duration == 0, () => setSheet(() => duration = 0)),
+                      chip(_t('Under 2 min'), duration == 1, () => setSheet(() => duration = 1)),
+                      chip('2–5 ${_t('min')}', duration == 2, () => setSheet(() => duration = 2)),
+                      chip('5–10 ${_t('min')}', duration == 3, () => setSheet(() => duration = 3)),
+                      chip('${_t('Over')} 10 ${_t('min')}', duration == 4, () => setSheet(() => duration = 4)),
+                    ]),
+                    group(_t('Format'), [
+                      chip(_t('Any'), format.isEmpty, () => setSheet(() => format = '')),
+                      for (final f in formats)
+                        chip(f, format == f, () => setSheet(() => format = f)),
+                    ]),
+                    group(_t('Bitrate'), [
+                      chip(_t('Any'), bitrate == 0, () => setSheet(() => bitrate = 0)),
+                      chip('< 128 kbps', bitrate == 1, () => setSheet(() => bitrate = 1)),
+                      chip('128–256 kbps', bitrate == 2, () => setSheet(() => bitrate = 2)),
+                      chip('256–320 kbps', bitrate == 3, () => setSheet(() => bitrate = 3)),
+                      chip('> 320 kbps', bitrate == 4, () => setSheet(() => bitrate = 4)),
+                    ]),
+                    group(_t('Year'), [
+                      chip(_t('Any'), year == 0, () => setSheet(() => year = 0)),
+                      chip('${_t('Before')} 1990', year == 1, () => setSheet(() => year = 1)),
+                      chip('1990–2009', year == 2, () => setSheet(() => year = 2)),
+                      chip('2010–2019', year == 3, () => setSheet(() => year = 3)),
+                      chip('2020+', year == 4, () => setSheet(() => year = 4)),
+                    ]),
+                    Row(
+                      children: [
+                        TextButton(
+                          onPressed: clearAll,
+                          child: Text(_t('Clear filters')),
+                        ),
+                        const Spacer(),
+                        FilledButton(
+                          onPressed: () => Navigator.pop(ctx, true),
+                          child: Text(_t('Apply')),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    if (applied != true || !mounted) return;
+    setState(() {
+      _advDuration = duration;
+      _advFormat = format;
+      _advBitrate = bitrate;
+      _advYear = year;
+    });
+  }
+
+  static const _sortNames = ['Title', 'Artist', 'Album', 'Longest', 'Newest', 'Rating', 'Most played', 'Recent first'];
   // Verified public streams (tap to play; no FM frequencies involved).
   static const _radioPresets = <String, String>{
     'القرآن - الشارقة': 'https://l3.itworkscdn.net/smcquranlive/quranradiolive/icecast.audio',
@@ -4206,7 +5106,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                 // Only the visible tab is built: less RAM and no offstage
                 // rebuilds on every player tick.
                 child: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 260),
+                  duration: const Duration(milliseconds: 300),
                   switchInCurve: Curves.easeOutCubic,
                   switchOutCurve: Curves.easeInCubic,
                   transitionBuilder: (child, animation) => FadeTransition(
@@ -4215,7 +5115,9 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                       position: Tween<Offset>(
                         begin: const Offset(0, .035),
                         end: Offset.zero,
-                      ).animate(animation),
+                      ).animate(
+                        CurvedAnimation(parent: animation, curve: Curves.easeOutCubic),
+                      ),
                       child: child,
                     ),
                   ),
@@ -4241,13 +5143,17 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
           ),
           ),
         ),
-        bottomNavigationBar: (_focusMode || (_tvOverride ?? _isTv) || MediaQuery.sizeOf(context).width >= 720) ? null : NavigationBar(
+        bottomNavigationBar: (_focusMode || (_tvOverride ?? _isTv) || _wideLayout) ? null : NavigationBar(
           height: 66,
           backgroundColor: Colors.black,
           indicatorColor: accent.withValues(alpha: .16),
           selectedIndex: _tab,
           onDestinationSelected: (i) {
             HapticFeedback.selectionClick();
+            if (i == 4) {
+              _openOnlineSearch();
+              return;
+            }
             setState(() => _tab = i);
             if (i == 2) { _refreshDsp(); _detectOutput(); }
           },
@@ -4272,6 +5178,10 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               selectedIcon: const Icon(Icons.tune),
               label: _t('Settings'),
             ),
+            NavigationDestination(
+              icon: const Icon(Icons.travel_explore_rounded),
+              label: _t('Online'),
+            ),
           ],
         ),
       ),
@@ -4283,7 +5193,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
   Widget _withTvShell(Widget content) {
     if (_focusMode) return content;
     // Wide screens (tablets) get the same side rail as TV, keeping the list clear.
-    final isTv = (_tvOverride ?? _isTv) || MediaQuery.sizeOf(context).width >= 720;
+    final isTv = (_tvOverride ?? _isTv) || _wideLayout;
     if (!isTv) return content;
     final accent = _settings.accent;
     return Shortcuts(
@@ -4338,6 +5248,10 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                 ),
                 onDestinationSelected: (i) {
                   HapticFeedback.selectionClick();
+                  if (i == 4) {
+                    _openOnlineSearch();
+                    return;
+                  }
                   setState(() => _tab = i);
                   if (i == 2) { _refreshDsp(); _detectOutput(); }
                 },
@@ -4362,6 +5276,10 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                     selectedIcon: const Icon(Icons.tune),
                     label: Text(_t('Settings')),
                   ),
+                  NavigationRailDestination(
+                    icon: const Icon(Icons.travel_explore_rounded),
+                    label: Text(_t('Online')),
+                  ),
                 ],
               ),
               const VerticalDivider(width: 1, color: Colors.white12),
@@ -4385,7 +5303,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
   Widget _libraryView() {
     final accent = _settings.accent;
     final list = _visible;
-    final wide = MediaQuery.sizeOf(context).width >= 720;
+    final wide = _wideLayout;
     final smartLists = _smartPlaylists();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -4473,29 +5391,51 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
-          child: TextField(
-            controller: _search,
-            onChanged: (_) => setState(() {}),
-            decoration: InputDecoration(
-              prefixIcon: const Icon(Icons.search, color: Colors.white),
-              suffixIcon: _search.text.isEmpty
-                  ? null
-                  : IconButton(
-                      icon: const Icon(Icons.close, size: 18),
-                      onPressed: () {
-                        _search.clear();
-                        setState(() {});
-                      },
+          child: Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _search,
+                  onChanged: (_) => setState(() {}),
+                  decoration: InputDecoration(
+                    prefixIcon: const Icon(Icons.search, color: Colors.white),
+                    suffixIcon: _search.text.isEmpty
+                        ? null
+                        : IconButton(
+                            icon: const Icon(Icons.close, size: 18),
+                            onPressed: () {
+                              _search.clear();
+                              setState(() {});
+                            },
+                          ),
+                    hintText: _t('Search tracks, artists, albums'),
+                    filled: true,
+                    fillColor: _panel,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: BorderSide.none,
                     ),
-              hintText: _t('Search tracks, artists, albums'),
-              filled: true,
-              fillColor: _panel,
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
-                borderSide: BorderSide.none,
+                    contentPadding: EdgeInsets.zero,
+                  ),
+                ),
               ),
-              contentPadding: EdgeInsets.zero,
-            ),
+              const SizedBox(width: 6),
+              IconButton(
+                tooltip: _t('Advanced search'),
+                onPressed: _openAdvancedSearch,
+                icon: Badge(
+                  isLabelVisible: _advActive > 0,
+                  label: Text('$_advActive'),
+                  backgroundColor: accent,
+                  textColor: Colors.black,
+                  child: Icon(
+                    Icons.tune_rounded,
+                    size: 20,
+                    color: _advActive > 0 ? accent : Colors.white,
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
         if (!_focusMode)
@@ -4503,6 +5443,8 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
             child: _dashboard(compact: !wide),
           ),
+        if (!_focusMode && _settings.libraryTools && _search.text.trim().isEmpty && _filter == 0)
+          _continueShelf(),
         if (!_focusMode)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
@@ -4564,26 +5506,28 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                         visualDensity: VisualDensity.compact,
                       ),
                       const SizedBox(width: 6),
-                      ActionChip(
-                        avatar: Icon(Icons.queue_music_rounded, size: 15, color: accent),
-                        label: Text(_t('Playlists')),
-                        onPressed: _openPlaylists,
-                        visualDensity: VisualDensity.compact,
-                      ),
-                      const SizedBox(width: 6),
-                      ActionChip(
-                        avatar: Icon(Icons.folder_open_rounded, size: 15, color: accent),
-                        label: Text(_t('Browse')),
-                        onPressed: _openBrowse,
-                        visualDensity: VisualDensity.compact,
-                      ),
-                      const SizedBox(width: 6),
-                      ActionChip(
-                        avatar: Icon(Icons.insights_rounded, size: 15, color: accent),
-                        label: Text(_t('Recap')),
-                        onPressed: _openRecap,
-                        visualDensity: VisualDensity.compact,
-                      ),
+                      if (_settings.libraryTools) ...[
+                        ActionChip(
+                          avatar: Icon(Icons.queue_music_rounded, size: 15, color: accent),
+                          label: Text(_t('Playlists')),
+                          onPressed: _openPlaylists,
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        const SizedBox(width: 6),
+                        ActionChip(
+                          avatar: Icon(Icons.folder_open_rounded, size: 15, color: accent),
+                          label: Text(_t('Browse')),
+                          onPressed: _openBrowse,
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        const SizedBox(width: 6),
+                        ActionChip(
+                          avatar: Icon(Icons.insights_rounded, size: 15, color: accent),
+                          label: Text(_t('Recap')),
+                          onPressed: _openRecap,
+                          visualDensity: VisualDensity.compact,
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -4629,11 +5573,17 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                           onPressed: () => _loadLibrary(force: true),
                           child: Text(_t('Rescan library')),
                         )
-                      : (_search.text.isNotEmpty || _filter != 0)
+                      : (_search.text.isNotEmpty || _filter != 0 || _advActive > 0)
                       ? TextButton(
                           onPressed: () {
                             _search.clear();
-                            setState(() => _filter = 0);
+                            setState(() {
+                              _filter = 0;
+                              _advDuration = 0;
+                              _advFormat = '';
+                              _advBitrate = 0;
+                              _advYear = 0;
+                            });
                           },
                           child: Text(_t('Clear filters')),
                         )
@@ -4811,6 +5761,145 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
           ],
         ],
       ),
+    );
+  }
+
+  List<Track> get _continueTracks {
+    final byId = {for (final t in _tracks) t.id: t};
+    final seen = <String>{};
+    final list = <Track>[];
+    for (final row in _recent) {
+      final id = '${row['id'] ?? ''}';
+      if (id.isEmpty || !seen.add(id)) continue;
+      final track = byId[id];
+      if (track == null) continue;
+      list.add(track);
+      if (list.length >= 10) break;
+    }
+    return list;
+  }
+
+  Future<void> _resumeFrom(List<Track> shelf, int index) async {
+    if (index < 0 || index >= shelf.length) return;
+    final track = shelf[index];
+    await _playTracks(shelf, index);
+    final saved = _bookMap()[track.id] ?? 0;
+    if (saved > 5000) {
+      try {
+        await _playerChannel.invokeMethod('seekTo', saved);
+        await _refreshState();
+      } catch (_) {}
+    }
+  }
+
+  Widget _continueShelf() {
+    final shelf = _continueTracks;
+    if (shelf.isEmpty) return const SizedBox.shrink();
+    final positions = _bookMap();
+    final currentId = '${_state['trackId'] ?? ''}';
+    final accent = _settings.accent;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 2, 20, 6),
+          child: Text(
+            _t('CONTINUE LISTENING'),
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 2,
+            ),
+          ),
+        ),
+        SizedBox(
+          height: 84,
+          child: ListView.builder(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            itemCount: shelf.length,
+            itemBuilder: (_, i) {
+              final track = shelf[i];
+              final saved = positions[track.id] ?? 0;
+              final progress = track.durationMs > 0 ? (saved / track.durationMs).clamp(0.0, 1.0) : 0.0;
+              return Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () => _resumeFrom(shelf, i),
+                  child: Container(
+                    width: 210,
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: _panel,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: track.id == currentId
+                            ? accent.withValues(alpha: .6)
+                            : Colors.white10,
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        _Artwork(
+                          albumId: track.albumId,
+                          size: 56,
+                          art: _albumArt,
+                          active: track.id == currentId,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                track.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                              ),
+                              Text(
+                                track.artist,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 10, color: Colors.white),
+                              ),
+                              const SizedBox(height: 4),
+                              if (progress > 0) ...[
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(2),
+                                  child: LinearProgressIndicator(
+                                    value: progress,
+                                    minHeight: 3,
+                                    backgroundColor: Colors.white12,
+                                    color: accent,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  '${_time(saved)} / ${_time(track.durationMs)}',
+                                  style: const TextStyle(fontSize: 9, color: Colors.white),
+                                ),
+                              ] else
+                                Text(
+                                  _t('Tap to continue'),
+                                  style: const TextStyle(fontSize: 9, color: Colors.white),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: 6),
+      ],
     );
   }
 
@@ -4998,6 +6087,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                     style: _lyricsArtStyleMap(),
                     tr: _t,
                     onCustomize: _openLyricsArtStyle,
+                    offsetMs: _settings.lyricsOffsetMs,
                   )
                 : _vinyl
                 ? ClipOval(child: _SpinningArt(spinning: playing, child: artwork))
@@ -5337,22 +6427,51 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                 _showRatingDialog(track);
               },
             ),
-            ListTile(
-              leading: const Icon(Icons.queue_music_rounded),
-              title: Text(_t('Add to playlist')),
-              onTap: () {
-                Navigator.of(sheet).pop();
-                _addToPlaylist(track);
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.edit_note_rounded),
-              title: Text(_t('Edit tags')),
-              onTap: () {
-                Navigator.of(sheet).pop();
-                _editTags(track);
-              },
-            ),
+            if (_settings.libraryTools)
+              ListTile(
+                leading: const Icon(Icons.queue_music_rounded),
+                title: Text(_t('Add to playlist')),
+                onTap: () {
+                  Navigator.of(sheet).pop();
+                  _addToPlaylist(track);
+                },
+              ),
+            if (_settings.libraryTools)
+              ListTile(
+                leading: const Icon(Icons.edit_note_rounded),
+                title: Text(_t('Edit tags')),
+                onTap: () {
+                  Navigator.of(sheet).pop();
+                  _editTags(track);
+                },
+              ),
+            if (_settings.libraryTools)
+              ListTile(
+                leading: const Icon(Icons.image_outlined),
+                title: Text(_t('Change cover')),
+                onTap: () {
+                  Navigator.of(sheet).pop();
+                  _changeCover(track);
+                },
+              ),
+            if (_settings.libraryTools && _coverOverrideMap().containsKey('${track.albumId}'))
+              ListTile(
+                leading: const Icon(Icons.hide_image_outlined),
+                title: Text(_t('Reset cover')),
+                onTap: () {
+                  Navigator.of(sheet).pop();
+                  _removeCover(track);
+                },
+              ),
+            if (_settings.libraryTools)
+              ListTile(
+                leading: const Icon(Icons.content_cut_rounded),
+                title: Text(_t('Trim and export')),
+                onTap: () {
+                  Navigator.of(sheet).pop();
+                  _trimExport(track);
+                },
+              ),
             ListTile(
               leading: const Icon(Icons.share_rounded),
               title: Text(_t('Share track')),
@@ -5525,17 +6644,21 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     } catch (_) {}
   }
 
-  Future<void> _exportM3u() async {
-    final tracks = _visible;
-    if (tracks.isEmpty) return;
+  String _m3uText(List<Track> tracks) {
     final buffer = StringBuffer('#EXTM3U\n');
     for (final t in tracks) {
       final seconds = (t.durationMs / 1000).round();
       buffer.writeln('#EXTINF:$seconds,${t.artist} - ${t.title}');
       buffer.writeln(t.uri);
     }
+    return buffer.toString();
+  }
+
+  Future<void> _exportM3u() async {
+    final tracks = _visible;
+    if (tracks.isEmpty) return;
     try {
-      await _settingsChannel.invokeMethod('shareText', buffer.toString());
+      await _settingsChannel.invokeMethod('shareText', _m3uText(tracks));
     } catch (_) {}
   }
 
@@ -5611,7 +6734,14 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
       showDragHandle: true,
       builder: (_) => FractionallySizedBox(
         heightFactor: .92,
-        child: _LyricsSheet(track: track, accent: _settings.accent, tr: _t),
+        child: _LyricsSheet(
+          track: track,
+          accent: _settings.accent,
+          tr: _t,
+          offsetMs: _settings.lyricsOffsetMs,
+          onOffsetChanged: (v) =>
+              _updateSettings(_settings.copyWith(lyricsOffsetMs: v)),
+        ),
       ),
     );
   }
@@ -5730,6 +6860,8 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     final active = _state['sleepActive'] == true;
     final endOfTrack = _state['sleepEndsAtTrackEnd'] == true;
     final minutes = (_state['sleepMinutes'] as num?)?.toInt() ?? 0;
+    final afterTracks = (_state['sleepAfterTracks'] as num?)?.toInt() ?? 0;
+    final endOfAlbum = _state['sleepEndsAtAlbum'] == true;
     final remaining = (_state['sleepRemainingMs'] as num?)?.toInt() ?? -1;
     final accent = _settings.accent;
     final String status;
@@ -5739,6 +6871,14 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
       status = remaining >= 0
           ? '${_t('Ends with track')} · ${_time(remaining)} ${_t('left')}'
           : _t('Ends with track');
+    } else if (afterTracks > 0) {
+      status = remaining >= 0
+          ? '${_t('After')} $afterTracks ${_t('tracks')} · ${_time(remaining)} ${_t('left')}'
+          : '${_t('After')} $afterTracks ${_t('tracks')}';
+    } else if (endOfAlbum) {
+      status = remaining >= 0
+          ? '${_t('End of album')} · ${_time(remaining)} ${_t('left')}'
+          : _t('End of album');
     } else {
       status = remaining >= 0
           ? '${_time(remaining)} ${_t('left')}'
@@ -5808,6 +6948,21 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                 visualDensity: VisualDensity.compact,
                 onSelected: (_) => _setSleepTimer(0, endOfTrack: true),
               ),
+              for (final n in const [3, 5])
+                ChoiceChip(
+                  label: Text('${_t('After')} $n ${_t('tracks')}'),
+                  selected: active && afterTracks == n,
+                  selectedColor: accent.withValues(alpha: .22),
+                  visualDensity: VisualDensity.compact,
+                  onSelected: (_) => _setSleepTimer(0, afterTracks: n),
+                ),
+              ChoiceChip(
+                label: Text(_t('End of album')),
+                selected: active && endOfAlbum,
+                selectedColor: accent.withValues(alpha: .22),
+                visualDensity: VisualDensity.compact,
+                onSelected: (_) => _setSleepTimer(0, endOfAlbum: true),
+              ),
             ],
           ),
           const SizedBox(height: 4),
@@ -5832,7 +6987,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     final orbitSpeed = ((_dsp['orbitSpeed'] as num?)?.toDouble() ?? 1).clamp(0.25, 3.0);
     final orbitDepth = ((_dsp['orbitDepth'] as num?)?.toDouble() ?? 0.6).clamp(0.0, 1.0);
     final orbitDirection = (_dsp['orbitDirection'] as num?)?.toInt() ?? 1;
-    final speed = ((_dsp['speed'] as num?)?.toDouble() ?? 1).clamp(0.75, 1.25);
+    final speed = ((_dsp['speed'] as num?)?.toDouble() ?? 1).clamp(0.5, 3.0);
     final lockPitch = _dsp['lockPitch'] != false;
     final eqEnabled = _dsp['eqEnabled'] == true;
     final eqRaw = ((_dsp['eqGains'] as List?) ?? const [])
@@ -5848,9 +7003,17 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     final karaokeAmount = ((_dsp['karaokeAmount'] as num?)?.toDouble() ?? 0.8).clamp(-1.0, 1.0);
     final subBass = ((_dsp['subBass'] as num?)?.toDouble() ?? 0).clamp(0.0, 1.0);
     final noiseGate = ((_dsp['noiseGate'] as num?)?.toDouble() ?? 0).clamp(0.0, 1.0);
+    final denoise = ((_dsp['denoise'] as num?)?.toDouble() ?? 0).clamp(0.0, 1.0);
     final crossfeed = ((_dsp['crossfeed'] as num?)?.toDouble() ?? 0).clamp(0.0, 1.0);
+    final bassFrequency = ((_dsp['bassFrequency'] as num?)?.toDouble() ?? 105).clamp(60.0, 180.0);
+    final bassHarmonics = ((_dsp['bassHarmonics'] as num?)?.toDouble() ?? 0).clamp(0.0, 1.0);
+    final balance = ((_dsp['balance'] as num?)?.toDouble() ?? 0).clamp(-1.0, 1.0);
     final nightMode = _dsp['nightMode'] == true;
     final skipSilence = _dsp['skipSilence'] == true;
+    final crossfadeMs = ((_dsp['crossfadeMs'] as num?)?.toInt() ?? 0).clamp(0, 12000);
+    final gapless = _dsp['gapless'] != false;
+    final replayGain = _dsp['replayGain'] == true;
+    final replayGainAlbum = _dsp['replayGainAlbum'] == true;
     final savedProfiles = _soundProfileMap();
     final bassNames = [_t('Off'), _t('Soft'), _t('Punch'), _t('Heavy'), _t('Club')];
     return ListView(
@@ -5951,7 +7114,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               onSwitch: (v) => _setDsp({'bass': v ? .5 : 0, 'processed': v || processed}),
             ),
             Text(
-              _t('Adds a 105 Hz low band with mud compensation and a matching presence lift, so the low end grows without swallowing vocals.'),
+              _t('Adds a low band (frequency below) with mud compensation and a matching presence lift, so the low end grows without swallowing vocals.'),
               style: TextStyle(height: 1.4, color: Colors.white, fontSize: 12),
             ),
             const SizedBox(height: 8),
@@ -5970,6 +7133,22 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                     onSelected: (_) => _setDsp({'bass': i / 4, 'processed': i > 0 || processed}),
                   ),
               ],
+            ),
+            _labeledSlider(
+              _t('BASS FREQUENCY'),
+              '${bassFrequency.round()} Hz',
+              bassFrequency,
+              60,
+              180,
+              (v) => _setDsp({'bassFrequency': v, 'processed': true}),
+            ),
+            _labeledSlider(
+              _t('BASS HARMONICS'),
+              '${(bassHarmonics * 100).round()}%',
+              bassHarmonics,
+              0,
+              1,
+              (v) => _setDsp({'bassHarmonics': v, 'processed': v > 0 || processed}),
             ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
@@ -5997,8 +7176,16 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               1,
               (v) => _setDsp({'noiseGate': v, 'processed': v > 0 || processed}),
             ),
+            _labeledSlider(
+              _t('SMART DENOISE'),
+              '${(denoise * 100).round()}%',
+              denoise,
+              0,
+              1,
+              (v) => _setDsp({'denoise': v, 'processed': v > 0 || processed}),
+            ),
             Text(
-              _t('Sub-bass adds a 50 Hz layer; the noise gate fades hiss between phrases. Neither changes the file.'),
+              _t('Sub-bass adds a layer an octave under the bass band; the gate and smart denoise fade hiss between phrases. None change the file.'),
               style: TextStyle(height: 1.4, color: Colors.white, fontSize: 12),
             ),
             _labeledSlider(
@@ -6029,6 +7216,54 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               value: skipSilence,
               onChanged: _setSkipSilence,
             ),
+            _labeledSlider(
+              _t('CROSSFADE'),
+              crossfadeMs == 0 ? _t('Off') : '${(crossfadeMs / 1000).toStringAsFixed(1)} s',
+              crossfadeMs.toDouble(),
+              0,
+              12000,
+              (v) => _setPlayback({'crossfadeMs': v.round()}),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(_t('Gapless playback')),
+              subtitle: Text(
+                _t('Off pauses at the end of every track'),
+                style: const TextStyle(fontSize: 11, color: Colors.white),
+              ),
+              value: gapless,
+              onChanged: (v) => _setPlayback({'gapless': v}),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(_t('ReplayGain')),
+              subtitle: Text(
+                _t('Matches the level of every track from its tags'),
+                style: const TextStyle(fontSize: 11, color: Colors.white),
+              ),
+              value: replayGain,
+              onChanged: (v) => _setPlayback({'replayGain': v}),
+            ),
+            if (replayGain)
+              Wrap(
+                spacing: 6,
+                children: [
+                  ChoiceChip(
+                    label: Text(_t('Track gain')),
+                    selected: !replayGainAlbum,
+                    selectedColor: accent.withValues(alpha: .22),
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (_) => _setPlayback({'replayGainAlbum': false}),
+                  ),
+                  ChoiceChip(
+                    label: Text(_t('Album gain')),
+                    selected: replayGainAlbum,
+                    selectedColor: accent.withValues(alpha: .22),
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (_) => _setPlayback({'replayGainAlbum': true}),
+                  ),
+                ],
+              ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: Text(_t('Audiobook mode')),
@@ -6066,6 +7301,30 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                 1,
                 (v) => _setDsp({'karaokeAmount': v}),
               ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        _card(
+          children: [
+            _cardHeader(Icons.science_outlined, _t('BASS LAB'), _t('One tap')),
+            Text(
+              _t('Character presets that combine the bass level, frequency, harmonics and sub-bass.'),
+              style: TextStyle(height: 1.4, color: Colors.white, fontSize: 12),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 7,
+              runSpacing: 4,
+              children: [
+                for (final preset in _bassLabPresets.entries)
+                  ChoiceChip(
+                    label: Text(_t(preset.key)),
+                    selected: _bassLabMatches(preset.value),
+                    selectedColor: accent.withValues(alpha: .22),
+                    onSelected: (_) => _setDsp({...preset.value, 'processed': true}),
+                  ),
+              ],
+            ),
           ],
         ),
         const SizedBox(height: 12),
@@ -6112,6 +7371,16 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               0,
               2,
               (v) => _setDsp({'stereoWidth': v, 'processed': true}),
+            ),
+            _labeledSlider(
+              _t('BALANCE'),
+              balance == 0
+                  ? _t('Center')
+                  : '${(balance.abs() * 100).round()}% ${balance < 0 ? _t('Left') : _t('Right')}',
+              balance,
+              -1,
+              1,
+              (v) => _setDsp({'balance': v, 'processed': true}),
             ),
           ],
         ),
@@ -6269,8 +7538,8 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
             ),
             Slider(
               value: speed,
-              min: 0.75,
-              max: 1.25,
+              min: 0.5,
+              max: 3,
               onChanged: (v) => _setPlayback({'speed': v}),
             ),
             SwitchListTile(
@@ -6321,6 +7590,63 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     'Vocal': [-2, -1, 0, 1, 3, 4, 4, 2, 0, -1],
     'Electronic': [4, 3, 0, -2, -1, 1, 2, 3, 4, 5],
   };
+
+  /// Bass characters: each one sets the whole low end in a single tap.
+  static const _bassLabPresets = <String, Map<String, dynamic>>{
+    'Deep': {
+      'bass': 0.5,
+      'bassFrequency': 70.0,
+      'bassHarmonics': 0.15,
+      'subBass': 0.35,
+      'bassMono': true,
+    },
+    'Punch': {
+      'bass': 0.6,
+      'bassFrequency': 110.0,
+      'bassHarmonics': 0.35,
+      'subBass': 0.1,
+      'bassMono': true,
+    },
+    'Warm': {
+      'bass': 0.4,
+      'bassFrequency': 90.0,
+      'bassHarmonics': 0.25,
+      'subBass': 0.2,
+      'bassMono': false,
+    },
+    'Club': {
+      'bass': 0.85,
+      'bassFrequency': 125.0,
+      'bassHarmonics': 0.3,
+      'subBass': 0.4,
+      'bassMono': true,
+    },
+    'Headphones': {
+      'bass': 0.45,
+      'bassFrequency': 80.0,
+      'bassHarmonics': 0.2,
+      'subBass': 0.15,
+      'bassMono': false,
+    },
+    'Clean': {
+      'bass': 0.0,
+      'bassFrequency': 105.0,
+      'bassHarmonics': 0.0,
+      'subBass': 0.0,
+      'bassMono': false,
+    },
+  };
+
+  bool _bassLabMatches(Map<String, dynamic> preset) {
+    double value(String key, double fallback) => (_dsp[key] as num?)?.toDouble() ?? fallback;
+    bool near(String key, double tolerance) =>
+        (value(key, preset[key] as double) - (preset[key] as num).toDouble()).abs() <= tolerance;
+    return near('bass', 0.03) &&
+        near('bassFrequency', 3) &&
+        near('bassHarmonics', 0.03) &&
+        near('subBass', 0.03) &&
+        (_dsp['bassMono'] == true) == (preset['bassMono'] == true);
+  }
 
   Widget _eqCard(bool enabled, List<double> gains, double preamp, bool processed, Color accent) => _card(
     children: [
@@ -6629,6 +7955,20 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                 ),
               ],
             ),
+            Text(_t('Layout'), style: const TextStyle(fontSize: 12)),
+            Wrap(
+              spacing: 6,
+              children: [
+                for (final entry in const {0: 'Auto', 1: 'Phone', 2: 'Tablet'}.entries)
+                  ChoiceChip(
+                    label: Text(_t(entry.value), style: const TextStyle(fontSize: 11)),
+                    selected: _settings.deviceLayout == entry.key,
+                    selectedColor: accent.withValues(alpha: .22),
+                    onSelected: (_) =>
+                        _updateSettings(_settings.copyWith(deviceLayout: entry.key)),
+                  ),
+              ],
+            ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: Text(_t('TV layout'), style: const TextStyle(fontSize: 13)),
@@ -6710,6 +8050,16 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
             _cardHeader(Icons.library_music_outlined, _t('LIBRARY'), '${_tracks.length} tracks'),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
+              title: Text(_t('Library tools'), style: const TextStyle(fontSize: 13)),
+              subtitle: Text(
+                _t('Playlists, browsing, tag editor and recap. Turn off for the classic library.'),
+                style: const TextStyle(fontSize: 11, color: Colors.white),
+              ),
+              value: _settings.libraryTools,
+              onChanged: (v) => _updateSettings(_settings.copyWith(libraryTools: v)),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
               title: Text(_t('Include videos (audio only)'), style: const TextStyle(fontSize: 13)),
               subtitle: Text(
                 _t('Lists video files and plays only their audio'),
@@ -6742,15 +8092,17 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                 _tab = 0;
               }),
             ),
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              dense: true,
-              title: Text(_t('Playlists'), style: TextStyle(fontSize: 13)),
-              subtitle: Text('${_playlistList().length}', style: const TextStyle(fontSize: 11, color: Colors.white)),
-              trailing: const Icon(Icons.queue_music_rounded, size: 18, color: Colors.white),
-              onTap: _openPlaylists,
-            ),
-            ListTile(
+            if (_settings.libraryTools)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                title: Text(_t('Playlists'), style: TextStyle(fontSize: 13)),
+                subtitle: Text('${_playlistList().length}', style: const TextStyle(fontSize: 11, color: Colors.white)),
+                trailing: const Icon(Icons.queue_music_rounded, size: 18, color: Colors.white),
+                onTap: _openPlaylists,
+              ),
+            if (_settings.libraryTools)
+              ListTile(
               contentPadding: EdgeInsets.zero,
               dense: true,
               title: Text(_t('Listening recap'), style: TextStyle(fontSize: 13)),
@@ -6760,6 +8112,17 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               ),
               trailing: const Icon(Icons.insights_rounded, size: 18, color: Colors.white),
               onTap: _openRecap,
+            ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              title: Text(_t('Storage & cache'), style: TextStyle(fontSize: 13)),
+              subtitle: Text(
+                _t('Manage cached lyrics and library data'),
+                style: const TextStyle(fontSize: 11, color: Colors.white),
+              ),
+              trailing: const Icon(Icons.cleaning_services_outlined, size: 18, color: Colors.white),
+              onTap: _manageCaches,
             ),
             const SizedBox(height: 6),
             Wrap(
@@ -6778,12 +8141,13 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                   label: Text(_t('Export M3U')),
                   style: OutlinedButton.styleFrom(foregroundColor: Colors.white, side: const BorderSide(color: Colors.white24)),
                 ),
-                OutlinedButton.icon(
-                  onPressed: _importM3u,
-                  icon: const Icon(Icons.playlist_add_rounded, size: 17),
-                  label: Text(_t('Import M3U')),
-                  style: OutlinedButton.styleFrom(foregroundColor: Colors.white, side: const BorderSide(color: Colors.white24)),
-                ),
+                if (_settings.libraryTools)
+                  OutlinedButton.icon(
+                    onPressed: _importM3u,
+                    icon: const Icon(Icons.playlist_add_rounded, size: 17),
+                    label: Text(_t('Import M3U')),
+                    style: OutlinedButton.styleFrom(foregroundColor: Colors.white, side: const BorderSide(color: Colors.white24)),
+                  ),
                 OutlinedButton.icon(
                   onPressed: _favorites.isEmpty
                       ? null
@@ -6840,11 +8204,6 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               onPressed: _openUrlMusic,
               icon: const Icon(Icons.link_rounded, size: 17),
               label: Text(_t('Play or download a link')),
-            ),
-            TextButton.icon(
-              onPressed: _openOnlineSearch,
-              icon: const Icon(Icons.travel_explore_rounded, size: 17),
-              label: Text(_t('Search and play online')),
             ),
             if ('${_downloadState['status']}' == 'downloading')
               Row(
@@ -7910,11 +9269,21 @@ const _arabic = <String, String>{
   'Off': 'إيقاف',
   'Soft': 'ناعم',
   'Punch': 'قوي',
+  'Deep': 'عميق',
+  'Warm': 'دافئ',
+  'Headphones': 'سماعات',
+  'Clean': 'نظيف',
+  'BASS LAB': 'مختبر الباس',
+  'One tap': 'بلمسة واحدة',
+  'Character presets that combine the bass level, frequency, harmonics and sub-bass.':
+      'مسبقات طابع تجمع مستوى الباس وتردده وتوافقياته والسب-باس.',
   'Heavy': 'ثقيل',
   'Club': 'نادٍ',
   'Bass and 8D run together; each keeps its own level.': 'الباس و8D يعملان معًا ولكلٍّ مستوى مستقل.',
   'SLEEP TIMER': 'مؤقت النوم',
   'End of track': 'نهاية المقطع',
+  'End of album': 'نهاية الألبوم',
+  'After': 'بعد',
   'min': 'دقيقة',
   'left': 'متبقٍ',
   'Could not check for updates. Check your internet connection.':
@@ -7924,6 +9293,14 @@ const _arabic = <String, String>{
   'Fades out over the last 10 seconds, then pauses.': 'يتلاشى الصوت في آخر 10 ثوانٍ ثم يتوقف.',
   'SOUND STUDIO': 'استوديو الصوت',
   'BASS': 'الباس',
+  'BASS FREQUENCY': 'تردد الباس',
+  'BASS HARMONICS': 'توافقيات الباس',
+  'BALANCE': 'التوازن',
+  'Center': 'الوسط',
+  'Adds a low band (frequency below) with mud compensation and a matching presence lift, so the low end grows without swallowing vocals.':
+      'يضيف نطاقًا منخفضًا (تردده أدناه) مع تعويض الطين ورفع حضور مقابل، فينمو الجهير دون أن يغطي الغناء.',
+  'Sub-bass adds a layer an octave under the bass band; the noise gate fades hiss between phrases. Neither changes the file.':
+      'السب-باس يضيف طبقة أوكتاف أسفل نطاق الباس؛ وبوابة الضوضاء تخفف الهسيس بين الجمل. كلاهما لا يغيّر الملف.',
   '8D ORBIT': 'مدار 8D',
   'SPEED': 'السرعة',
   'DEPTH · WIDTH': 'العمق · الاتساع',
@@ -8117,6 +9494,15 @@ const _arabic = <String, String>{
   'Night mode': 'الوضع الليلي',
   'Evens out loud and quiet parts': 'يوازن الأجزاء العالية والهادئة',
   'Skip silence': 'تخطي الصمت',
+  'SMART DENOISE': 'عزل الضوضاء الذكي',
+  'Sub-bass adds a layer an octave under the bass band; the gate and smart denoise fade hiss between phrases. None change the file.': 'الجهير الفرعي يضيف طبقة تحت نطاق الجهير؛ البوابة وعزل الضوضاء الذكي يخففان الهسيس بين الجمل. لا شيء منها يغيّر الملف.',
+  'CROSSFADE': 'التلاشي بين المقاطع',
+  'Gapless playback': 'تشغيل بدون فجوات',
+  'Off pauses at the end of every track': 'إيقافه يوقف التشغيل عند نهاية كل مقطع',
+  'ReplayGain': 'توحيد مستوى الصوت (ReplayGain)',
+  'Matches the level of every track from its tags': 'يوحّد مستوى المقاطع حسب وسوم الملف',
+  'Track gain': 'مستوى المقطع',
+  'Album gain': 'مستوى الألبوم',
   'Skips silent parts (audiobooks, concerts)': 'يتخطى الأجزاء الصامتة (كتب صوتية، حفلات)',
   'Import AutoEQ': 'استيراد AutoEQ',
   'No parametric filters found.': 'لم تُوجد فلاتر بارامترية.',
@@ -8165,6 +9551,21 @@ const _arabic = <String, String>{
   'Bands are mapped onto the 10-band equalizer.':
       'تُحوَّل النطاقات إلى منحنى معادل العشرة نطاقات.',
   'Unknown folder': 'مجلد غير معروف',
+  'Unknown album': 'ألبوم غير معروف',
+  'Unknown artist': 'فنان غير معروف',
+  // Optional library tools (2.0.10)
+  'Library tools': 'أدوات المكتبة',
+  'Playlists, browsing, tag editor and recap. Turn off for the classic library.':
+      'قوائم التشغيل والتصفح ومحرر الوسوم والملخّص. أوقفها للعودة إلى المكتبة الكلاسيكية.',
+  'CONTINUE LISTENING': 'أكمل الاستماع',
+  'Tap to continue': 'اضغط للمتابعة',
+  'Storage & cache': 'التخزين والكاش',
+  'Library cache': 'كاش المكتبة',
+  'Clear caches': 'مسح الكاش',
+  'Lyrics and library cache are rebuilt automatically.':
+      'كلمات الأغاني وكاش المكتبة يُعاد بناؤهما تلقائيًا.',
+  'Caches cleared.': 'تم مسح الكاش.',
+  'Manage cached lyrics and library data': 'إدارة الكلمات المحفوظة وبيانات المكتبة المؤقتة',
   // Personal pack: listening recap (2.0.9)
   'LISTENING RECAP': 'ملخّص الاستماع',
   'Clear history': 'مسح السجل',
@@ -8182,6 +9583,12 @@ const _arabic = <String, String>{
   'TOP ARTISTS': 'أعلى الفنانين',
   'TOP ALBUMS': 'أعلى الألبومات',
   'missing': 'مفقود',
+  'Missing track': 'مقطع مفقود',
+  'CUE': 'CUE',
+  'Import CUE': 'استيراد CUE',
+  'No CUE albums yet. Import a .cue file next to its audio file.':
+      'لا توجد ألبومات CUE بعد. استورد ملف ‎.cue‎ الموجود بجانب ملف الصوت.',
+  'No CUE album matched your library files.': 'لم يُطابق أي ألبوم CUE ملفات مكتبتك.',
   'BY YEAR': 'حسب السنة',
   'ACHIEVEMENTS': 'الإنجازات',
   'First play': 'أول تشغيل',
@@ -8200,6 +9607,20 @@ const _arabic = <String, String>{
   'Books': 'الكتب الصوتية',
   // Tag editor (2.0.9)
   'Edit tags': 'تعديل الوسوم',
+  'Save to library': 'حفظ في المكتبة',
+  'Save keeps the change inside A; Save to library writes title, artist and album to the media database.': 'حفظ يُبقي التغيير داخل A؛ حفظ في المكتبة يكتب العنوان والفنان والألبوم في قاعدة بيانات الوسائط.',
+  'Tags updated in the library': 'تم تحديث الوسوم في المكتبة',
+  'No changes were made.': 'لم يتم إجراء تغييرات.',
+  'Could not update tags.': 'تعذّر تحديث الوسوم.',
+  'Change cover': 'تغيير الغلاف',
+  'Reset cover': 'إعادة الغلاف الأصلي',
+  'Cover updated': 'تم تحديث الغلاف',
+  'Trim and export': 'قص وتصدير',
+  'Export': 'تصدير',
+  'Exported': 'تم التصدير',
+  'Could not export the clip.': 'تعذّر تصدير المقطع.',
+  'Duration unknown for this track.': 'مدة المقطع غير معروفة.',
+  'M4A keeps the original quality when the source is AAC; otherwise the clip is exported as WAV.': 'يحافظ M4A على الجودة الأصلية إن كان المصدر AAC؛ وإلا يُصدَّر المقطع بصيغة WAV.',
   'Reset': 'إعادة ضبط',
   'Changed inside A only; your audio files are not modified.':
       'التغيير داخل تطبيق A فقط؛ ملفات الصوت نفسها لا تتغيّر.',
@@ -8229,6 +9650,7 @@ const _arabic = <String, String>{
   'Shuffle all': 'تشغيل عشوائي للكل',
   'Sort': 'ترتيب',
   'Lyrics': 'الكلمات',
+  'Sync offset': 'إزاحة المزامنة',
   'Vinyl mode': 'وضع الأسطوانة',
   'Random': 'عشوائي',
   'Shuffle on': 'العشوائي مفعّل',
@@ -8256,6 +9678,14 @@ const _arabic = <String, String>{
   '30-second legal previews from the iTunes catalogue.':
       'معاينات 30 ثانية قانونية من كتالوج iTunes.',
   'Search and play online': 'بحث وتشغيل من الإنترنت',
+  'Online': 'أونلاين',
+  'Layout': 'التخطيط',
+  'Auto': 'تلقائي',
+  'Phone': 'هاتف',
+  'Tablet': 'تابلت',
+  'How do you listen?': 'كيف تستمع؟',
+  'Bottom navigation, compact lists': 'تنقل سفلي وقوائم مضغوطة',
+  'Side rail, wider lists': 'شريط جانبي وقوائم أوسع',
   'Search lyrics on Google': 'البحث عن الكلمات في Google',
   'Top': 'الأعلى',
   'Playback': 'التشغيل',
@@ -8290,7 +9720,16 @@ const _arabic = <String, String>{
   'Remove favorite': 'إزالة من المفضلة',
   'Track details': 'تفاصيل المقطع',
   'Format': 'الصيغة',
+  'Advanced search': 'بحث متقدم',
+  'Narrows the track list below.': 'يضيّق قائمة المقاطع أدناه.',
+  'Any': 'الكل',
+  'Under 2 min': 'أقل من دقيقتين',
+  'Over': 'أكثر من',
+  'Bitrate': 'معدل البت',
+  'Year': 'السنة',
+  'Before': 'قبل',
   'Newest': 'الأحدث',
+  'Recent first': 'الأحدث تشغيلًا',
   'Next': 'التالي',
   'Update available': 'يوجد تحديث',
   'Up to date': 'أنت على آخر إصدار',
@@ -8750,11 +10189,20 @@ List<_LyricLine> _parseLyricsText(String text) {
 }
 
 class _LyricsSheet extends StatefulWidget {
-  const _LyricsSheet({required this.track, required this.accent, required this.tr, this.onBack});
+  const _LyricsSheet({
+    required this.track,
+    required this.accent,
+    required this.tr,
+    this.onBack,
+    this.offsetMs = 0,
+    this.onOffsetChanged,
+  });
   final Track track;
   final Color accent;
   final String Function(String) tr;
   final VoidCallback? onBack;
+  final int offsetMs;
+  final ValueChanged<int>? onOffsetChanged;
 
   @override
   State<_LyricsSheet> createState() => _LyricsSheetState();
@@ -8772,12 +10220,15 @@ class _LyricsSheetState extends State<_LyricsSheet> {
   bool _centered = true;
   int _current = -1;
   int _wordIndex = -1;
+  int _offset = 0;
+  bool _showOffset = false;
   final GlobalKey _activeKey = GlobalKey();
   Timer? _ticker;
 
   @override
   void initState() {
     super.initState();
+    _offset = widget.offsetMs;
     _loadLocal();
     // 250 ms keeps the highlighted line tight with the audio.
     _ticker = Timer.periodic(const Duration(milliseconds: 250), (_) => _sync());
@@ -8818,6 +10269,15 @@ class _LyricsSheetState extends State<_LyricsSheet> {
       await _playerChannel.invokeMethod('seekTo', ms);
       setState(() => _current = -1);
     } catch (_) {}
+  }
+
+  String _offsetLabel(int ms) =>
+      '${ms > 0 ? '+' : ''}${(ms / 1000).toStringAsFixed(1)} s';
+
+  void _setOffset(int ms) {
+    final value = ((ms / 100).round() * 100).clamp(-5000, 5000).toInt();
+    setState(() => _offset = value);
+    widget.onOffsetChanged?.call(value);
   }
 
   Future<void> _pasteLyrics() async {
@@ -8912,15 +10372,18 @@ class _LyricsSheetState extends State<_LyricsSheet> {
     try {
       final state = await _playerChannel.invokeMapMethod<dynamic, dynamic>('getState');
       final position = (state?['positionMs'] as num?)?.toInt() ?? 0;
+      // A positive offset delays the lyrics, so compare against an earlier
+      // playback position.
+      final shifted = position - _offset;
       var index = -1;
       for (var i = 0; i < _lines.length; i++) {
         final ms = _lines[i].ms;
-        if (ms != null && ms <= position + 150) index = i;
+        if (ms != null && ms <= shifted + 150) index = i;
       }
       final words = index >= 0 && index < _lines.length ? _lines[index].words : null;
       final wordIndex = words == null
           ? -1
-          : words.lastIndexWhere((w) => (w.ms ?? 0) <= position + 150);
+          : words.lastIndexWhere((w) => (w.ms ?? 0) <= shifted + 150);
       final lineChanged = index != _current;
       if ((lineChanged || wordIndex != _wordIndex) && mounted) {
         setState(() {
@@ -9073,7 +10536,7 @@ class _LyricsSheetState extends State<_LyricsSheet> {
                     final active = i == _current;
                     return InkWell(
                       key: active ? _activeKey : null,
-                      onTap: line.ms == null ? null : () => _seekTo(line.ms!),
+                      onTap: line.ms == null ? null : () => _seekTo(line.ms! + _offset),
                       child: Padding(
                         padding: EdgeInsets.symmetric(vertical: _fontSize * .22),
                         child: AnimatedDefaultTextStyle(
@@ -9110,14 +10573,72 @@ class _LyricsSheetState extends State<_LyricsSheet> {
                   },
                 ),
         ),
-        if (_raw != null)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Text(
-              '${_online ? t('Lyrics from the internet') : t('Lyrics from the file')} · ${t('Saved')}',
-              style: const TextStyle(color: Colors.white, fontSize: 11),
-            ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+          child: Column(
+            children: [
+              if (_showOffset)
+                Row(
+                  children: [
+                    Icon(Icons.sync_alt_rounded, size: 16, color: accent),
+                    const SizedBox(width: 6),
+                    Text(
+                      t('Sync offset'),
+                      style: const TextStyle(color: Colors.white, fontSize: 11),
+                    ),
+                    Expanded(
+                      child: Slider(
+                        min: -5000,
+                        max: 5000,
+                        divisions: 100,
+                        value: _offset.toDouble().clamp(-5000.0, 5000.0).toDouble(),
+                        label: _offsetLabel(_offset),
+                        onChanged: (v) => _setOffset(v.round()),
+                      ),
+                    ),
+                    SizedBox(
+                      width: 46,
+                      child: Text(
+                        _offsetLabel(_offset),
+                        textAlign: TextAlign.end,
+                        style: TextStyle(color: accent, fontSize: 11),
+                      ),
+                    ),
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      tooltip: t('Reset'),
+                      onPressed: _offset == 0 ? null : () => _setOffset(0),
+                      icon: const Icon(Icons.restart_alt_rounded, size: 18),
+                    ),
+                  ],
+                ),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  if (_raw != null) ...[
+                    Text(
+                      '${_online ? t('Lyrics from the internet') : t('Lyrics from the file')} · ${t('Saved')}',
+                      style: const TextStyle(color: Colors.white, fontSize: 11),
+                    ),
+                    const SizedBox(width: 4),
+                  ],
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    tooltip: t('Sync offset'),
+                    onPressed: _lines.any((line) => line.ms != null)
+                        ? () => setState(() => _showOffset = !_showOffset)
+                        : null,
+                    icon: Icon(
+                      Icons.sync_alt_rounded,
+                      size: 16,
+                      color: _showOffset ? accent : Colors.white70,
+                    ),
+                  ),
+                ],
+              ),
+            ],
           ),
+        ),
       ],
     );
   }
@@ -10446,12 +11967,14 @@ class _ArtLyrics extends StatefulWidget {
     required this.style,
     required this.tr,
     required this.onCustomize,
+    this.offsetMs = 0,
   });
   final Track track;
   final Color accent;
   final Map<String, dynamic> style;
   final String Function(String) tr;
   final VoidCallback onCustomize;
+  final int offsetMs;
 
   @override
   State<_ArtLyrics> createState() => _ArtLyricsState();
@@ -10574,7 +12097,7 @@ class _ArtLyricsState extends State<_ArtLyrics> {
     if (_lines.isEmpty || !_lines.any((line) => line.ms != null)) return;
     try {
       final state = await _playerChannel.invokeMapMethod<dynamic, dynamic>('getState');
-      final position = (state?['positionMs'] as num?)?.toInt() ?? 0;
+      final position = ((state?['positionMs'] as num?)?.toInt() ?? 0) - widget.offsetMs;
       var index = -1;
       for (var i = 0; i < _lines.length; i++) {
         final ms = _lines[i].ms;
@@ -10958,11 +12481,15 @@ class _FullLyricsScreen extends StatelessWidget {
     required this.accent,
     required this.tr,
     required this.art,
+    this.offsetMs = 0,
+    this.onOffsetChanged,
   });
   final Track track;
   final Color accent;
   final String Function(String) tr;
   final Future<Uint8List?> Function(int albumId) art;
+  final int offsetMs;
+  final ValueChanged<int>? onOffsetChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -10978,6 +12505,8 @@ class _FullLyricsScreen extends StatelessWidget {
               accent: accent,
               tr: tr,
               onBack: () => Navigator.of(context).pop(),
+              offsetMs: offsetMs,
+              onOffsetChanged: onOffsetChanged,
             ),
           ),
         ],
