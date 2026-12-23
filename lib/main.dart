@@ -14,7 +14,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'cue.dart';
+import 'desktop/desktop_command_palette.dart';
+import 'desktop/desktop_menu_bar.dart';
 import 'desktop/desktop_platform.dart';
+import 'desktop/desktop_playlist_tabs.dart';
+import 'desktop/desktop_shell.dart';
+import 'desktop/desktop_status_bar.dart';
+import 'desktop/desktop_track_table.dart';
 import 'online_music.dart';
 
 const _panel = Color(0xFF111111);
@@ -917,6 +923,14 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
   bool _isTv = false;
   bool _vinyl = false;
   bool? _tvOverride;
+  // Desktop (foobar-style) shell state.
+  String _desktopPlaylist = '';
+  String _desktopSortId = 'title';
+  bool _desktopSortAsc = true;
+  String _desktopPanel = 'properties';
+  bool _desktopRightOpen = true;
+  List<Track> _desktopSelection = const [];
+  final FocusNode _desktopSearchFocus = FocusNode(debugLabel: 'desktop-search');
   bool _loading = true;
   String? _error;
   String? _lastPlayerError;
@@ -1004,6 +1018,10 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     if (_settings.deviceLayout == 2) return true;
     return MediaQuery.sizeOf(context).shortestSide >= 600;
   }
+
+  /// Runs on a desktop host: the lib/desktop bridge is registered and the
+  /// foobar-style shell replaces the mobile chrome.
+  bool get _isDesktop => desktopPlatform != null;
 
   /// Active performance profile: 0 saver, 1 balanced, 2 visual.
   /// Adaptive mode falls back to the saver profile on system power save or low battery.
@@ -1097,6 +1115,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     _updateInterval?.cancel();
     _lyricsTimer?.cancel();
     _search.dispose();
+    _desktopSearchFocus.dispose();
     super.dispose();
   }
 
@@ -5090,11 +5109,14 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     final playing = _state['isPlaying'] == true;
     final current = _current;
     final accent = _settings.accent;
+    final desktop = _isDesktop;
     return AppBackground(
       settings: _settings,
       child: Scaffold(
         backgroundColor: Colors.transparent,
-        appBar: AppBar(
+        appBar: desktop
+            ? null
+            : AppBar(
           backgroundColor: Colors.transparent,
           titleSpacing: 20,
           title: Row(
@@ -5124,7 +5146,9 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
           ),
         ),
         body: SafeArea(
-          child: _withTvShell(
+          child: desktop
+              ? _desktopShell()
+              : _withTvShell(
             Column(
             children: [
               if (current != null && _tab != 1) _island(current, playing),
@@ -5170,7 +5194,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
           ),
           ),
         ),
-        bottomNavigationBar: (_focusMode || (_tvOverride ?? _isTv) || _wideLayout) ? null : NavigationBar(
+        bottomNavigationBar: (desktop || _focusMode || (_tvOverride ?? _isTv) || _wideLayout) ? null : NavigationBar(
           height: 66,
           backgroundColor: Colors.black,
           indicatorColor: accent.withValues(alpha: .16),
@@ -5331,6 +5355,1321 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
           ),
         ),
       ),
+    );
+  }
+
+  // -- desktop shell --------------------------------------------------------
+
+  Widget _desktopShell() {
+    if (_focusMode) {
+      return Stack(
+        children: [
+          Positioned.fill(child: _desktopCenter()),
+          Positioned(
+            top: 6,
+            right: 6,
+            child: IconButton(
+              tooltip: _t('Show controls'),
+              onPressed: () => setState(() => _focusMode = false),
+              icon: const Icon(Icons.visibility_outlined),
+            ),
+          ),
+        ],
+      );
+    }
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyK, control: true):
+            _openCommandPalette,
+        const SingleActivator(LogicalKeyboardKey.space, control: true): () =>
+            _control('togglePlay'),
+        const SingleActivator(LogicalKeyboardKey.keyF, control: true): () =>
+            _desktopSearchFocus.requestFocus(),
+        const SingleActivator(LogicalKeyboardKey.keyO, control: true):
+            _openBrowse,
+        const SingleActivator(LogicalKeyboardKey.comma, control: true): () =>
+            setState(() => _tab = 3),
+        const SingleActivator(LogicalKeyboardKey.f5): () =>
+            _loadLibrary(force: true),
+      },
+      child: DesktopShell(
+        menuBar: _desktopMenuBar(),
+        toolbar: _desktopToolbar(),
+        left: _desktopSourcesPanel(),
+        right: _desktopRightOpen ? _desktopSidePanel() : null,
+        body: _desktopCenter(),
+        statusBar: _desktopStatusBar(),
+      ),
+    );
+  }
+
+  Widget _desktopCenter() {
+    final content = switch (_tab) {
+      0 => _desktopLibraryView(),
+      1 => _nowPlayingView(_current, _state['isPlaying'] == true),
+      2 => _soundView(),
+      _ => _settingsView(),
+    };
+    return Column(
+      children: [
+        _updateStrip(),
+        Expanded(child: content),
+      ],
+    );
+  }
+
+  Widget _desktopMenuBar() {
+    return DesktopMenuBar(
+      accent: _settings.accent,
+      menus: [
+        DesktopMenu(
+          label: _t('File'),
+          entries: [
+            DesktopMenuEntry(
+              label: _t('Browse files'),
+              icon: Icons.folder_open_rounded,
+              shortcut: 'Ctrl+O',
+              onSelected: _openBrowse,
+            ),
+            DesktopMenuEntry(
+              label: _t('Import M3U'),
+              icon: Icons.playlist_add_rounded,
+              onSelected: _importM3u,
+            ),
+            DesktopMenuEntry(
+              label: _t('Export M3U'),
+              icon: Icons.playlist_play_rounded,
+              onSelected: _exportM3u,
+            ),
+            const DesktopMenuEntry.separator(),
+            DesktopMenuEntry(
+              label: _t('Export backup'),
+              icon: Icons.backup_outlined,
+              onSelected: _exportBackup,
+            ),
+            DesktopMenuEntry(
+              label: _t('Import backup'),
+              icon: Icons.restore_rounded,
+              onSelected: _importBackup,
+            ),
+            const DesktopMenuEntry.separator(),
+            DesktopMenuEntry(
+              label: _t('Settings'),
+              icon: Icons.tune_rounded,
+              shortcut: 'Ctrl+,',
+              onSelected: () => setState(() => _tab = 3),
+            ),
+          ],
+        ),
+        DesktopMenu(
+          label: _t('Playback'),
+          entries: [
+            DesktopMenuEntry(
+              label: _t('Play / Pause'),
+              icon: Icons.play_arrow_rounded,
+              shortcut: 'Ctrl+Space',
+              onSelected: () => _control('togglePlay'),
+            ),
+            DesktopMenuEntry(
+              label: _t('Next'),
+              icon: Icons.skip_next_rounded,
+              onSelected: () => _control('next'),
+            ),
+            DesktopMenuEntry(
+              label: _t('Previous'),
+              icon: Icons.skip_previous_rounded,
+              onSelected: () => _control('previous'),
+            ),
+            DesktopMenuEntry(
+              label: _t('Stop'),
+              icon: Icons.stop_rounded,
+              onSelected: () => _control('stop'),
+            ),
+            const DesktopMenuEntry.separator(),
+            DesktopMenuEntry(
+              label: _t('Shuffle'),
+              icon: Icons.shuffle_rounded,
+              onSelected: () => _control('toggleShuffle'),
+            ),
+            DesktopMenuEntry(
+              label: _t('Repeat'),
+              icon: Icons.repeat_rounded,
+              onSelected: () => _control('cycleRepeat'),
+            ),
+            const DesktopMenuEntry.separator(),
+            DesktopMenuEntry(
+              label: _t('Equalizer'),
+              icon: Icons.equalizer_rounded,
+              onSelected: _openParametricEq,
+            ),
+            DesktopMenuEntry(
+              label: _t('Sleep timer'),
+              icon: Icons.bedtime_outlined,
+              onSelected: _openSleepTimerSheet,
+            ),
+          ],
+        ),
+        DesktopMenu(
+          label: _t('Library'),
+          entries: [
+            DesktopMenuEntry(
+              label: _t('Rescan library'),
+              icon: Icons.refresh_rounded,
+              shortcut: 'F5',
+              onSelected: () => _loadLibrary(force: true),
+            ),
+            DesktopMenuEntry(
+              label: _t('Playlists'),
+              icon: Icons.queue_music_rounded,
+              onSelected: _openPlaylists,
+            ),
+            DesktopMenuEntry(
+              label: _t('Browse'),
+              icon: Icons.folder_open_rounded,
+              onSelected: _openBrowse,
+            ),
+            const DesktopMenuEntry.separator(),
+            DesktopMenuEntry(
+              label: _t('Import CUE'),
+              icon: Icons.album_outlined,
+              onSelected: _importCue,
+            ),
+            DesktopMenuEntry(
+              label: _t('Manage folders'),
+              icon: Icons.create_new_folder_outlined,
+              onSelected: _manageLibraryFolders,
+            ),
+            DesktopMenuEntry(
+              label: _t('Clear caches'),
+              icon: Icons.cleaning_services_outlined,
+              onSelected: _manageCaches,
+            ),
+            DesktopMenuEntry(
+              label: _t('Recap'),
+              icon: Icons.insights_rounded,
+              onSelected: _openRecap,
+            ),
+          ],
+        ),
+        DesktopMenu(
+          label: _t('View'),
+          entries: [
+            DesktopMenuEntry(
+              label: _t('Command palette'),
+              icon: Icons.bolt_rounded,
+              shortcut: 'Ctrl+K',
+              onSelected: _openCommandPalette,
+            ),
+            DesktopMenuEntry(
+              label: _desktopRightOpen
+                  ? _t('Hide side panel')
+                  : _t('Show side panel'),
+              icon: Icons.view_sidebar_rounded,
+              onSelected: () =>
+                  setState(() => _desktopRightOpen = !_desktopRightOpen),
+            ),
+            DesktopMenuEntry(
+              label: _t('Focus mode'),
+              icon: Icons.visibility_off_outlined,
+              onSelected: () => setState(() => _focusMode = !_focusMode),
+            ),
+            const DesktopMenuEntry.separator(),
+            DesktopMenuEntry(
+              label: _t('Library'),
+              icon: Icons.library_music_rounded,
+              onSelected: () => setState(() => _tab = 0),
+            ),
+            DesktopMenuEntry(
+              label: _t('Playing'),
+              icon: Icons.album_rounded,
+              onSelected: () => setState(() => _tab = 1),
+            ),
+            DesktopMenuEntry(
+              label: _t('Sound'),
+              icon: Icons.graphic_eq_rounded,
+              onSelected: () => setState(() => _tab = 2),
+            ),
+            DesktopMenuEntry(
+              label: _t('Settings'),
+              icon: Icons.tune_rounded,
+              onSelected: () => setState(() => _tab = 3),
+            ),
+          ],
+        ),
+        DesktopMenu(
+          label: _t('Help'),
+          entries: [
+            DesktopMenuEntry(
+              label: _t('Updates'),
+              icon: Icons.notifications_none_rounded,
+              onSelected: _openUpdateInbox,
+            ),
+            DesktopMenuEntry(
+              label: _t('Check for updates'),
+              icon: Icons.system_update_alt_rounded,
+              onSelected: _showUpdateCheck,
+            ),
+            DesktopMenuEntry(
+              label: _t('Crash log'),
+              icon: Icons.bug_report_outlined,
+              onSelected: _showCrashLog,
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _desktopToolbar() {
+    final playing = _state['isPlaying'] == true;
+    final duration = (_state['durationMs'] as num?)?.toInt() ?? 0;
+    final position =
+        (_seekDrag ?? (_state['positionMs'] as num?)?.toInt() ?? 0)
+            .clamp(0, duration > 0 ? duration : 0)
+            .toDouble();
+    final repeat = (_state['repeatMode'] as num?)?.toInt() ?? 0;
+    return Container(
+      height: 44,
+      color: const Color(0xFF0D0D0D),
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      child: Row(
+        children: [
+          _desktopToolButton(
+            Icons.skip_previous_rounded,
+            _t('Previous'),
+            () => _control('previous'),
+          ),
+          _desktopToolButton(
+            playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+            playing ? _t('Pause') : _t('Play'),
+            () => _control('togglePlay'),
+            accent: true,
+          ),
+          _desktopToolButton(
+            Icons.skip_next_rounded,
+            _t('Next'),
+            () => _control('next'),
+          ),
+          _desktopToolButton(
+            Icons.stop_rounded,
+            _t('Stop'),
+            () => _control('stop'),
+          ),
+          const SizedBox(width: 6),
+          SizedBox(
+            width: 52,
+            child: Text(
+              _time(position.round()),
+              textAlign: TextAlign.end,
+              style: _desktopTimeStyle,
+            ),
+          ),
+          Expanded(
+            child: SliderTheme(
+              data: SliderTheme.of(context).copyWith(
+                trackHeight: 2,
+                thumbShape:
+                    const RoundSliderThumbShape(enabledThumbRadius: 5),
+                overlayShape: SliderComponentShape.noOverlay,
+              ),
+              child: Slider(
+                value: position,
+                max: duration > 0 ? duration.toDouble() : 1,
+                onChanged: duration > 0
+                    ? (value) => setState(() => _seekDrag = value)
+                    : null,
+                onChangeEnd: duration > 0
+                    ? (value) {
+                        _control('seekTo', value.round());
+                        setState(() => _seekDrag = null);
+                      }
+                    : null,
+              ),
+            ),
+          ),
+          SizedBox(
+            width: 52,
+            child: Text(_time(duration), style: _desktopTimeStyle),
+          ),
+          _desktopToolButton(
+            Icons.shuffle_rounded,
+            _t('Shuffle'),
+            () => _control('toggleShuffle'),
+            active: _state['shuffleEnabled'] == true,
+          ),
+          _desktopToolButton(
+            repeat == 2 ? Icons.repeat_one_rounded : Icons.repeat_rounded,
+            _t('Repeat'),
+            () => _control('cycleRepeat'),
+            active: repeat != 0,
+          ),
+          Container(
+            width: 1,
+            height: 18,
+            color: Colors.white12,
+            margin: const EdgeInsets.symmetric(horizontal: 5),
+          ),
+          _desktopToolButton(
+            Icons.bolt_rounded,
+            _t('Command palette'),
+            _openCommandPalette,
+          ),
+          _desktopToolButton(
+            Icons.view_sidebar_rounded,
+            _desktopRightOpen
+                ? _t('Hide side panel')
+                : _t('Show side panel'),
+            () => setState(() => _desktopRightOpen = !_desktopRightOpen),
+            active: _desktopRightOpen,
+          ),
+        ],
+      ),
+    );
+  }
+
+  static const _desktopTimeStyle = TextStyle(
+    fontSize: 11,
+    color: Colors.white54,
+  );
+
+  Widget _desktopToolButton(
+    IconData icon,
+    String tooltip,
+    VoidCallback onTap, {
+    bool active = false,
+    bool accent = false,
+  }) {
+    return Tooltip(
+      message: tooltip,
+      child: InkResponse(
+        onTap: onTap,
+        radius: 16,
+        child: SizedBox(
+          width: 30,
+          height: 30,
+          child: Icon(
+            icon,
+            size: accent ? 22 : 17,
+            color: active || accent ? _settings.accent : Colors.white70,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _desktopSourcesPanel() {
+    final accent = _settings.accent;
+    final playlists = _playlistList();
+    return Container(
+      color: const Color(0xFF0B0B0B),
+      child: ListView(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        children: [
+          _desktopSectionLabel(_t('Library')),
+          _desktopSource(
+            Icons.library_music_rounded,
+            _t('All music'),
+            '${_tracks.length}',
+            active: _tab == 0 && _desktopPlaylist.isEmpty && _filter == 0,
+            onTap: () => setState(() {
+              _tab = 0;
+              _desktopPlaylist = '';
+              _filter = 0;
+            }),
+          ),
+          _desktopSource(
+            Icons.favorite_rounded,
+            _t('Favorites'),
+            '${_favorites.length}',
+            active: _tab == 0 && _desktopPlaylist.isEmpty && _filter == 1,
+            onTap: () => setState(() {
+              _tab = 0;
+              _desktopPlaylist = '';
+              _filter = 1;
+            }),
+          ),
+          _desktopSource(
+            Icons.history_rounded,
+            _t('Recent'),
+            '${_recent.length}',
+            active: _tab == 0 && _desktopPlaylist.isEmpty && _filter == 2,
+            onTap: () => setState(() {
+              _tab = 0;
+              _desktopPlaylist = '';
+              _filter = 2;
+            }),
+          ),
+          _desktopSource(
+            Icons.local_fire_department_rounded,
+            _t('Top played'),
+            '',
+            active: _tab == 0 && _desktopPlaylist.isEmpty && _filter == 3,
+            onTap: () => setState(() {
+              _tab = 0;
+              _desktopPlaylist = '';
+              _filter = 3;
+            }),
+          ),
+          _desktopSource(
+            Icons.queue_music_rounded,
+            _t('Queue'),
+            '',
+            onTap: _openQueue,
+          ),
+          _desktopSectionLabel(
+            _t('Playlists'),
+            trailing: IconButton(
+              tooltip: _t('Playlists'),
+              visualDensity: VisualDensity.compact,
+              constraints:
+                  const BoxConstraints.tightFor(width: 28, height: 24),
+              onPressed: _openPlaylists,
+              icon: Icon(Icons.add_rounded, size: 15, color: accent),
+            ),
+          ),
+          for (final playlist in playlists)
+            _desktopSource(
+              Icons.playlist_play_rounded,
+              '${playlist['name']}',
+              '${(playlist['ids'] as List).length}',
+              active:
+                  _tab == 0 && _desktopPlaylist == '${playlist['name']}',
+              onTap: () => _openDesktopPlaylist('${playlist['name']}'),
+            ),
+          _desktopSectionLabel(_t('Views')),
+          _desktopSource(
+            Icons.graphic_eq_rounded,
+            _t('Sound'),
+            '',
+            active: _tab == 2,
+            onTap: () => setState(() => _tab = 2),
+          ),
+          _desktopSource(
+            Icons.tune_rounded,
+            _t('Settings'),
+            '',
+            active: _tab == 3,
+            onTap: () => setState(() => _tab = 3),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _openDesktopPlaylist(String name) {
+    setState(() {
+      _tab = 0;
+      _filter = 0;
+      _desktopPlaylist = name;
+      _desktopSortId = '';
+      _desktopSelection = const [];
+    });
+  }
+
+  Widget _desktopSectionLabel(String label, {Widget? trailing}) => Padding(
+        padding: EdgeInsets.fromLTRB(12, 10, trailing == null ? 12 : 4, 3),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                label.toUpperCase(),
+                style: TextStyle(
+                  fontSize: 9.5,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 1.2,
+                  color: Colors.white.withValues(alpha: .38),
+                ),
+              ),
+            ),
+            if (trailing != null) trailing,
+          ],
+        ),
+      );
+
+  Widget _desktopSource(
+    IconData icon,
+    String label,
+    String count, {
+    bool active = false,
+    VoidCallback? onTap,
+  }) {
+    final accent = _settings.accent;
+    return Material(
+      color: active ? accent.withValues(alpha: .10) : Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        child: SizedBox(
+          height: 28,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: Row(
+              children: [
+                Icon(icon,
+                    size: 14,
+                    color: active ? accent : Colors.white54),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: active ? Colors.white : Colors.white70,
+                      fontWeight:
+                          active ? FontWeight.w600 : FontWeight.w400,
+                    ),
+                  ),
+                ),
+                if (count.isNotEmpty)
+                  Text(
+                    count,
+                    style: TextStyle(
+                      fontSize: 10,
+                      color: Colors.white.withValues(alpha: .35),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  List<DesktopColumn> get _desktopColumns => [
+        DesktopColumn(id: 'index', label: '#', width: 40, numeric: true),
+        DesktopColumn(
+          id: 'title',
+          label: _t('Title'),
+          width: 240,
+          minWidth: 120,
+          flex: true,
+        ),
+        DesktopColumn(id: 'artist', label: _t('Artist'), width: 168),
+        DesktopColumn(id: 'album', label: _t('Album'), width: 156),
+        DesktopColumn(
+          id: 'duration',
+          label: _t('Time'),
+          width: 58,
+          numeric: true,
+        ),
+        DesktopColumn(id: 'format', label: _t('Format'), width: 76),
+        DesktopColumn(
+          id: 'bitrate',
+          label: 'kbps',
+          width: 52,
+          numeric: true,
+        ),
+        DesktopColumn(
+          id: 'year',
+          label: _t('Year'),
+          width: 48,
+          numeric: true,
+        ),
+        DesktopColumn(id: 'rating', label: '★', width: 38, numeric: true),
+        DesktopColumn(
+          id: 'plays',
+          label: _t('Plays'),
+          width: 46,
+          numeric: true,
+        ),
+      ];
+
+  /// Tracks shown by the desktop table: the filtered library or one playlist,
+  /// then the table's own column sort on top.
+  List<Track> get _desktopList {
+    List<Track> list;
+    if (_desktopPlaylist.isEmpty) {
+      list = List.of(_visible);
+    } else {
+      Map<String, dynamic>? playlist;
+      for (final candidate in _playlistList()) {
+        if ('${candidate['name']}' == _desktopPlaylist) playlist = candidate;
+      }
+      list = playlist == null ? <Track>[] : _playlistTracks(playlist);
+      final query = _search.text.trim().toLowerCase();
+      if (query.isNotEmpty) {
+        list = list
+            .where((t) =>
+                t.title.toLowerCase().contains(query) ||
+                t.artist.toLowerCase().contains(query) ||
+                t.album.toLowerCase().contains(query))
+            .toList();
+      }
+    }
+    if (_desktopSortId.isNotEmpty) {
+      final ratings = _ratingMap();
+      list.sort((a, b) {
+        final result = _desktopCompare(a, b, ratings);
+        return _desktopSortAsc ? result : -result;
+      });
+    }
+    return list;
+  }
+
+  int _desktopCompare(Track a, Track b, Map<String, int> ratings) {
+    switch (_desktopSortId) {
+      case 'artist':
+        return a.artist.toLowerCase().compareTo(b.artist.toLowerCase());
+      case 'album':
+        return a.album.toLowerCase().compareTo(b.album.toLowerCase());
+      case 'duration':
+        return a.durationMs.compareTo(b.durationMs);
+      case 'format':
+        return _formatLabel(a.mimeType).compareTo(_formatLabel(b.mimeType));
+      case 'bitrate':
+        return a.kbps.compareTo(b.kbps);
+      case 'year':
+        return a.year.compareTo(b.year);
+      case 'rating':
+        return (ratings[a.id] ?? 0).compareTo(ratings[b.id] ?? 0);
+      case 'plays':
+        return (_playCounts[a.id] ?? 0).compareTo(_playCounts[b.id] ?? 0);
+      default:
+        return a.title.toLowerCase().compareTo(b.title.toLowerCase());
+    }
+  }
+
+  void _desktopSort(String id) {
+    setState(() {
+      if (_desktopSortId == id) {
+        _desktopSortAsc = !_desktopSortAsc;
+      } else {
+        _desktopSortId = id;
+        _desktopSortAsc = true;
+      }
+    });
+  }
+
+  Widget _desktopLibraryView() {
+    final accent = _settings.accent;
+    final list = _desktopList;
+    final ratings = _ratingMap();
+    final rows = [
+      for (final track in list)
+        DesktopTrackRow(
+          id: track.id,
+          cells: {
+            'title': track.title,
+            'artist': track.artist,
+            'album': track.album,
+            'duration': _time(track.durationMs),
+            'format': _formatLabel(track.mimeType),
+            'bitrate': track.kbps > 0 ? '${track.kbps}' : '',
+            'year': track.year > 0 ? '${track.year}' : '',
+            'rating': (ratings[track.id] ?? 0) > 0
+                ? '★ ${ratings[track.id]}'
+                : '',
+            'plays': '${_playCounts[track.id] ?? 0}',
+          },
+        ),
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(10, 6, 10, 4),
+          child: Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _search,
+                  focusNode: _desktopSearchFocus,
+                  onChanged: (_) => setState(() {}),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    prefixIcon: const Icon(Icons.search, size: 17),
+                    suffixIcon: _search.text.isEmpty
+                        ? null
+                        : IconButton(
+                            icon: const Icon(Icons.close, size: 14),
+                            onPressed: () {
+                              _search.clear();
+                              setState(() {});
+                            },
+                          ),
+                    hintText: _t('Search tracks, artists, albums'),
+                    filled: true,
+                    fillColor: _panel,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide: BorderSide.none,
+                    ),
+                    contentPadding: EdgeInsets.zero,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              IconButton(
+                tooltip: _t('Advanced search'),
+                visualDensity: VisualDensity.compact,
+                onPressed: _openAdvancedSearch,
+                icon: Icon(
+                  Icons.tune_rounded,
+                  size: 17,
+                  color: _advActive > 0 ? accent : Colors.white54,
+                ),
+              ),
+              Text(
+                '${list.length}',
+                style: TextStyle(
+                  fontSize: 10.5,
+                  color: Colors.white.withValues(alpha: .45),
+                ),
+              ),
+              const SizedBox(width: 8),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          child: _desktopTabs(),
+        ),
+        const SizedBox(height: 2),
+        Expanded(
+          child: DesktopTrackTable(
+            rows: rows,
+            columns: _desktopColumns,
+            accent: accent,
+            sortId: _desktopSortId,
+            sortAscending: _desktopSortAsc,
+            onSort: _desktopSort,
+            onPlay: (row) {
+              final index = list.indexWhere((t) => t.id == row.id);
+              if (index >= 0) _playTracks(list, index);
+            },
+            onContext: (row, position) {
+              Track? track;
+              for (final candidate in list) {
+                if (candidate.id == row.id) track = candidate;
+              }
+              if (track != null) _showDesktopTrackMenu(track, position);
+            },
+            onSelectionChanged: (selected) {
+              final ids = {for (final row in selected) row.id};
+              setState(() => _desktopSelection = [
+                    for (final track in list)
+                      if (ids.contains(track.id)) track,
+                  ]);
+            },
+            onTogglePlay: () => _control('togglePlay'),
+            currentId: '${_state['trackId'] ?? ''}',
+            playing: _state['isPlaying'] == true,
+            emptyMessage: _tracks.isEmpty
+                ? _t('No music found on this device. Add audio files and refresh.')
+                : _t('No matching tracks.'),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _desktopTabs() {
+    final playlists = _playlistList();
+    return DesktopPlaylistTabs(
+      accent: _settings.accent,
+      activeId: _desktopPlaylist.isEmpty ? '__library' : _desktopPlaylist,
+      tabs: [
+        DesktopPlaylistTab(
+          id: '__library',
+          label: _t('Library'),
+          icon: Icons.library_music_rounded,
+          count: _tracks.length,
+        ),
+        for (final playlist in playlists)
+          DesktopPlaylistTab(
+            id: '${playlist['name']}',
+            label: '${playlist['name']}',
+            icon: Icons.playlist_play_rounded,
+            count: (playlist['ids'] as List).length,
+          ),
+      ],
+      onSelect: (id) {
+        if (id == '__library') {
+          setState(() {
+            _desktopPlaylist = '';
+            _desktopSortId = 'title';
+          });
+        } else {
+          _openDesktopPlaylist(id);
+        }
+      },
+      onAdd: _openPlaylists,
+      addTooltip: _t('Playlists'),
+    );
+  }
+
+  Widget _desktopSidePanel() {
+    final accent = _settings.accent;
+    final track =
+        _desktopSelection.isNotEmpty ? _desktopSelection.first : _current;
+    final tabs = <(String, IconData, String)>[
+      ('properties', Icons.info_outline_rounded, _t('Properties')),
+      ('cover', Icons.album_rounded, _t('Cover')),
+      ('spectrum', Icons.graphic_eq_rounded, _t('Spectrum')),
+      ('lyrics', Icons.lyrics_rounded, _t('Lyrics')),
+    ];
+    return Container(
+      color: const Color(0xFF0B0B0B),
+      child: Column(
+        children: [
+          Container(
+            height: 30,
+            decoration: const BoxDecoration(
+              border: Border(bottom: BorderSide(color: Colors.white12)),
+            ),
+            child: Row(
+              children: [
+                for (final (id, icon, label) in tabs)
+                  Expanded(
+                    child: Tooltip(
+                      message: label,
+                      child: InkWell(
+                        onTap: () => setState(() => _desktopPanel = id),
+                        child: Container(
+                          decoration: BoxDecoration(
+                            border: Border(
+                              bottom: BorderSide(
+                                width: 2,
+                                color: _desktopPanel == id
+                                    ? accent
+                                    : Colors.transparent,
+                              ),
+                            ),
+                          ),
+                          child: Icon(
+                            icon,
+                            size: 15,
+                            color: _desktopPanel == id
+                                ? accent
+                                : Colors.white38,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: switch (_desktopPanel) {
+              'cover' => _desktopCoverPanel(track),
+              'spectrum' => Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: _SpectrumBars(
+                    accent: accent,
+                    profile: _effectiveProfile,
+                    style: _settings.vizStyle.clamp(0, 2).toInt(),
+                  ),
+                ),
+              'lyrics' => _desktopLyricsPanel(track),
+              _ => _desktopPropertiesPanel(track),
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _desktopCoverPanel(Track? track) {
+    if (track == null) {
+      return Center(
+        child: Text(
+          _t('Nothing playing'),
+          style: const TextStyle(fontSize: 11, color: Colors.white38),
+        ),
+      );
+    }
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final size =
+            (constraints.maxWidth < constraints.maxHeight
+                    ? constraints.maxWidth
+                    : constraints.maxHeight) -
+                32;
+        return Center(
+          child: _Artwork(
+            albumId: track.albumId,
+            size: size.clamp(60, 400).toDouble(),
+            art: _albumArt,
+            active: track.id == '${_state['trackId'] ?? ''}',
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _desktopPropertiesPanel(Track? track) {
+    if (track == null) {
+      return Center(
+        child: Text(
+          _t('Nothing playing'),
+          style: const TextStyle(fontSize: 11, color: Colors.white38),
+        ),
+      );
+    }
+    final added = track.dateAdded > 0
+        ? DateTime.fromMillisecondsSinceEpoch(track.dateAdded)
+            .toString()
+            .split(' ')
+            .first
+        : '';
+    final rows = <(String, String)>[
+      (_t('Title'), track.title),
+      (_t('Artist'), track.artist),
+      (_t('Album'), track.album),
+      if (track.year > 0) (_t('Year'), '${track.year}'),
+      (_t('Time'), _time(track.durationMs)),
+      (_t('Format'), track.qualityLabel),
+      (_t('File'), track.fileName),
+      (_t('Folder'), track.folder),
+      (_t('Added'), added),
+      (_t('Path'), track.uri),
+    ];
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+      children: [
+        for (final (label, value) in rows)
+          if (value.isNotEmpty) _detailRow(label, value),
+      ],
+    );
+  }
+
+  Widget _desktopLyricsPanel(Track? track) {
+    if (track == null) {
+      return Center(
+        child: Text(
+          _t('Nothing playing'),
+          style: const TextStyle(fontSize: 11, color: Colors.white38),
+        ),
+      );
+    }
+    return _DesktopLyrics(
+      track: track,
+      accent: _settings.accent,
+      positionMs: (_state['positionMs'] as num?)?.toInt() ?? 0,
+      onOpenFull: () => _openLyrics(track),
+      tr: _t,
+    );
+  }
+
+  Widget _desktopStatusBar() {
+    final current = _current;
+    final playing = _state['isPlaying'] == true;
+    final position = (_state['positionMs'] as num?)?.toInt() ?? 0;
+    final duration = (_state['durationMs'] as num?)?.toInt() ?? 0;
+    final selectedMs =
+        _desktopSelection.fold<int>(0, (sum, t) => sum + t.durationMs);
+    return DesktopStatusBar(
+      accent: _settings.accent,
+      playing: playing,
+      left: [
+        current == null
+            ? _t('Nothing playing')
+            : '${current.title} — ${current.artist}',
+      ],
+      center: [
+        if (current != null && current.qualityLabel.isNotEmpty)
+          current.qualityLabel,
+        if (duration > 0) '${_time(position)} / ${_time(duration)}',
+      ],
+      right: [
+        if (_desktopSelection.length > 1)
+          '${_desktopSelection.length} ${_t('selected')} · ${_time(selectedMs)}',
+        '${_tracks.length} ${_t('tracks')}',
+        '${_output['name'] ?? 'Default output'}',
+      ],
+    );
+  }
+
+  Future<void> _openCommandPalette() async {
+    await showDesktopCommandPalette(
+      context,
+      accent: _settings.accent,
+      commands: [
+        DesktopCommand(
+          id: 'play-pause',
+          label: _t('Play / Pause'),
+          hint: _t('Playback'),
+          icon: Icons.play_arrow_rounded,
+          run: () => _control('togglePlay'),
+        ),
+        DesktopCommand(
+          id: 'next',
+          label: _t('Next'),
+          hint: _t('Playback'),
+          icon: Icons.skip_next_rounded,
+          run: () => _control('next'),
+        ),
+        DesktopCommand(
+          id: 'previous',
+          label: _t('Previous'),
+          hint: _t('Playback'),
+          icon: Icons.skip_previous_rounded,
+          run: () => _control('previous'),
+        ),
+        DesktopCommand(
+          id: 'shuffle',
+          label: _t('Shuffle'),
+          hint: _t('Playback'),
+          icon: Icons.shuffle_rounded,
+          run: () => _control('toggleShuffle'),
+        ),
+        DesktopCommand(
+          id: 'repeat',
+          label: _t('Repeat'),
+          hint: _t('Playback'),
+          icon: Icons.repeat_rounded,
+          run: () => _control('cycleRepeat'),
+        ),
+        DesktopCommand(
+          id: 'equalizer',
+          label: _t('Equalizer'),
+          hint: _t('Sound'),
+          icon: Icons.equalizer_rounded,
+          run: _openParametricEq,
+        ),
+        DesktopCommand(
+          id: 'rescan',
+          label: _t('Rescan library'),
+          hint: _t('Library'),
+          icon: Icons.refresh_rounded,
+          run: () => _loadLibrary(force: true),
+        ),
+        DesktopCommand(
+          id: 'browse',
+          label: _t('Browse'),
+          hint: _t('Library'),
+          icon: Icons.folder_open_rounded,
+          run: _openBrowse,
+        ),
+        DesktopCommand(
+          id: 'playlists',
+          label: _t('Playlists'),
+          hint: _t('Library'),
+          icon: Icons.queue_music_rounded,
+          run: _openPlaylists,
+        ),
+        DesktopCommand(
+          id: 'settings',
+          label: _t('Settings'),
+          hint: _t('View'),
+          icon: Icons.tune_rounded,
+          run: () => setState(() => _tab = 3),
+        ),
+        DesktopCommand(
+          id: 'sound',
+          label: _t('Sound'),
+          hint: _t('View'),
+          icon: Icons.graphic_eq_rounded,
+          run: () => setState(() => _tab = 2),
+        ),
+        DesktopCommand(
+          id: 'now-playing',
+          label: _t('Playing'),
+          hint: _t('View'),
+          icon: Icons.album_rounded,
+          run: () => setState(() => _tab = 1),
+        ),
+        DesktopCommand(
+          id: 'focus-mode',
+          label: _t('Focus mode'),
+          hint: _t('View'),
+          icon: Icons.visibility_off_outlined,
+          run: () => setState(() => _focusMode = !_focusMode),
+        ),
+        DesktopCommand(
+          id: 'side-panel',
+          label: _desktopRightOpen
+              ? _t('Hide side panel')
+              : _t('Show side panel'),
+          hint: _t('View'),
+          icon: Icons.view_sidebar_rounded,
+          run: () => setState(() => _desktopRightOpen = !_desktopRightOpen),
+        ),
+        DesktopCommand(
+          id: 'filter-all',
+          label: '${_t('All music')} · ${_t('Library')}',
+          hint: _t('Filter'),
+          icon: Icons.library_music_rounded,
+          run: () => setState(() {
+            _tab = 0;
+            _desktopPlaylist = '';
+            _filter = 0;
+          }),
+        ),
+        DesktopCommand(
+          id: 'filter-favorites',
+          label: _t('Favorites'),
+          hint: _t('Filter'),
+          icon: Icons.favorite_rounded,
+          run: () => setState(() {
+            _tab = 0;
+            _desktopPlaylist = '';
+            _filter = 1;
+          }),
+        ),
+        DesktopCommand(
+          id: 'search',
+          label: _t('Search tracks, artists, albums'),
+          hint: _t('Focus the search box'),
+          icon: Icons.search_rounded,
+          run: () {
+            setState(() => _tab = 0);
+            _desktopSearchFocus.requestFocus();
+          },
+        ),
+      ],
+    );
+  }
+
+  void _openSleepTimerSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: _panel,
+      showDragHandle: true,
+      builder: (_) => SafeArea(child: _sleepTimerPanel()),
+    );
+  }
+
+  Future<void> _showDesktopTrackMenu(Track track, Offset position) async {
+    final overlay = Overlay.of(context).context.findRenderObject();
+    if (overlay is! RenderBox) return;
+    final favorite = _favorites.contains(track.id);
+    final action = await showMenu<String>(
+      context: context,
+      color: _panelHigh,
+      position: RelativeRect.fromLTRB(
+        position.dx,
+        position.dy,
+        overlay.size.width - position.dx,
+        overlay.size.height - position.dy,
+      ),
+      items: [
+        PopupMenuItem(
+          value: 'play',
+          height: 34,
+          child: _desktopMenuRow(Icons.play_arrow_rounded, _t('Play'), 'Enter'),
+        ),
+        PopupMenuItem(
+          value: 'play-next',
+          height: 34,
+          child: _desktopMenuRow(
+              Icons.playlist_play_rounded, _t('Play next'), ''),
+        ),
+        const PopupMenuDivider(),
+        PopupMenuItem(
+          value: 'favorite',
+          height: 34,
+          child: _desktopMenuRow(
+            favorite ? Icons.favorite : Icons.favorite_border,
+            favorite ? _t('Remove favorite') : _t('Add to favorites'),
+            '',
+          ),
+        ),
+        PopupMenuItem(
+          value: 'rating',
+          height: 34,
+          child: _desktopMenuRow(
+            Icons.star_outline_rounded,
+            _t('Rating'),
+            (_ratingMap()[track.id] ?? 0) > 0
+                ? '${_ratingMap()[track.id]} ★'
+                : '',
+          ),
+        ),
+        PopupMenuItem(
+          value: 'playlist',
+          height: 34,
+          child: _desktopMenuRow(
+              Icons.queue_music_rounded, _t('Add to playlist'), ''),
+        ),
+        const PopupMenuDivider(),
+        PopupMenuItem(
+          value: 'tags',
+          height: 34,
+          child: _desktopMenuRow(Icons.edit_note_rounded, _t('Edit tags'), ''),
+        ),
+        PopupMenuItem(
+          value: 'cover',
+          height: 34,
+          child: _desktopMenuRow(Icons.image_outlined, _t('Change cover'), ''),
+        ),
+        PopupMenuItem(
+          value: 'lyrics',
+          height: 34,
+          child: _desktopMenuRow(Icons.lyrics_rounded, _t('Lyrics'), ''),
+        ),
+        PopupMenuItem(
+          value: 'trim',
+          height: 34,
+          child: _desktopMenuRow(
+              Icons.content_cut_rounded, _t('Trim and export'), ''),
+        ),
+        const PopupMenuDivider(),
+        PopupMenuItem(
+          value: 'delete',
+          height: 34,
+          child: _desktopMenuRow(
+            Icons.delete_outline_rounded,
+            _t('Delete song'),
+            '',
+            color: Colors.redAccent,
+          ),
+        ),
+      ],
+    );
+    if (!mounted || action == null) return;
+    switch (action) {
+      case 'play':
+        _play(track);
+      case 'play-next':
+        try {
+          await _playerChannel
+              .invokeMethod('playNext', {'track': track.toMap()});
+        } catch (_) {}
+      case 'favorite':
+        _toggleFavorite(track);
+      case 'rating':
+        _showRatingDialog(track);
+      case 'playlist':
+        _addToPlaylist(track);
+      case 'tags':
+        _editTags(track);
+      case 'cover':
+        _changeCover(track);
+      case 'lyrics':
+        _openLyrics(track);
+      case 'trim':
+        _trimExport(track);
+      case 'delete':
+        _deleteTrack(track);
+    }
+  }
+
+  Widget _desktopMenuRow(
+    IconData icon,
+    String label,
+    String shortcut, {
+    Color? color,
+  }) {
+    return Row(
+      children: [
+        Icon(icon, size: 15, color: color ?? Colors.white70),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            label,
+            style: TextStyle(fontSize: 12.5, color: color ?? Colors.white),
+          ),
+        ),
+        if (shortcut.isNotEmpty)
+          Text(
+            shortcut,
+            style: const TextStyle(fontSize: 10, color: Colors.white38),
+          ),
+      ],
     );
   }
 
@@ -9858,6 +11197,35 @@ const _arabic = <String, String>{
   'Set A': 'تحديد A',
   'Set B': 'تحديد B',
   'Clear': 'مسح',
+  // Desktop shell.
+  'File': 'ملف',
+  'View': 'عرض',
+  'Help': 'مساعدة',
+  'Play / Pause': 'تشغيل / إيقاف مؤقت',
+  'Stop': 'إيقاف',
+  'Shuffle': 'عشوائي',
+  'Repeat': 'تكرار',
+  'Equalizer': 'المعادل',
+  'Manage folders': 'إدارة المجلدات',
+  'Command palette': 'لوحة الأوامر',
+  'Hide side panel': 'إخفاء اللوحة الجانبية',
+  'Show side panel': 'إظهار اللوحة الجانبية',
+  'Browse files': 'تصفح الملفات',
+  'Export backup': 'تصدير نسخة احتياطية',
+  'Import backup': 'استيراد نسخة احتياطية',
+  'All music': 'كل الموسيقى',
+  'Top played': 'الأكثر تشغيلًا',
+  'Views': 'الشاشات',
+  'Time': 'المدة',
+  'selected': 'محدد',
+  'Nothing playing': 'لا شيء قيد التشغيل',
+  'Properties': 'الخصائص',
+  'Cover': 'الغلاف',
+  'Spectrum': 'الطيف',
+  'Filter': 'تصفية',
+  'Focus the search box': 'الانتقال إلى مربع البحث',
+  'No lyrics for this track.': 'لا توجد كلمات لهذا المقطع.',
+  'Open lyrics': 'فتح الكلمات',
 };
 
 // ---------------------------------------------------------------------------
@@ -10747,6 +12115,151 @@ class _LyricsSheetState extends State<_LyricsSheet> {
   }
 }
 
+
+/// Compact synced lyrics for the desktop side panel.
+class _DesktopLyrics extends StatefulWidget {
+  const _DesktopLyrics({
+    required this.track,
+    required this.accent,
+    required this.positionMs,
+    required this.onOpenFull,
+    required this.tr,
+  });
+
+  final Track track;
+  final Color accent;
+  final int positionMs;
+  final VoidCallback onOpenFull;
+  final String Function(String) tr;
+
+  @override
+  State<_DesktopLyrics> createState() => _DesktopLyricsState();
+}
+
+class _DesktopLyricsState extends State<_DesktopLyrics> {
+  List<_LyricLine> _lines = const [];
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant _DesktopLyrics old) {
+    super.didUpdateWidget(old);
+    if (old.track.id != widget.track.id) {
+      _loading = true;
+      _lines = const [];
+      _load();
+    }
+  }
+
+  Future<void> _load() async {
+    final id = widget.track.id;
+    try {
+      final text = await _settingsChannel
+          .invokeMethod<String>('getLyrics', widget.track.uri);
+      if (!mounted || widget.track.id != id) return;
+      setState(() {
+        _lines = _parseLyricsText(text ?? '');
+        _loading = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  int get _current {
+    if (_lines.every((line) => line.ms == null)) return -1;
+    var index = -1;
+    for (var i = 0; i < _lines.length; i++) {
+      final ms = _lines[i].ms;
+      if (ms != null && ms <= widget.positionMs) index = i;
+    }
+    return index;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) {
+      return const Center(
+        child: SizedBox(
+          width: 18,
+          height: 18,
+          child: CircularProgressIndicator(strokeWidth: 2),
+        ),
+      );
+    }
+    if (_lines.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                widget.tr('No lyrics for this track.'),
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 11, color: Colors.white38),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton(
+                onPressed: widget.onOpenFull,
+                child: Text(widget.tr('Open lyrics')),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    final current = _current;
+    return Column(
+      children: [
+        Expanded(
+          child: ListView.builder(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+            itemCount: _lines.length,
+            itemBuilder: (context, i) {
+              final line = _lines[i];
+              final active = i == current;
+              return Padding(
+                padding: const EdgeInsets.symmetric(vertical: 3),
+                child: Text(
+                  line.text,
+                  style: TextStyle(
+                    fontSize: active ? 12.5 : 11.5,
+                    height: 1.35,
+                    color: active
+                        ? widget.accent
+                        : Colors.white.withValues(alpha: .55),
+                    fontWeight:
+                        active ? FontWeight.w700 : FontWeight.w400,
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+          child: SizedBox(
+            width: double.infinity,
+            child: TextButton.icon(
+              onPressed: widget.onOpenFull,
+              icon: const Icon(Icons.open_in_full_rounded, size: 14),
+              label: Text(
+                widget.tr('Open lyrics'),
+                style: const TextStyle(fontSize: 11),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
 
 class _SpectrumBars extends StatefulWidget {
   const _SpectrumBars({required this.accent, required this.profile, required this.style});
