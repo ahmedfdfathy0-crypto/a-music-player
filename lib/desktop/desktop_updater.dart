@@ -9,10 +9,10 @@ import 'package:http/http.dart' as http;
 
 import 'desktop_paths.dart';
 
-/// Latest stable release only: GitHub returns the most recent release that is
-/// neither a draft nor a prerelease, so beta builds are never offered.
-const String _repoApi =
-    'https://api.github.com/repos/ahmedfdfathy0-crypto/a-music-player/releases/latest';
+/// Recent releases, newest first. Drafts are only visible to their owner, so
+/// an anonymous request never sees them.
+const String _releasesApi =
+    'https://api.github.com/repos/ahmedfdfathy0-crypto/a-music-player/releases?per_page=30';
 
 const String _userAgent = 'A-Music-Player';
 
@@ -118,6 +118,73 @@ bool isNewerVersion(String latest, String current) {
   return false;
 }
 
+/// Version of a release entry without the `v` prefix.
+String releaseVersion(Map<dynamic, dynamic> release) =>
+    '${release['tag_name'] ?? ''}'.replaceFirst(RegExp(r'^v'), '');
+
+/// The newest non-prerelease version in [releases], or empty.
+String stableReleaseVersion(List<dynamic> releases) {
+  for (final release in releases) {
+    if (release is! Map || release['prerelease'] == true) continue;
+    final version = releaseVersion(release);
+    if (version.isNotEmpty) return version;
+  }
+  return '';
+}
+
+/// A release that can update this build, with the asset for this machine.
+class ReleaseChoice {
+  const ReleaseChoice({
+    required this.version,
+    required this.url,
+    required this.notes,
+    required this.asset,
+    required this.prerelease,
+  });
+
+  final String version;
+  final String url;
+  final String notes;
+  final WindowsAsset asset;
+  final bool prerelease;
+}
+
+/// Picks the newest release newer than [currentVersion] that has a Windows
+/// asset for [architecture].
+///
+/// Stable builds only get stable releases. A build that is already ahead of
+/// the newest stable release (a beta tester) may also get prereleases, so
+/// Beta installs can update to the next Beta instead of being stuck forever.
+ReleaseChoice? selectReleaseForUpdate(
+  List<dynamic> releases, {
+  required String architecture,
+  required String currentVersion,
+}) {
+  final stable = stableReleaseVersion(releases);
+  final allowPrerelease =
+      stable.isEmpty || !isNewerVersion(stable, currentVersion);
+  for (final release in releases) {
+    if (release is! Map) continue;
+    final version = releaseVersion(release);
+    if (version.isEmpty || !isNewerVersion(version, currentVersion)) continue;
+    final prerelease = release['prerelease'] == true;
+    if (prerelease && !allowPrerelease) continue;
+    final asset = selectWindowsAsset(
+      (release['assets'] as List?) ?? const <dynamic>[],
+      architecture,
+    );
+    if (asset == null) continue;
+    return ReleaseChoice(
+      version: version,
+      url: '${release['html_url'] ?? ''}',
+      notes: '${release['body'] ?? ''}',
+      asset: asset,
+      prerelease: prerelease,
+    );
+  }
+  return null;
+}
+
 class _Cancelled implements Exception {
   const _Cancelled();
 }
@@ -172,7 +239,7 @@ class DesktopUpdater {
     }
     try {
       final res = await http.get(
-        Uri.parse(_repoApi),
+        Uri.parse(_releasesApi),
         headers: const {
           'Accept': 'application/vnd.github+json',
           'User-Agent': _userAgent,
@@ -181,36 +248,41 @@ class DesktopUpdater {
       if (res.statusCode != 200) {
         return {'error': 'HTTP ${res.statusCode}'};
       }
-      final json = jsonDecode(res.body) as Map<String, dynamic>;
-      final latest =
-          '${json['tag_name'] ?? ''}'.replaceFirst(RegExp(r'^v'), '');
-      final assets = (json['assets'] as List?) ?? const <dynamic>[];
-      final asset = selectWindowsAsset(assets, architecture);
-      // Not an error: the newest stable release may simply have no Windows
-      // build yet (the Android-only releases). Reporting an error here made
-      // the UI claim there is no internet connection.
+      final decoded = jsonDecode(res.body);
+      final releases = decoded is List ? decoded : const <dynamic>[];
+      if (releases.isEmpty) return {'error': 'No releases found.'};
+      final choice = selectReleaseForUpdate(
+        releases,
+        architecture: architecture,
+        currentVersion: currentVersion,
+      );
+      // Not an error: the newest release may simply have no Windows build
+      // yet (the Android-only releases). Reporting an error here made the UI
+      // claim there is no internet connection.
+      final stable = stableReleaseVersion(releases);
       final info = <String, dynamic>{
-        'latest': latest,
-        'url': '${json['html_url'] ?? ''}',
-        'notes': '${json['body'] ?? ''}',
+        'latest': choice?.version ?? stable,
+        'url': choice?.url ?? '',
+        'notes': choice?.notes ?? '',
         // The UI reuses `apkUrl` for the package of any platform.
-        'apkUrl': asset?.url ?? '',
+        'apkUrl': choice?.asset.url ?? '',
         'currentVersion': currentVersion,
         'currentCode': currentBuild,
         'architecture': architecture,
-        'noWindowsAsset': asset == null,
+        'noWindowsAsset': choice == null,
+        'prerelease': choice?.prerelease ?? false,
       };
-      if (asset == null) return info;
+      if (choice == null) return info;
       _pending = {
-        'latest': latest,
-        'url': asset.url,
-        'digest': asset.digest,
-        'asset': asset.name,
+        'latest': choice.version,
+        'url': choice.asset.url,
+        'digest': choice.asset.digest,
+        'asset': choice.asset.name,
       };
       await _savePending();
-      info['assetName'] = asset.name;
-      info['assetSize'] = asset.size;
-      info['emulated'] = asset.emulated;
+      info['assetName'] = choice.asset.name;
+      info['assetSize'] = choice.asset.size;
+      info['emulated'] = choice.asset.emulated;
       return info;
     } catch (e) {
       return {'error': '$e'};
