@@ -86,7 +86,7 @@ class WebBrowserActivity : Activity() {
       if (el.__aHooked) continue;
       el.__aHooked = true;
       var report = function () {
-        try { AndroidMedia.onMediaState(!el.paused && !el.ended, mediaTitle(), location.host); } catch (e) {}
+        try { AndroidMedia.onMediaState(!el.paused && !el.ended && !el.muted, mediaTitle(), location.host); } catch (e) {}
       };
       var events = ['play', 'playing', 'pause', 'ended', 'waiting'];
       for (var j = 0; j < events.length; j++) el.addEventListener(events[j], function () { setTimeout(report, 60); });
@@ -94,11 +94,18 @@ class WebBrowserActivity : Activity() {
   }
   window.__aMediaControl = function (cmd) {
     var els = document.querySelectorAll('audio,video');
+    var anyPlaying = false;
+    for (var i = 0; i < els.length; i++) {
+      if (!els[i].paused && !els[i].ended) { anyPlaying = true; break; }
+    }
     for (var i = 0; i < els.length; i++) {
       var el = els[i];
-      if (cmd === 'pause' && !el.paused) el.pause();
-      if (cmd === 'play' && el.paused) { try { el.play(); } catch (e) {} }
-      if (cmd === 'toggle') { if (el.paused) { try { el.play(); } catch (e) {} } else { el.pause(); } }
+      if (cmd === 'pause' || (cmd === 'toggle' && anyPlaying)) {
+        if (!el.paused) el.pause();
+      } else if (cmd === 'play' || (cmd === 'toggle' && !anyPlaying)) {
+        if (el.paused) { try { el.play(); } catch (e) {} }
+        if (cmd === 'toggle') break;
+      }
     }
   };
   setInterval(function () {
@@ -106,7 +113,7 @@ class WebBrowserActivity : Activity() {
     var playing = false;
     var els = document.querySelectorAll('audio,video');
     for (var i = 0; i < els.length; i++) {
-      if (!els[i].paused && !els[i].ended) { playing = true; break; }
+      if (!els[i].paused && !els[i].ended && !els[i].muted) { playing = true; break; }
     }
     try {
       if (!playing && navigator.mediaSession && navigator.mediaSession.playbackState === 'playing') playing = true;
@@ -202,6 +209,18 @@ class WebBrowserActivity : Activity() {
             addView(tools)
         }
         root.addView(toolsScroll)
+
+        root.addView(
+            TextView(this).apply {
+                text = s(
+                    "Some sites stop streaming when you leave the app; background playback depends on the site.",
+                    "قد تُوقف بعض المواقع البث عند الخروج من التطبيق؛ التشغيل في الخلفية يعتمد على الموقع.",
+                )
+                textSize = 10f
+                setTextColor(0xFF9E9E9E.toInt())
+                setPadding(dp(12), dp(2), dp(12), dp(4))
+            },
+        )
 
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
