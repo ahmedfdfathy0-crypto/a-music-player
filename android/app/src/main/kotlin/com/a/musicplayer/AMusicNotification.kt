@@ -146,6 +146,13 @@ class AMusicNotificationProvider(
 
     override fun handleCustomCommand(session: MediaSession, action: String, extras: Bundle): Boolean = false
 
+    /** Media3 1.11 asks the provider for the channel it should post on. */
+    override fun getNotificationChannelInfo(): MediaNotification.Provider.NotificationChannelInfo =
+        MediaNotification.Provider.NotificationChannelInfo(
+            CHANNEL_ID,
+            context.getString(R.string.notification_channel_name),
+        )
+
     private fun action(iconRes: Int, title: String, requestCode: Int, actionName: String): Notification.Action {
         val intent = Intent(context, PlaybackService::class.java).setAction(actionName)
         val pending = PendingIntent.getService(

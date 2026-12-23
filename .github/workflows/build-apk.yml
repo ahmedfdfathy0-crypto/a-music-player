@@ -12,7 +12,8 @@ permissions:
 jobs:
   build:
     # v3.0.0 and v3.0.1 are built and published by their release-*.yml workflows.
-    if: github.ref != 'refs/tags/v3.0.0' && github.ref != 'refs/tags/v3.0.1'
+    # Beta tags belong to the hand-made Windows Beta release: never attach APKs there.
+    if: github.ref != 'refs/tags/v3.0.0' && github.ref != 'refs/tags/v3.0.1' && !contains(github.ref_name, 'beta')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
