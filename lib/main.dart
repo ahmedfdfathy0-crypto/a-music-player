@@ -3923,8 +3923,84 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     );
   }
 
-  Future<void> _playTracksRaw(List<Map<String, dynamic>> tracks) async {
-    try {
+  Future<void> _manageLibraryFolders() async {
+    List<String> folders = const [];
+    Future<void> reload() async {
+      try {
+        final rows = await _settingsChannel.invokeMethod<List<dynamic>>('getLibraryFolders') ?? [];
+        folders = rows.map((e) => '$e').toList();
+      } catch (_) {
+        folders = const [];
+      }
+    }
+
+    await reload();
+    if (!mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: _panel,
+      showDragHandle: true,
+      builder: (sheet) => StatefulBuilder(
+        builder: (context, setSheetState) => SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: const Icon(Icons.folder_open_rounded),
+                title: Text(_t('Music folders')),
+                subtitle: Text(
+                  _t('Folders scanned for local music'),
+                  style: const TextStyle(fontSize: 11),
+                ),
+              ),
+              if (folders.isEmpty)
+                ListTile(
+                  dense: true,
+                  title: Text(_t('No folders yet'), style: const TextStyle(fontSize: 12)),
+                ),
+              for (final folder in folders)
+                ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.folder_outlined, size: 18),
+                  title: Text(folder, style: const TextStyle(fontSize: 12)),
+                  trailing: IconButton(
+                    icon: const Icon(Icons.close_rounded, size: 16),
+                    onPressed: () async {
+                      try {
+                        final rows = await _settingsChannel.invokeMethod<List<dynamic>>(
+                              'removeLibraryFolder',
+                              folder,
+                            ) ??
+                            [];
+                        folders = rows.map((e) => '$e').toList();
+                      } catch (_) {}
+                      await _loadLibrary(force: true);
+                      if (sheet.mounted) setSheetState(() {});
+                    },
+                  ),
+                ),
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.create_new_folder_outlined, size: 18),
+                title: Text(_t('Add folder'), style: const TextStyle(fontSize: 13)),
+                onTap: () async {
+                  try {
+                    final rows = await _settingsChannel.invokeMethod<List<dynamic>>('addLibraryFolder') ?? [];
+                    folders = rows.map((e) => '$e').toList();
+                  } catch (_) {}
+                  await _loadLibrary(force: true);
+                  if (sheet.mounted) setSheetState(() {});
+                },
+              ),
+              const SizedBox(height: 8),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _playTracksRaw(List<Map<String, dynamic>> tracks) async {    try {
       await _playerChannel.invokeMethod('playQueue', {
         'tracks': tracks,
         'startIndex': 0,
@@ -8085,7 +8161,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
             ListTile(
               contentPadding: EdgeInsets.zero,
               dense: true,
-              title: Text(_t('Storage & cache'), style: TextStyle(fontSize: 13)),
+              title: Text(_t('Storage & cache'), style: const TextStyle(fontSize: 13)),
               subtitle: Text(
                 _t('Manage cached lyrics and library data'),
                 style: const TextStyle(fontSize: 11, color: Colors.white),
@@ -8093,6 +8169,18 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               trailing: const Icon(Icons.cleaning_services_outlined, size: 18, color: Colors.white),
               onTap: _manageCaches,
             ),
+            if (!Platform.isAndroid)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                title: Text(_t('Music folders'), style: const TextStyle(fontSize: 13)),
+                subtitle: Text(
+                  _t('Folders scanned for local music'),
+                  style: const TextStyle(fontSize: 11, color: Colors.white),
+                ),
+                trailing: const Icon(Icons.folder_open_rounded, size: 18, color: Colors.white),
+                onTap: _manageLibraryFolders,
+              ),
             ListTile(
               contentPadding: EdgeInsets.zero,
               dense: true,
@@ -9530,6 +9618,11 @@ const _arabic = <String, String>{
       'كلمات الأغاني وكاش المكتبة يُعاد بناؤهما تلقائيًا.',
   'Caches cleared.': 'تم مسح الكاش.',
   'Manage cached lyrics and library data': 'إدارة الكلمات المحفوظة وبيانات المكتبة المؤقتة',
+  // Desktop library folders
+  'Music folders': 'مجلدات الموسيقى',
+  'Folders scanned for local music': 'المجلدات التي تُمسح بحثًا عن الموسيقى المحلية',
+  'Add folder': 'إضافة مجلد',
+  'No folders yet': 'لا توجد مجلدات بعد',
   // Personal pack: listening recap (2.0.9)
   'LISTENING RECAP': 'ملخّص الاستماع',
   'Clear history': 'مسح السجل',
