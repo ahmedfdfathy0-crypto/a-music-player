@@ -1,7 +1,7 @@
 name: a_music_player
 description: Offline-first music player with a native Android audio engine.
 publish_to: 'none'
-version: 2.0.12+55
+version: 3.0.0+60
 
 environment:
   sdk: '>=3.14.3 <4.0.0'
@@ -10,6 +10,9 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  just_audio: ^0.10.6
+  audio_service: ^0.18.19
+  http: ^1.7.0
 
 dev_dependencies:
   flutter_test:
@@ -21,6 +24,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/brand/
+    - docs/catalog.json
 
 flutter_launcher_icons:
   android: true

@@ -11,6 +11,8 @@ permissions:
 
 jobs:
   build:
+    # v3.0.0 is built and published by release-3-0-0.yml instead.
+    if: github.ref != 'refs/tags/v3.0.0'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

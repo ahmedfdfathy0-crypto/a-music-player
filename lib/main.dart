@@ -14,6 +14,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'cue.dart';
+import 'online_music.dart';
 
 const _panel = Color(0xFF111111);
 const _panelHigh = Color(0xFF181818);
@@ -938,8 +939,6 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
   Map<String, dynamic> _output = {};
   String? _lastAutoOutput;
   String? _lastOutputKey;
-  Map<String, dynamic> _downloadState = {};
-  Timer? _downloadPoll;
   Color? _moodColor;
   Map<String, dynamic> _dsp = {
     'processed': false,
@@ -2302,204 +2301,16 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
 
   // -- local assistant -----------------------------------------------------
 
-  Future<void> _openUrlMusic() async {
-    final controller = TextEditingController();
-    final choice = await showDialog<Map<String, String>>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: _panel,
-        title: Text(_t('Music from the internet'), style: const TextStyle(fontSize: 16)),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: controller,
-              decoration: const InputDecoration(hintText: 'https://example.com/song.mp3'),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              _t('Direct audio links only (MP3, M4A, OGG, FLAC). YouTube and Spotify cannot be downloaded here.'),
-              style: const TextStyle(fontSize: 11, color: Colors.white, height: 1.4),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(_t('Cancel'))),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, {'action': 'play', 'url': controller.text.trim()}),
-            child: Text(_t('Play')),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, {'action': 'download', 'url': controller.text.trim()}),
-            child: Text(_t('Download to phone')),
-          ),
-        ],
-      ),
-    );
-    controller.dispose();
-    final url = choice?['url'] ?? '';
-    if (url.isEmpty) return;
-    final title = Uri.parse(url).pathSegments.isEmpty ? 'Audio' : Uri.parse(url).pathSegments.last;
-    if (choice?['action'] == 'play') {
-      try {
-        await _playerChannel.invokeMethod('playStream', {'url': url, 'title': title});
-        await _refreshState();
-      } catch (_) {}
-      return;
-    }
-    try {
-      final state = await _playerChannel.invokeMapMethod<String, dynamic>(
-        'downloadAudio',
-        {'url': url, 'title': title},
-      );
-      if (mounted && state != null) setState(() => _downloadState = state);
-      _downloadPoll?.cancel();
-      _downloadPoll = Timer.periodic(const Duration(milliseconds: 600), (_) => _pollDownload());
-    } catch (_) {}
-  }
-
-  Future<void> _pollDownload() async {
-    try {
-      final state = await _playerChannel.invokeMapMethod<String, dynamic>('getDownloadState');
-      if (!mounted || state == null) return;
-      setState(() => _downloadState = state);
-      final status = '${state['status'] ?? ''}';
-      if (status == 'done' || status == 'error') {
-        _downloadPoll?.cancel();
-        if (status == 'done') {
-          _reportError('${_t('Saved to the phone')}: ${state['savedName'] ?? ''}');
-          _loadLibrary(force: true);
-        } else {
-          _reportError('${state['error'] ?? ''}');
-        }
-      }
-    } catch (_) {}
-  }
-
-  /// In-app search over legal online previews (iTunes catalogue).
+  /// Full online page: iTunes catalogue, complete Quran and free archive audio.
   Future<void> _openOnlineSearch() async {
-    final controller = TextEditingController(text: _search.text);
-    final query = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: _panel,
-        title: Text(_t('Search the internet'), style: const TextStyle(fontSize: 16)),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          decoration: InputDecoration(hintText: _t('Song or artist name')),
-          onSubmitted: (v) => Navigator.pop(ctx, v),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(_t('Cancel'))),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, controller.text),
-            child: Text(_t('Search')),
-          ),
-        ],
-      ),
-    );
-    controller.dispose();
-    final text = query?.trim() ?? '';
-    if (text.isEmpty) return;
-    List<Map<String, dynamic>> results = [];
-    try {
-      final rows = await _playerChannel.invokeListMethod<dynamic>('searchOnline', text);
-      results = (rows ?? [])
-          .whereType<Map>()
-          .map((e) => e.map((k, v) => MapEntry('$k', v)))
-          .toList();
-    } catch (_) {}
-    if (!mounted) return;
-    if (results.isEmpty) {
-      _reportError(_t('Nothing found or no internet connection.'));
-      return;
-    }
-    final accent = _settings.accent;
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: const Color(0xFF0B0B0D),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (sheet) => SizedBox(
-        height: MediaQuery.of(context).size.height * 0.7,
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(18, 14, 8, 4),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      '${_t('Results')} · $text',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-                    ),
-                  ),
-                  IconButton(
-                    onPressed: () => Navigator.pop(sheet),
-                    icon: const Icon(Icons.close_rounded, size: 20),
-                  ),
-                ],
-              ),
-            ),
-            const Divider(height: 1, color: Colors.white12),
-            Expanded(
-              child: ListView.builder(
-                itemCount: results.length,
-                itemBuilder: (_, i) {
-                  final r = results[i];
-                  final album = '${r['album'] ?? ''}';
-                  return ListTile(
-                    leading: Icon(Icons.music_note_rounded, color: accent),
-                    title: Text(
-                      '${r['title'] ?? ''}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 13),
-                    ),
-                    subtitle: Text(
-                      album.isEmpty ? '${r['artist'] ?? ''}' : '${r['artist'] ?? ''} · $album',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 11),
-                    ),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          _time((r['durationMs'] as num?)?.toInt() ?? 0),
-                          style: const TextStyle(fontSize: 11),
-                        ),
-                        IconButton(
-                          onPressed: () async {
-                            try {
-                              await _playerChannel.invokeMethod('playStream', {
-                                'url': '${r['url']}',
-                                'title': '${r['title']} — ${r['artist']}',
-                              });
-                              await _refreshState();
-                            } catch (_) {}
-                          },
-                          icon: Icon(Icons.play_circle_outline_rounded, color: accent),
-                        ),
-                      ],
-                    ),
-                  );
-                },
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.all(10),
-              child: Text(
-                _t('30-second legal previews from the iTunes catalogue.'),
-                style: const TextStyle(fontSize: 10, color: Colors.white),
-              ),
-            ),
-          ],
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => OnlineMusicScreen(
+          tr: _t,
+          accent: _settings.accent,
+          initialQuery: _search.text.trim(),
+          onDownloaded: () => _loadLibrary(force: true),
+          onPlayed: () => _refreshState(),
         ),
       ),
     );
@@ -8200,38 +8011,6 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               icon: const Icon(Icons.add_rounded, size: 17),
               label: Text(_t('Add station')),
             ),
-            TextButton.icon(
-              onPressed: _openUrlMusic,
-              icon: const Icon(Icons.link_rounded, size: 17),
-              label: Text(_t('Play or download a link')),
-            ),
-            if ('${_downloadState['status']}' == 'downloading')
-              Row(
-                children: [
-                  Expanded(
-                    child: LinearProgressIndicator(
-                      value: ((_downloadState['progress'] as num?)?.toInt() ?? 0) > 0
-                          ? ((_downloadState['progress'] as num).toInt() / 100)
-                          : null,
-                      minHeight: 3,
-                      color: accent,
-                      backgroundColor: Colors.white10,
-                    ),
-                  ),
-                  IconButton(
-                    visualDensity: VisualDensity.compact,
-                    tooltip: _t('Cancel'),
-                    onPressed: () async {
-                      try {
-                        final state = await _playerChannel
-                            .invokeMapMethod<String, dynamic>('cancelAudioDownload');
-                        if (mounted && state != null) setState(() => _downloadState = state);
-                      } catch (_) {}
-                    },
-                    icon: const Icon(Icons.stop_circle_outlined, size: 16),
-                  ),
-                ],
-              ),
           ],
         ),
         const SizedBox(height: 12),
@@ -9678,6 +9457,29 @@ const _arabic = <String, String>{
   '30-second legal previews from the iTunes catalogue.':
       'معاينات 30 ثانية قانونية من كتالوج iTunes.',
   'Search and play online': 'بحث وتشغيل من الإنترنت',
+  'Quran': 'القرآن',
+  'Free music': 'موسيقى حرة',
+  'Songs': 'أغانٍ',
+  'Videos': 'فيديوهات',
+  'Artist only': 'الفنان فقط',
+  'Complete Quran': 'القرآن كامل',
+  'suras': 'سورة',
+  'Free full albums': 'ألبومات كاملة مجانية',
+  'Audio file': 'ملف صوتي',
+  'Search a reciter name, or tap Complete Quran': 'ابحث باسم القارئ، أو اضغط «القرآن كامل»',
+  'Search free music on the Internet Archive': 'ابحث في الموسيقى الحرة على Internet Archive',
+  'Search a song, an artist or an album': 'ابحث عن أغنية أو فنان أو ألبوم',
+  'No reciters found.': 'لم يُعثر على قرّاء.',
+  'No free music found.': 'لم تُعثر على موسيقى حرة.',
+  'No results. Try another search.': 'لا توجد نتائج. جرّب بحثًا آخر.',
+  'Load more': 'المزيد',
+  'Downloading': 'جارٍ التنزيل',
+  'Download all': 'تنزيل الكل',
+  'files?': 'ملفًا؟',
+  'This can take a while and use a lot of storage.':
+      'قد يستغرق وقتًا ويستهلك مساحة كبيرة.',
+  'Downloaded': 'تم التنزيل',
+  'Reciter': 'قارئ',
   'Online': 'أونلاين',
   'Layout': 'التخطيط',
   'Auto': 'تلقائي',

@@ -110,9 +110,10 @@ object TrimExporter {
             val mime = inputFormat.getString(MediaFormat.KEY_MIME)
                 ?: throw IllegalStateException("Unknown audio format.")
             extractor.seekTo(startUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
-            codec = MediaCodec.createDecoderByType(mime)
-            codec.configure(inputFormat, null, null, 0)
-            codec.start()
+            val decoder = MediaCodec.createDecoderByType(mime)
+            codec = decoder
+            decoder.configure(inputFormat, null, null, 0)
+            decoder.start()
             val info = MediaCodec.BufferInfo()
             var sampleRate = inputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
             var channels = inputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 2)
@@ -126,25 +127,25 @@ object TrimExporter {
             var outputDone = false
             while (!outputDone) {
                 if (!inputDone) {
-                    val inIndex = codec.dequeueInputBuffer(10_000)
+                    val inIndex = decoder.dequeueInputBuffer(10_000)
                     if (inIndex >= 0) {
-                        val input = codec.getInputBuffer(inIndex)
+                        val input = decoder.getInputBuffer(inIndex)
                             ?: throw IllegalStateException("Decoder input buffer missing.")
                         val size = extractor.readSampleData(input, 0)
                         if (size < 0) {
-                            codec.queueInputBuffer(
+                            decoder.queueInputBuffer(
                                 inIndex, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM,
                             )
                             inputDone = true
                         } else {
-                            codec.queueInputBuffer(inIndex, 0, size, extractor.sampleTime, 0)
+                            decoder.queueInputBuffer(inIndex, 0, size, extractor.sampleTime, 0)
                             extractor.advance()
                         }
                     }
                 }
-                when (val outIndex = codec.dequeueOutputBuffer(info, 10_000)) {
+                when (val outIndex = decoder.dequeueOutputBuffer(info, 10_000)) {
                     MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                        val outFormat = codec.outputFormat
+                        val outFormat = decoder.outputFormat
                         sampleRate = outFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
                         channels = outFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 2)
                         if (outFormat.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
@@ -153,7 +154,7 @@ object TrimExporter {
                     }
                     MediaCodec.INFO_TRY_AGAIN_LATER -> Unit
                     else -> if (outIndex >= 0) {
-                        val buffer = codec.getOutputBuffer(outIndex)
+                        val buffer = decoder.getOutputBuffer(outIndex)
                         if (buffer != null && info.size > 0 &&
                             info.presentationTimeUs in startUs..endUs
                         ) {
@@ -178,7 +179,7 @@ object TrimExporter {
                                 dataBytes += chunk.size
                             }
                         }
-                        codec.releaseOutputBuffer(outIndex, false)
+                        decoder.releaseOutputBuffer(outIndex, false)
                         if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) {
                             outputDone = true
                         }

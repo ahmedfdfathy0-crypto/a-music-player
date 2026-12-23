@@ -278,9 +278,27 @@ class MainActivity : FlutterActivity() {
                     result.success(AudioDownloader.state())
                 }
                 "searchOnline" -> {
-                    val query = call.arguments as? String ?: ""
+                    val args = call.arguments as? Map<*, *>
+                    val source = args?.get("source") as? String ?: "itunes"
+                    val query = (args?.get("query") as? String)
+                        ?: (call.arguments as? String)
+                        ?: ""
+                    val entity = args?.get("entity") as? String ?: "song"
+                    val limit = (args?.get("limit") as? Number)?.toInt() ?: 25
+                    val offset = (args?.get("offset") as? Number)?.toInt() ?: 0
+                    val artistOnly = args?.get("artistOnly") as? Boolean ?: false
+                    val page = (args?.get("page") as? Number)?.toInt() ?: 1
+                    val server = args?.get("server") as? String ?: ""
+                    val surahList = args?.get("surahList") as? String ?: ""
+                    val identifier = args?.get("identifier") as? String ?: ""
                     Thread {
-                        val rows = searchOnlineMusic(query)
+                        val rows = when (source) {
+                            "quran_reciters" -> quranReciters(query)
+                            "quran_surahs" -> quranSurahs(server, surahList)
+                            "archive" -> archiveSearch(query, page)
+                            "archive_files" -> archiveFiles(identifier)
+                            else -> searchOnlineMusic(query, entity, limit, offset, artistOnly)
+                        }
                         runOnUiThread { result.success(rows) }
                     }.start()
                 }
@@ -1486,12 +1504,28 @@ class MainActivity : FlutterActivity() {
     }
 
     /** Legal online search: iTunes previews (30 s) for almost any song. */
-    private fun searchOnlineMusic(query: String): List<Map<String, Any?>> {
+    /**
+     * One page of iTunes catalogue results. [entity] is song, album, artist or
+     * musicVideo; [artistOnly] restricts the term to the artist name so a
+     * singer's whole catalogue can be paged through instead of a handful.
+     */
+    private fun searchOnlineMusic(
+        query: String,
+        entity: String,
+        limit: Int,
+        offset: Int,
+        artistOnly: Boolean,
+    ): List<Map<String, Any?>> {
         if (query.isBlank()) return emptyList()
+        val safeEntity = entity.takeIf { it in setOf("song", "album", "artist", "musicVideo") } ?: "song"
+        // The catalogue calls artists "musicArtist"; the UI keeps the short name.
+        val apiEntity = if (safeEntity == "artist") "musicArtist" else safeEntity
         return try {
             val url = "https://itunes.apple.com/search?term=" +
                 java.net.URLEncoder.encode(query, "UTF-8") +
-                "&media=music&entity=song&limit=15"
+                "&media=music&entity=$apiEntity" +
+                "&limit=${limit.coerceIn(1, 200)}&offset=${offset.coerceAtLeast(0)}" +
+                (if (artistOnly) "&attribute=artistTerm" else "")
             val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
             conn.setRequestProperty("User-Agent", "A-Music-Player")
             conn.connectTimeout = 8000
@@ -1503,22 +1537,203 @@ class MainActivity : FlutterActivity() {
                 (0 until results.length()).mapNotNull { i ->
                     val row = results.getJSONObject(i)
                     val preview = row.optString("previewUrl")
-                    if (preview.isEmpty()) {
-                        null
-                    } else {
-                        mapOf(
-                            "title" to row.optString("trackName"),
-                            "artist" to row.optString("artistName"),
-                            "album" to row.optString("collectionName"),
-                            "durationMs" to row.optLong("trackTimeMillis"),
-                            "url" to preview,
-                            "art" to row.optString("artworkUrl100"),
-                        )
+                    val trackId = row.optLong("trackId", 0L)
+                    val collectionId = row.optLong("collectionId", 0L)
+                    val artistId = row.optLong("artistId", 0L)
+                    val id = when {
+                        trackId > 0 -> trackId
+                        collectionId > 0 -> collectionId
+                        else -> artistId
                     }
+                    // Albums and artists have no preview; they open their songs.
+                    if (preview.isEmpty() && safeEntity == "song") return@mapNotNull null
+                    mapOf(
+                        "kind" to safeEntity,
+                        "id" to id,
+                        "trackId" to trackId,
+                        "collectionId" to collectionId,
+                        "artistId" to artistId,
+                        "title" to when (safeEntity) {
+                            "artist" -> row.optString("artistName")
+                            "album" -> row.optString("collectionName")
+                            else -> row.optString("trackName").ifBlank { row.optString("collectionName") }
+                        },
+                        "artist" to row.optString("artistName"),
+                        "album" to row.optString("collectionName"),
+                        "durationMs" to row.optLong("trackTimeMillis"),
+                        "url" to preview,
+                        "art" to row.optString("artworkUrl100"),
+                        "genre" to row.optString("primaryGenreName"),
+                        "year" to row.optString("releaseDate").take(4),
+                        "trackCount" to row.optInt("trackCount"),
+                    )
                 }
             } finally {
                 conn.disconnect()
             }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    // -- Quran: full surahs from the open mp3quran.net library ---------------
+
+    private var quranRecitersCache: JSONArray? = null
+    private var surahNames: Map<Int, String>? = null
+
+    private fun quranReciters(query: String): List<Map<String, Any?>> {
+        val cachedReciters = quranRecitersCache
+        val reciters = if (cachedReciters != null) {
+            cachedReciters
+        } else {
+            val loaded = try {
+                httpText("https://mp3quran.net/api/v3/reciters?language=ar")
+                    ?.let { JSONObject(it).optJSONArray("reciters") }
+            } catch (_: Exception) {
+                null
+            }
+            if (loaded == null) return emptyList()
+            quranRecitersCache = loaded
+            loaded
+        }
+        val term = query.trim()
+        val rows = mutableListOf<Map<String, Any?>>()
+        for (i in 0 until reciters.length()) {
+            val reciter = reciters.getJSONObject(i)
+            val name = reciter.optString("name")
+            if (term.isNotEmpty() && !name.contains(term)) continue
+            val moshafs = reciter.optJSONArray("moshaf") ?: continue
+            for (j in 0 until moshafs.length()) {
+                val moshaf = moshafs.getJSONObject(j)
+                rows.add(
+                    mapOf(
+                        "kind" to "quranReciter",
+                        "id" to "${reciter.optInt("id")}-${moshaf.optInt("id")}",
+                        "title" to name,
+                        "artist" to moshaf.optString("name"),
+                        "album" to "",
+                        "durationMs" to 0,
+                        "url" to "",
+                        "server" to moshaf.optString("server"),
+                        "surahList" to moshaf.optString("surah_list"),
+                        "surahTotal" to moshaf.optInt("surah_total"),
+                        "art" to "",
+                    ),
+                )
+            }
+        }
+        return rows
+    }
+
+    private fun quranSurahs(server: String, surahList: String): List<Map<String, Any?>> {
+        val cachedNames = surahNames
+        val names = if (cachedNames != null) {
+            cachedNames
+        } else {
+            val loaded = try {
+                httpText("https://mp3quran.net/api/v3/suwar")
+                    ?.let { JSONObject(it).optJSONArray("suwar") }
+                    ?.let { arr ->
+                        (0 until arr.length()).associate { i ->
+                            val row = arr.getJSONObject(i)
+                            row.optInt("id") to row.optString("name")
+                        }
+                    }
+            } catch (_: Exception) {
+                null
+            }
+            if (loaded == null) return emptyList()
+            surahNames = loaded
+            loaded
+        }
+        val base = server.trimEnd('/') + "/"
+        return surahList.split(',')
+            .mapNotNull { it.trim().toIntOrNull() }
+            .distinct()
+            .mapNotNull { number ->
+                val name = names[number] ?: return@mapNotNull null
+                mapOf(
+                    "kind" to "quranSurah",
+                    "id" to number,
+                    "title" to "سورة $name",
+                    "artist" to "",
+                    "album" to "",
+                    "durationMs" to 0,
+                    "url" to base + String.format(java.util.Locale.US, "%03d", number) + ".mp3",
+                    "art" to "",
+                    "surah" to number,
+                )
+            }
+    }
+
+    // -- Internet Archive: free full-length audio ----------------------------
+
+    private fun archiveSearch(query: String, page: Int): List<Map<String, Any?>> {
+        if (query.isBlank()) return emptyList()
+        return try {
+            val q = java.net.URLEncoder.encode("mediatype:audio AND ($query)", "UTF-8")
+            val url = "https://archive.org/advancedsearch.php?q=$q" +
+                "&fl%5B%5D=identifier&fl%5B%5D=title&fl%5B%5D=creator&fl%5B%5D=year" +
+                "&rows=30&page=${page.coerceAtLeast(1)}&output=json"
+            val text = httpText(url) ?: return emptyList()
+            val docs = JSONObject(text).optJSONObject("response")?.optJSONArray("docs")
+                ?: return emptyList()
+            (0 until docs.length()).mapNotNull { i ->
+                val doc = docs.getJSONObject(i)
+                val id = doc.optString("identifier")
+                if (id.isEmpty()) {
+                    null
+                } else {
+                    val creator = doc.opt("creator")?.let { value ->
+                        if (value is JSONArray) value.optString(0) else value.toString()
+                    }.orEmpty()
+                    mapOf(
+                        "kind" to "archiveItem",
+                        "id" to id,
+                        "title" to doc.optString("title").ifBlank { id },
+                        "artist" to creator,
+                        "album" to "",
+                        "durationMs" to 0,
+                        "url" to "",
+                        "art" to "",
+                        "year" to doc.optString("year"),
+                    )
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun archiveFiles(identifier: String): List<Map<String, Any?>> {
+        if (identifier.isBlank()) return emptyList()
+        return try {
+            val text = httpText(
+                "https://archive.org/metadata/" +
+                    java.net.URLEncoder.encode(identifier, "UTF-8"),
+            ) ?: return emptyList()
+            val files = JSONObject(text).optJSONArray("files") ?: return emptyList()
+            (0 until files.length()).mapNotNull { i ->
+                val file = files.getJSONObject(i)
+                val format = file.optString("format")
+                val playable = format.contains("MP3", true) ||
+                    format.contains("FLAC", true) ||
+                    format.contains("Ogg", true)
+                if (!playable) return@mapNotNull null
+                val name = file.optString("name")
+                if (name.isEmpty()) return@mapNotNull null
+                mapOf(
+                    "kind" to "archiveFile",
+                    "id" to name,
+                    "title" to file.optString("title").ifBlank { name.substringBeforeLast('.') },
+                    "artist" to file.optString("artist"),
+                    "album" to identifier,
+                    "durationMs" to ((file.optString("length").toDoubleOrNull() ?: 0.0) * 1000).toLong(),
+                    "url" to "https://archive.org/download/$identifier/" + Uri.encode(name),
+                    "art" to "",
+                    "size" to file.optString("size"),
+                )
+            }.take(300)
         } catch (_: Exception) {
             emptyList()
         }

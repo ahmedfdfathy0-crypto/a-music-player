@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "note": "Sample free/independent catalogue for CustomJsonSource. Every stream is a complete recording from the Internet Archive public-domain collection; replace the entries with your own hosted files and keep the license fields accurate.",
+  "tracks": [
+    {
+      "id": "ar-001",
+      "title": "Kalby youhadossany",
+      "artist": "Nahem Simon",
+      "album": "78rpm · Arabic",
+      "streamUrl": "https://archive.org/download/loc-jukebox-20854-kalby-youhadossany/jukebox-20854_kalby-youhadossany.mp3",
+      "artworkUrl": "https://archive.org/services/img/loc-jukebox-20854-kalby-youhadossany",
+      "durationMs": 190770,
+      "licenseType": "pd",
+      "licenseName": "Public Domain Mark 1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/mark/1.0/",
+      "attribution": "Nahem Simon — Kalby youhadossany, 78rpm record, Library of Congress / Internet Archive",
+      "sourceUrl": "https://archive.org/details/loc-jukebox-20854-kalby-youhadossany"
+    },
+    {
+      "id": "ar-002",
+      "title": "Ya Mnagrashi",
+      "artist": "Louis Wardiny",
+      "album": "78rpm · Arabic",
+      "streamUrl": "https://archive.org/download/loc-jukebox-23690-ya-mnagrashi/jukebox-23690_ya-mnagrashi.mp3",
+      "artworkUrl": "https://archive.org/services/img/loc-jukebox-23690-ya-mnagrashi",
+      "durationMs": 178230,
+      "licenseType": "pd",
+      "licenseName": "Public Domain Mark 1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/mark/1.0/",
+      "attribution": "Louis Wardiny — Ya Mnagrashi, 78rpm record, Library of Congress / Internet Archive",
+      "sourceUrl": "https://archive.org/details/loc-jukebox-23690-ya-mnagrashi"
+    },
+    {
+      "id": "ar-003",
+      "title": "Ya Bay",
+      "artist": "Anissa Zouina",
+      "album": "78rpm · Maghreb",
+      "streamUrl": "https://archive.org/download/yabay/Ya%20Bay.mp3",
+      "artworkUrl": "https://archive.org/services/img/yabay",
+      "durationMs": 209000,
+      "licenseType": "pd",
+      "licenseName": "Public Domain Mark 1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/mark/1.0/",
+      "attribution": "Anissa Zouina — Ya Bay, 78rpm record, Internet Archive",
+      "sourceUrl": "https://archive.org/details/yabay"
+    },
+    {
+      "id": "classical-001",
+      "title": "Die Zauberflöte · Ach, ich fühl's (Mozart)",
+      "artist": "Dorothy Maynor · Serge Koussevitzky",
+      "album": "78rpm · Classical",
+      "streamUrl": "https://archive.org/download/15826-maynor-ach-ich-fuhls/15826%20Maynor%20Ach%20ich%20f%C3%BChls.mp3",
+      "artworkUrl": "https://archive.org/services/img/15826-maynor-ach-ich-fuhls",
+      "durationMs": 262000,
+      "licenseType": "pd",
+      "licenseName": "Public Domain Mark 1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/mark/1.0/",
+      "attribution": "Dorothy Maynor (soprano), Serge Koussevitzky (conductor) — Mozart, Die Zauberflöte. Internet Archive 78rpm collection",
+      "sourceUrl": "https://archive.org/details/15826-maynor-ach-ich-fuhls"
+    }
+  ]
+}
