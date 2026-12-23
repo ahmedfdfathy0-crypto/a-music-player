@@ -933,6 +933,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
   String _desktopMode = 'custom';
   List<Track> _desktopSelection = const [];
   Set<String> _desktopHiddenColumns = const {};
+  Set<String> _desktopClosedTabs = const {};
   Map<String, double> _desktopColumnWidths = const {};
   Timer? _desktopSaveTimer;
   final FocusNode _desktopSearchFocus = FocusNode(debugLabel: 'desktop-search');
@@ -5978,6 +5979,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
       _tab = 0;
       _filter = 0;
       _desktopPlaylist = name;
+      _desktopClosedTabs = {..._desktopClosedTabs}..remove(name);
       _desktopSortId = '';
       _desktopSelection = const [];
     });
@@ -6003,6 +6005,10 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
         final hidden = decoded['hidden'];
         if (hidden is List) {
           _desktopHiddenColumns = {for (final id in hidden) '$id'};
+        }
+        final closedTabs = decoded['closedTabs'];
+        if (closedTabs is List) {
+          _desktopClosedTabs = {for (final id in closedTabs) '$id'};
         }
         final widths = decoded['widths'];
         if (widths is Map) {
@@ -6035,6 +6041,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
       'playlist': _desktopPlaylist,
       'widths': _desktopColumnWidths,
       'hidden': _desktopHiddenColumns.toList(),
+      'closedTabs': _desktopClosedTabs.toList(),
     });
     _settingsChannel
         .invokeMethod('setDesktopValue', {'key': 'shellLayout', 'value': raw})
@@ -6448,13 +6455,15 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
           count: _tracks.length,
         ),
         for (final playlist in playlists)
-          DesktopPlaylistTab(
-            id: '${playlist['name']}',
-            label: '${playlist['name']}',
-            icon: Icons.playlist_play_rounded,
-            count: (playlist['ids'] as List).length,
-          ),
+          if (!_desktopClosedTabs.contains('${playlist['name']}'))
+            DesktopPlaylistTab(
+              id: '${playlist['name']}',
+              label: '${playlist['name']}',
+              icon: Icons.playlist_play_rounded,
+              count: (playlist['ids'] as List).length,
+            ),
       ],
+      onMenu: _showDesktopTabMenu,
       onSelect: (id) {
         if (id == '__library') {
           setState(() {
@@ -6469,6 +6478,111 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
       onAdd: _openPlaylists,
       addTooltip: _t('Playlists'),
     );
+  }
+
+  Future<void> _showDesktopTabMenu(String id, Offset position) async {
+    if (id == '__library') return;
+    final overlay = Overlay.of(context).context.findRenderObject();
+    if (overlay is! RenderBox) return;
+    final playlists = _playlistList();
+    final index = playlists.indexWhere((p) => '${p['name']}' == id);
+    if (index < 0) return;
+    final action = await showMenu<String>(
+      context: context,
+      color: _panelHigh,
+      position: RelativeRect.fromLTRB(
+        position.dx,
+        position.dy,
+        overlay.size.width - position.dx,
+        overlay.size.height - position.dy,
+      ),
+      items: [
+        PopupMenuItem(
+          value: 'play',
+          height: 34,
+          child: _desktopMenuRow(Icons.play_arrow_rounded, _t('Play'), ''),
+        ),
+        PopupMenuItem(
+          value: 'rename',
+          height: 34,
+          child: _desktopMenuRow(
+              Icons.edit_rounded, _t('Rename playlist'), ''),
+        ),
+        PopupMenuItem(
+          value: 'left',
+          height: 34,
+          enabled: index > 0,
+          child: _desktopMenuRow(Icons.chevron_left_rounded, _t('Move left'), ''),
+        ),
+        PopupMenuItem(
+          value: 'right',
+          height: 34,
+          enabled: index < playlists.length - 1,
+          child: _desktopMenuRow(Icons.chevron_right_rounded, _t('Move right'), ''),
+        ),
+        const PopupMenuDivider(),
+        PopupMenuItem(
+          value: 'close',
+          height: 34,
+          child: _desktopMenuRow(Icons.close_rounded, _t('Close tab'), ''),
+        ),
+        PopupMenuItem(
+          value: 'delete',
+          height: 34,
+          child: _desktopMenuRow(
+            Icons.delete_outline_rounded,
+            _t('Delete playlist'),
+            '',
+            color: Colors.redAccent,
+          ),
+        ),
+      ],
+    );
+    if (!mounted || action == null) return;
+    switch (action) {
+      case 'play':
+        final tracks = _playlistTracks(playlists[index]);
+        if (tracks.isNotEmpty) _playTracks(tracks, 0);
+      case 'rename':
+        final name = await _askName(_t('Rename playlist'), initial: id);
+        if (name == null || name.trim().isEmpty || !mounted) return;
+        final list = _playlistList();
+        final at = list.indexWhere((p) => '${p['name']}' == id);
+        if (at < 0) return;
+        list[at] = {'name': name.trim(), 'ids': list[at]['ids']};
+        _savePlaylists(list);
+        setState(() {
+          if (_desktopPlaylist == id) _desktopPlaylist = name.trim();
+          _desktopClosedTabs = {..._desktopClosedTabs}..remove(id);
+        });
+        _saveDesktopLayout();
+      case 'left':
+      case 'right':
+        final list = _playlistList();
+        final at = list.indexWhere((p) => '${p['name']}' == id);
+        final to = action == 'left' ? at - 1 : at + 1;
+        if (at < 0 || to < 0 || to >= list.length) return;
+        final moved = list.removeAt(at);
+        list.insert(to, moved);
+        _savePlaylists(list);
+      case 'close':
+        setState(() {
+          _desktopClosedTabs = {..._desktopClosedTabs, id};
+          if (_desktopPlaylist == id) _desktopPlaylist = '';
+        });
+        _saveDesktopLayout();
+      case 'delete':
+        final confirmed =
+            await _confirm('${_t('Delete playlist')} "$id"?');
+        if (!confirmed || !mounted) return;
+        final list = _playlistList()..removeWhere((p) => '${p['name']}' == id);
+        _savePlaylists(list);
+        setState(() {
+          if (_desktopPlaylist == id) _desktopPlaylist = '';
+          _desktopClosedTabs = {..._desktopClosedTabs}..remove(id);
+        });
+        _saveDesktopLayout();
+    }
   }
 
   Widget _desktopSidePanel() {
@@ -6840,16 +6954,21 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
   Future<void> _showDesktopTrackMenu(Track track, Offset position) async {
     final overlay = Overlay.of(context).context.findRenderObject();
     if (overlay is! RenderBox) return;
+    final rect = RelativeRect.fromLTRB(
+      position.dx,
+      position.dy,
+      overlay.size.width - position.dx,
+      overlay.size.height - position.dy,
+    );
+    if (_desktopSelection.length > 1) {
+      await _showDesktopMultiMenu(_desktopSelection, rect);
+      return;
+    }
     final favorite = _favorites.contains(track.id);
     final action = await showMenu<String>(
       context: context,
       color: _panelHigh,
-      position: RelativeRect.fromLTRB(
-        position.dx,
-        position.dy,
-        overlay.size.width - position.dx,
-        overlay.size.height - position.dy,
-      ),
+      position: rect,
       items: [
         PopupMenuItem(
           value: 'play',
@@ -6949,6 +7068,103 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
         _trimExport(track);
       case 'delete':
         _deleteTrack(track);
+    }
+  }
+
+  Future<void> _showDesktopMultiMenu(
+    List<Track> tracks,
+    RelativeRect rect,
+  ) async {
+    final allFavorite = tracks.every((t) => _favorites.contains(t.id));
+    final action = await showMenu<String>(
+      context: context,
+      color: _panelHigh,
+      position: rect,
+      items: [
+        PopupMenuItem(
+          value: 'play',
+          height: 34,
+          child: _desktopMenuRow(
+            Icons.play_arrow_rounded,
+            '${_t('Play')} (${tracks.length})',
+            '',
+          ),
+        ),
+        PopupMenuItem(
+          value: 'queue',
+          height: 34,
+          child: _desktopMenuRow(
+              Icons.playlist_play_rounded, _t('Add to queue'), ''),
+        ),
+        PopupMenuItem(
+          value: 'favorite',
+          height: 34,
+          child: _desktopMenuRow(
+            allFavorite ? Icons.favorite_border : Icons.favorite,
+            allFavorite
+                ? _t('Remove selected from favorites')
+                : _t('Add selected to favorites'),
+            '',
+          ),
+        ),
+        PopupMenuItem(
+          value: 'copy',
+          height: 34,
+          child: _desktopMenuRow(Icons.copy_rounded, _t('Copy titles'), ''),
+        ),
+        if (_desktopPlaylist.isNotEmpty)
+          PopupMenuItem(
+            value: 'remove',
+            height: 34,
+            child: _desktopMenuRow(
+              Icons.remove_circle_outline_rounded,
+              '${_t('Remove from playlist')} (${tracks.length})',
+              '',
+            ),
+          ),
+      ],
+    );
+    if (!mounted || action == null) return;
+    switch (action) {
+      case 'play':
+        _playTracks(tracks, 0);
+      case 'queue':
+        // playNext inserts after the current track; reversed keeps the order.
+        for (final track in tracks.reversed) {
+          try {
+            await _playerChannel
+                .invokeMethod('playNext', {'track': track.toMap()});
+          } catch (_) {}
+        }
+      case 'favorite':
+        final ids = {for (final track in tracks) track.id};
+        final next = Set<String>.from(_favorites);
+        if (allFavorite) {
+          next.removeAll(ids);
+        } else {
+          next.addAll(ids);
+        }
+        _updateSettings(_settings.copyWith(favorites: next));
+      case 'copy':
+        await Clipboard.setData(
+          ClipboardData(
+            text: tracks
+                .map((t) => '${t.title} - ${t.artist}')
+                .join('\n'),
+          ),
+        );
+      case 'remove':
+        final list = _playlistList();
+        for (final playlist in list) {
+          if ('${playlist['name']}' != _desktopPlaylist) continue;
+          final ids = {for (final id in (playlist['ids'] as List)) '$id'};
+          for (final track in tracks) {
+            ids.remove(track.id);
+          }
+          playlist['ids'] = ids.toList();
+        }
+        _savePlaylists(list);
+        setState(() => _desktopSelection = const []);
     }
   }
 
@@ -11540,6 +11756,15 @@ const _arabic = <String, String>{
   'Hide sources panel': 'إخفاء لوحة المصادر',
   'Show sources panel': 'إظهار لوحة المصادر',
   'Layout modes': 'أوضاع التخطيط',
+  'Add to queue': 'إضافة إلى الطابور',
+  'Remove selected from favorites': 'إزالة المحدد من المفضلة',
+  'Add selected to favorites': 'إضافة المحدد إلى المفضلة',
+  'Copy titles': 'نسخ العناوين',
+  'Remove from playlist': 'إزالة من القائمة',
+  'Move left': 'تحريك لليسار',
+  'Move right': 'تحريك لليمين',
+  'Close tab': 'إغلاق التبويب',
+  'Delete playlist': 'حذف القائمة',
 };
 
 // ---------------------------------------------------------------------------
