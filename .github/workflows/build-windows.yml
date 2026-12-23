@@ -19,6 +19,9 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
+    # Beta tags are published by hand (Windows Beta release): a tag push must
+    # not rebuild or overwrite that release.
+    if: ${{ !contains(github.ref_name, 'beta') }}
     steps:
       - uses: actions/checkout@v4
 
@@ -71,7 +74,7 @@ jobs:
           path: ${{ env.ZIP }}
 
       - name: Publish GitHub release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, 'beta')
         uses: softprops/action-gh-release@v2
         with:
           files: ${{ env.ZIP }}
