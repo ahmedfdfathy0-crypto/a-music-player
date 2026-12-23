@@ -381,7 +381,7 @@ object UpdateManager {
                     "status" to "ready",
                     "progress" to 100,
                     "apkPath" to target.absolutePath,
-                    "latest" to (info["versionName"] ?: version),
+                    "latest" to (parsed["versionName"] ?: version),
                     "error" to null,
                 )
                 showReady(app)
@@ -403,10 +403,17 @@ object UpdateManager {
             set("status" to "idle", "apkPath" to null)
             return mapOf("error" to "apk missing")
         }
-        if (validate(context, apk) == null) {
+        val parsed = apkInfo(context, apk)
+        if (parsed == null) {
             runCatching { apk.delete() }
             set("status" to "idle", "apkPath" to null)
-            return mapOf("error" to "invalid or already installed")
+            return mapOf("error" to "corrupt APK")
+        }
+        val currentCode = (appVersion(context)["versionCode"] as? Long) ?: 0L
+        if (((parsed["versionCode"] as? Long) ?: 0L) <= currentCode) {
+            runCatching { apk.delete() }
+            set("status" to "uptodate", "apkPath" to null)
+            return mapOf("uptodate" to true)
         }
         if (Build.VERSION.SDK_INT >= 26 && !context.packageManager.canRequestPackageInstalls()) {
             runCatching {
