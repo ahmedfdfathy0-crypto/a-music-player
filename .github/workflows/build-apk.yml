@@ -56,6 +56,9 @@ jobs:
       - name: Playback regression guards
         run: bash scripts/check_playback_guards.sh
 
+      - name: Release rules guard
+        run: bash scripts/check_release_rules.sh
+
       - name: Widget tests
         continue-on-error: true
         run: flutter test --no-pub

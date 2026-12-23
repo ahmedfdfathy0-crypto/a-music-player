@@ -18,8 +18,13 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.session.LibraryParams
+import androidx.media3.session.LibraryResult
+import androidx.media3.session.MediaLibraryService
+import androidx.media3.session.MediaLibrarySession
 import androidx.media3.session.MediaSession
-import androidx.media3.session.MediaSessionService
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
 import kotlin.math.min
 import kotlin.math.pow
 import org.json.JSONArray
@@ -27,7 +32,7 @@ import org.json.JSONObject
 
 /** Owns Media3 playback and real-time PCM DSP independently from the Flutter Activity. */
 @OptIn(UnstableApi::class)
-class PlaybackService : MediaSessionService() {
+class PlaybackService : MediaLibraryService() {
     companion object {
         @Volatile var instance: PlaybackService? = null
             private set
@@ -69,7 +74,7 @@ class PlaybackService : MediaSessionService() {
         private set
     private val dspProcessor = AMusicDspProcessor()
     private val silenceProcessor = androidx.media3.exoplayer.audio.SilenceSkippingAudioProcessor()
-    private var mediaSession: MediaSession? = null
+    private var mediaSession: MediaLibrarySession? = null
     private var remoteServer: RemoteServer? = null
     private val preferences by lazy { getSharedPreferences(PREFS, MODE_PRIVATE) }
     @Volatile private var dspConfiguration = DspConfiguration()
@@ -272,6 +277,180 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    // -- Android Auto / media browser ---------------------------------------
+
+    private data class LibraryTrack(
+        val id: Long,
+        val title: String,
+        val artist: String,
+        val album: String,
+        val albumId: Long,
+        val durationMs: Long,
+    )
+
+    @Volatile private var libraryTracks: List<LibraryTrack>? = null
+    @Volatile private var libraryLoadedAt = 0L
+
+    private fun tracks(): List<LibraryTrack> {
+        val cached = libraryTracks
+        if (cached != null && System.currentTimeMillis() - libraryLoadedAt < 60_000L) {
+            return cached
+        }
+        val rows = mutableListOf<LibraryTrack>()
+        try {
+            val projection = arrayOf(
+                android.provider.MediaStore.Audio.Media._ID,
+                android.provider.MediaStore.Audio.Media.TITLE,
+                android.provider.MediaStore.Audio.Media.ARTIST,
+                android.provider.MediaStore.Audio.Media.ALBUM,
+                android.provider.MediaStore.Audio.Media.ALBUM_ID,
+                android.provider.MediaStore.Audio.Media.DURATION,
+            )
+            contentResolver.query(
+                android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                projection,
+                "${android.provider.MediaStore.Audio.Media.IS_MUSIC} != 0",
+                null,
+                "${android.provider.MediaStore.Audio.Media.TITLE} COLLATE NOCASE",
+            )?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    rows.add(
+                        LibraryTrack(
+                            id = cursor.getLong(0),
+                            title = cursor.getString(1) ?: "Unknown",
+                            artist = cursor.getString(2) ?: "Unknown",
+                            album = cursor.getString(3) ?: "",
+                            albumId = cursor.getLong(4),
+                            durationMs = cursor.getLong(5),
+                        ),
+                    )
+                }
+            }
+        } catch (_: Exception) {
+        }
+        libraryTracks = rows
+        libraryLoadedAt = System.currentTimeMillis()
+        return rows
+    }
+
+    private fun node(id: String, title: String): MediaItem = MediaItem.Builder()
+        .setMediaId(id)
+        .setMediaMetadata(
+            MediaMetadata.Builder()
+                .setTitle(title)
+                .setIsBrowsable(true)
+                .setIsPlayable(false)
+                .build(),
+        )
+        .build()
+
+    private fun songItem(track: LibraryTrack): MediaItem {
+        val uri = android.content.ContentUris.withAppendedId(
+            android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+            track.id,
+        )
+        return MediaItem.Builder()
+            .setMediaId(uri.toString())
+            .setUri(uri)
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(track.title)
+                    .setArtist(track.artist)
+                    .setAlbumTitle(track.album)
+                    .setDurationMs(track.durationMs)
+                    .setIsBrowsable(false)
+                    .setIsPlayable(true)
+                    .apply {
+                        if (track.albumId > 0) {
+                            setArtworkUri(Uri.parse("content://media/external/audio/albumart/${track.albumId}"))
+                        }
+                    }
+                    .build(),
+            )
+            .build()
+    }
+
+    private fun albumKey(track: LibraryTrack): String = track.album.ifBlank { "Unknown album" }
+
+    private fun libraryChildren(parentId: String): List<MediaItem> = when {
+        parentId == "root" -> listOf(
+            node("songs", "كل الأغاني"),
+            node("albums", "الألبومات"),
+            node("artists", "الفنانون"),
+        )
+        parentId == "songs" -> tracks().map(::songItem)
+        parentId == "albums" -> tracks().map(::albumKey).distinct().sorted().map { node("album:$it", it) }
+        parentId == "artists" -> tracks().map { it.artist }.distinct().sorted().map { node("artist:$it", it) }
+        parentId.startsWith("album:") -> {
+            val album = parentId.removePrefix("album:")
+            tracks().filter { albumKey(it) == album }.map(::songItem)
+        }
+        parentId.startsWith("artist:") -> {
+            val artist = parentId.removePrefix("artist:")
+            tracks().filter { it.artist == artist }.map(::songItem)
+        }
+        else -> emptyList()
+    }
+
+    private fun libraryItem(mediaId: String): MediaItem? {
+        if (mediaId == "root") return node("root", "A Music")
+        if (mediaId == "songs") return node("songs", "كل الأغاني")
+        if (mediaId == "albums") return node("albums", "الألبومات")
+        if (mediaId == "artists") return node("artists", "الفنانون")
+        if (mediaId.startsWith("album:")) return node(mediaId, mediaId.removePrefix("album:"))
+        if (mediaId.startsWith("artist:")) return node(mediaId, mediaId.removePrefix("artist:"))
+        val id = try {
+            android.content.ContentUris.parseId(Uri.parse(mediaId))
+        } catch (_: Exception) {
+            return null
+        }
+        val track = tracks().firstOrNull { it.id == id } ?: return null
+        return songItem(track)
+    }
+
+    private val libraryCallback = object : MediaLibrarySession.Callback {
+        override fun onConnect(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+        ): MediaSession.ConnectionResult = sessionCallback.onConnect(session, controller)
+
+        override fun onGetLibraryRoot(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            params: LibraryParams?,
+        ): ListenableFuture<LibraryResult<MediaItem>> =
+            Futures.immediateFuture(LibraryResult.ofItem(node("root", "A Music"), params))
+
+        override fun onGetChildren(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            parentId: String,
+            page: Int,
+            pageSize: Int,
+            params: LibraryParams?,
+        ): ListenableFuture<LibraryResult<List<MediaItem>>> {
+            val children = libraryChildren(parentId)
+            val size = pageSize.coerceAtLeast(1)
+            val from = (page.coerceAtLeast(0) * size).coerceAtMost(children.size)
+            val to = (from + size).coerceAtMost(children.size)
+            return Futures.immediateFuture(
+                LibraryResult.ofItemList(children.subList(from, to), params),
+            )
+        }
+
+        override fun onGetItem(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            mediaId: String,
+        ): ListenableFuture<LibraryResult<MediaItem>> {
+            val item = libraryItem(mediaId)
+            return Futures.immediateFuture(
+                if (item == null) LibraryResult.ofError(LibraryResult.RESULT_ERROR_BAD_VALUE)
+                else LibraryResult.ofItem(item, null),
+            )
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         instance = this
@@ -386,9 +565,8 @@ class PlaybackService : MediaSessionService() {
             PendingIntent.getActivity(this, 0, it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         }
         setMediaNotificationProvider(AMusicNotificationProvider(this, player))
-        mediaSession = MediaSession.Builder(this, player)
+        mediaSession = MediaLibrarySession.Builder(this, player, libraryCallback)
             .apply { if (sessionActivity != null) setSessionActivity(sessionActivity) }
-            .setCallback(sessionCallback)
             .build()
         restoreQueue()
         applyReplayGain(player.currentMediaItem)
@@ -400,7 +578,8 @@ class PlaybackService : MediaSessionService() {
         mainHandler.postDelayed(saveTick, 5000L)
     }
 
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? =
+        mediaSession
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {

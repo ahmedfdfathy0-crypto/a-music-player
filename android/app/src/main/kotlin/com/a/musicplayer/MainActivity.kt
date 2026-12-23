@@ -239,6 +239,10 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                 }
+                "showCastDialog" -> {
+                    showCastDialog()
+                    result.success(null)
+                }
                 "getSpectrum" -> result.success(PlaybackService.instance?.spectrumSnapshot() ?: emptyList<Float>())
                 "setSpectrumEnabled" -> {
                     PlaybackService.instance?.setSpectrumEnabled(call.arguments == true)
@@ -991,6 +995,79 @@ class MainActivity : FlutterActivity() {
             result.success(if (rows > 0) "ok" else "unchanged")
         } catch (e: Exception) {
             result.error("WRITE_FAILED", e.message, null)
+        }
+    }
+
+    /** Cast device picker; sending is explicit so a route change never surprises the user. */
+    private fun showCastDialog() {
+        try {
+            val castContext = com.google.android.gms.cast.framework.CastContext.getSharedInstance(this)
+            val button = androidx.mediarouter.app.MediaRouteButton(this).apply {
+                routeSelector = castContext.mergedSelector
+            }
+            val container = android.widget.FrameLayout(this).apply {
+                setPadding(48, 32, 48, 8)
+                addView(button)
+            }
+            android.app.AlertDialog.Builder(this)
+                .setTitle("Chromecast")
+                .setMessage("اختر جهاز Cast ثم اضغط «إرسال».")
+                .setView(container)
+                .setPositiveButton("إرسال") { _, _ -> castCurrent() }
+                .setNegativeButton("إغلاق", null)
+                .show()
+        } catch (e: Exception) {
+            android.widget.Toast.makeText(
+                this,
+                e.message ?: "Cast unavailable",
+                android.widget.Toast.LENGTH_LONG,
+            ).show()
+        }
+    }
+
+    private fun castCurrent() {
+        try {
+            val castContext = com.google.android.gms.cast.framework.CastContext.getSharedInstance(this)
+            val session = castContext.sessionManager.currentCastSession
+            val client = session?.remoteMediaClient
+            if (session == null || client == null || !session.isConnected) {
+                android.widget.Toast.makeText(
+                    this,
+                    "لا يوجد جهاز Cast متصل.",
+                    android.widget.Toast.LENGTH_LONG,
+                ).show()
+                return
+            }
+            val item = PlaybackService.instance?.player?.currentMediaItem
+            val uri = item?.localConfiguration?.uri
+            if (uri == null || (uri.scheme != "http" && uri.scheme != "https")) {
+                android.widget.Toast.makeText(
+                    this,
+                    "المحتوى المحلي لا يمكن إرساله إلى Cast.",
+                    android.widget.Toast.LENGTH_LONG,
+                ).show()
+                return
+            }
+            val metadata = com.google.android.gms.cast.MediaMetadata(
+                com.google.android.gms.cast.MediaMetadata.MEDIA_TYPE_MUSIC_TRACK,
+            ).apply {
+                putString(com.google.android.gms.cast.MediaMetadata.KEY_TITLE, item.mediaMetadata.title?.toString())
+                putString(com.google.android.gms.cast.MediaMetadata.KEY_ARTIST, item.mediaMetadata.artist?.toString())
+                putString(com.google.android.gms.cast.MediaMetadata.KEY_ALBUM_NAME, item.mediaMetadata.albumTitle?.toString())
+            }
+            val info = com.google.android.gms.cast.MediaInfo.Builder(uri.toString())
+                .setStreamType(com.google.android.gms.cast.MediaInfo.STREAM_TYPE_BUFFERED)
+                .setContentType("audio/mpeg")
+                .setMetadata(metadata)
+                .build()
+            client.load(info)
+            android.widget.Toast.makeText(this, "بدأ الإرسال إلى Cast.", android.widget.Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            android.widget.Toast.makeText(
+                this,
+                e.message ?: "Cast failed",
+                android.widget.Toast.LENGTH_LONG,
+            ).show()
         }
     }
 

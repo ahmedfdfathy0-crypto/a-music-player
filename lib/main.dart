@@ -14,6 +14,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'cue.dart';
+import 'free_music_demo.dart';
 import 'online_music.dart';
 
 const _panel = Color(0xFF111111);
@@ -1634,6 +1635,20 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
         ),
       ),
     );
+  }
+
+  Future<void> _openCarMode(Track track) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => _CarModeScreen(
+          track: track,
+          accent: _settings.accent,
+          tr: _t,
+          art: _albumArt,
+        ),
+      ),
+    );
+    _refreshState();
   }
 
   Future<void> _openUpdateInbox() async {
@@ -4880,6 +4895,11 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     'Scarlet': [1, .55, 0],
     'Ember': [2, .4, 0],
     'Midnight': [6, .3, 0],
+    'Ocean': [13, .35, 0],
+    'Emerald': [8, .3, 0],
+    'Violet': [5, .42, 0],
+    'Amber': [7, .35, 0],
+    'Mono': [17, .18, 1],
   };
 
   // -- build ---------------------------------------------------------------
@@ -6095,6 +6115,16 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
             alignment: WrapAlignment.center,
             children: [
               _quickAction(Icons.auto_awesome_rounded, 'Assistant', _openAssistant),
+              _quickAction(
+                Icons.directions_car_rounded,
+                'Car mode',
+                () => _openCarMode(current),
+              ),
+              _quickAction(
+                Icons.cast_rounded,
+                'Cast',
+                () => _playerChannel.invokeMethod('showCastDialog'),
+              ),
               _quickAction(Icons.auto_awesome_motion_rounded, 'Smart queue', _smartQueue),
               _quickAction(
                 Icons.picture_in_picture_alt_rounded,
@@ -7929,6 +7959,20 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               ),
             if (_settings.libraryTools)
               ListTile(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                title: Text(_t('Free music sources'), style: TextStyle(fontSize: 13)),
+                subtitle: Text(
+                  _t('Jamendo, Audius, Internet Archive, Freesound and the Arabic catalogue'),
+                  style: const TextStyle(fontSize: 11, color: Colors.white),
+                ),
+                trailing: const Icon(Icons.public_rounded, size: 18, color: Colors.white),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(builder: (_) => const FreeMusicDemoPage()),
+                ),
+              ),
+            if (_settings.libraryTools)
+              ListTile(
               contentPadding: EdgeInsets.zero,
               dense: true,
               title: Text(_t('Listening recap'), style: TextStyle(fontSize: 13)),
@@ -9497,6 +9541,11 @@ const _arabic = <String, String>{
   'Downloaded': 'تم التنزيل',
   'Reciter': 'قارئ',
   'Online': 'أونلاين',
+  'Car mode': 'وضع السيارة',
+  'Cast': 'البث إلى التلفاز',
+  'Free music sources': 'مصادر الموسيقى الحرة',
+  'Jamendo, Audius, Internet Archive, Freesound and the Arabic catalogue':
+      'Jamendo وAudius وInternet Archive وFreesound والكتالوج العربي',
   'Layout': 'التخطيط',
   'Auto': 'تلقائي',
   'Phone': 'هاتف',
@@ -9570,6 +9619,11 @@ const _arabic = <String, String>{
       'لم يُعثر على مقاطع من هذا الملف داخل مكتبتك.',
   'OLED Black': 'أسود OLED',
   'Crimson': 'قرمزي',
+  'Ocean': 'المحيط',
+  'Emerald': 'زمردي',
+  'Violet': 'بنفسجي',
+  'Amber': 'كهرماني',
+  'Mono': 'أحادي',
   'Scarlet': 'مشرق',
   'Ember': 'جمرة',
   'Midnight': 'منتصف الليل',
@@ -12523,6 +12577,236 @@ class _ShareArt extends StatelessWidget {
           child: const Center(child: _Logo(size: 64)),
         );
       },
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Car mode
+// ---------------------------------------------------------------------------
+
+/// High-contrast, large-target playback screen for use in the car.
+class _CarModeScreen extends StatefulWidget {
+  const _CarModeScreen({
+    required this.track,
+    required this.accent,
+    required this.tr,
+    required this.art,
+  });
+
+  final Track track;
+  final Color accent;
+  final String Function(String) tr;
+  final Future<Uint8List?> Function(int albumId) art;
+
+  @override
+  State<_CarModeScreen> createState() => _CarModeScreenState();
+}
+
+class _CarModeScreenState extends State<_CarModeScreen> {
+  Map<dynamic, dynamic> _state = {};
+  Timer? _ticker;
+  double? _seekDrag;
+
+  String _t(String text) => widget.tr(text);
+
+  @override
+  void initState() {
+    super.initState();
+    _refresh();
+    _ticker = Timer.periodic(const Duration(milliseconds: 800), (_) => _refresh());
+  }
+
+  @override
+  void dispose() {
+    _ticker?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _refresh() async {
+    try {
+      final state = await _playerChannel.invokeMapMethod<dynamic, dynamic>('getState');
+      if (!mounted || state == null) return;
+      setState(() => _state = state);
+    } catch (_) {}
+  }
+
+  Future<void> _control(String method, [dynamic args]) async {
+    try {
+      await _playerChannel.invokeMethod(method, args);
+    } catch (_) {}
+    await _refresh();
+  }
+
+  Future<void> _skip(int deltaMs) async {
+    final position = (_state['positionMs'] as num?)?.toInt() ?? 0;
+    await _control('seekTo', max(0, position + deltaMs));
+  }
+
+  String _clock(int ms) {
+    final seconds = (ms / 1000).floor().clamp(0, 86400);
+    return '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
+  }
+
+  Widget _button(IconData icon, double size, VoidCallback onTap, {bool filled = false}) =>
+      Material(
+        color: filled ? widget.accent : Colors.white12,
+        shape: const CircleBorder(),
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: onTap,
+          child: SizedBox(
+            width: size + 20,
+            height: size + 20,
+            child: Icon(icon, size: size, color: filled ? Colors.black : Colors.white),
+          ),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = widget.accent;
+    final playing = _state['isPlaying'] == true;
+    final position = (_state['positionMs'] as num?)?.toInt() ?? 0;
+    final duration =
+        (_state['durationMs'] as num?)?.toInt() ?? widget.track.durationMs;
+    final shown = (_seekDrag ?? position.toDouble()).clamp(
+      0.0,
+      duration > 0 ? duration.toDouble() : 1.0,
+    );
+    final title = '${_state['title'] ?? widget.track.title}';
+    final artist = '${_state['artist'] ?? widget.track.artist}';
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: SafeArea(
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final wide = constraints.maxWidth > constraints.maxHeight;
+            final artSize = wide
+                ? min(constraints.maxHeight * .55, constraints.maxWidth * .36)
+                : min(constraints.maxWidth * .68, constraints.maxHeight * .32);
+            final artwork = Center(
+              child: _Artwork(
+                albumId: widget.track.albumId,
+                size: artSize,
+                art: widget.art,
+                active: playing,
+              ),
+            );
+            final details = Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: wide ? 26 : 24,
+                    fontWeight: FontWeight.w800,
+                    height: 1.15,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  artist,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 16, color: Colors.white70),
+                ),
+                const SizedBox(height: 10),
+                Slider(
+                  value: shown,
+                  min: 0,
+                  max: duration > 0 ? duration.toDouble() : 1,
+                  onChanged: duration > 0
+                      ? (value) => setState(() => _seekDrag = value)
+                      : null,
+                  onChangeEnd: (value) {
+                    setState(() => _seekDrag = null);
+                    _control('seekTo', value.toInt());
+                  },
+                ),
+                Row(
+                  children: [
+                    Text(_clock(position), style: const TextStyle(fontSize: 12)),
+                    const Spacer(),
+                    Text(_clock(duration), style: const TextStyle(fontSize: 12)),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  children: [
+                    _button(Icons.skip_previous_rounded, 32, () => _control('previous')),
+                    _button(Icons.replay_10_rounded, 26, () => _skip(-10000)),
+                    _button(
+                      playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                      44,
+                      () => _control('togglePlay'),
+                      filled: true,
+                    ),
+                    _button(Icons.forward_10_rounded, 26, () => _skip(10000)),
+                    _button(Icons.skip_next_rounded, 32, () => _control('next')),
+                  ],
+                ),
+              ],
+            );
+            return Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 8, 10, 0),
+                  child: Row(
+                    children: [
+                      Icon(Icons.directions_car_rounded, color: accent, size: 22),
+                      const SizedBox(width: 8),
+                      Text(
+                        _t('Car mode'),
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 1,
+                        ),
+                      ),
+                      const Spacer(),
+                      IconButton(
+                        tooltip: _t('Close'),
+                        onPressed: () => Navigator.of(context).pop(),
+                        icon: const Icon(Icons.close_rounded),
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: wide
+                      ? Row(
+                          children: [
+                            Expanded(child: artwork),
+                            Expanded(
+                              child: Padding(
+                                padding: const EdgeInsets.all(18),
+                                child: Center(child: details),
+                              ),
+                            ),
+                          ],
+                        )
+                      : Column(
+                          children: [
+                            Expanded(child: artwork),
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(20, 0, 20, 18),
+                              child: details,
+                            ),
+                          ],
+                        ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
     );
   }
 }
