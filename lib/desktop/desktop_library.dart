@@ -154,8 +154,7 @@ class DesktopLibrary {
       return false;
     }
     final dirs = await folders();
-    final inside = dirs.any((dir) =>
-        uri.startsWith('$dir${Platform.pathSeparator}') || uri.startsWith(dir));
+    final inside = dirs.any((dir) => isPathInside(uri, dir));
     if (!inside || !await file.exists()) return false;
     try {
       await file.delete();
@@ -170,6 +169,42 @@ class DesktopLibrary {
 String _extensionOf(String path) {
   final dot = path.lastIndexOf('.');
   return dot < 0 ? '' : path.substring(dot).toLowerCase();
+}
+
+/// True when [path] is [folder] itself or something below it.
+///
+/// Compares whole path segments, so `C:\Music2\x.mp3` is not inside
+/// `C:\Music`, and resolves `.`/`..` first so a path cannot escape through
+/// them. Like the filesystem, the comparison ignores case on Windows and
+/// macOS; pass [caseSensitive] to force either behaviour.
+bool isPathInside(String path, String folder, {bool? caseSensitive}) {
+  final sensitive = caseSensitive ?? !(Platform.isWindows || Platform.isMacOS);
+  final target = _pathSegments(path);
+  final root = _pathSegments(folder);
+  if (root.isEmpty || target.length < root.length) return false;
+  for (var i = 0; i < root.length; i++) {
+    final a = sensitive ? target[i] : target[i].toLowerCase();
+    final b = sensitive ? root[i] : root[i].toLowerCase();
+    if (a != b) return false;
+  }
+  return true;
+}
+
+List<String> _pathSegments(String path) {
+  final segments = <String>[];
+  for (final part in path.replaceAll('\\', '/').split('/')) {
+    if (part.isEmpty || part == '.') continue;
+    if (part == '..') {
+      if (segments.isNotEmpty && segments.last != '..') {
+        segments.removeLast();
+      } else {
+        segments.add('..');
+      }
+      continue;
+    }
+    segments.add(part);
+  }
+  return segments;
 }
 
 int _stableId(String key) {

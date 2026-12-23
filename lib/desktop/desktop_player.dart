@@ -32,6 +32,11 @@ class DesktopPlayer {
   int _repeat = 0;
   int _abA = -1;
   int _abB = -1;
+  // Number of playlist commands of ours that mpv has not mirrored yet: the
+  // playlist stream must not update [_queue] in the middle of one (D7).
+  int _mpvMutations = 0;
+  // Whether 96 kHz resampling is currently applied to the engine.
+  bool _resample96k = false;
   // Real output figures reported by mpv for the status bar.
   String _audioFormat = '';
   int _sampleRate = 0;
@@ -85,11 +90,8 @@ class DesktopPlayer {
       _playing = value;
     });
     player.stream.playlist.listen((value) {
-      if (value.index < 0 || value.index >= _queue.length) return;
-      if (value.index == _index) return;
-      _index = value.index;
-      _positionMs = 0;
-      _remember(_queue[_index]);
+      if (_mpvMutations > 0) return;
+      _mirrorPlaylist(value);
     });
     player.stream.audioParams.listen((params) {
       _audioFormat = params.format ?? '';
@@ -105,6 +107,29 @@ class DesktopPlayer {
 
   String _uriOf(Map<String, dynamic> track) => '${track['uri'] ?? ''}';
 
+  /// Mirrors mpv's playlist (the real playback order, shuffled or not) into
+  /// [_queue], so [_index] always indexes the list the UI shows.
+  void _mirrorPlaylist(Playlist playlist) {
+    final previous = _current;
+    final reordered = reorderQueueByUri(
+      _queue,
+      [for (final media in playlist.medias) media.uri],
+    );
+    if (reordered != null) {
+      _queue
+        ..clear()
+        ..addAll(reordered);
+    }
+    final index = playlist.index;
+    if (index < 0 || index >= _queue.length) return;
+    _index = index;
+    final current = _current;
+    if (!identical(previous, current)) {
+      _positionMs = 0;
+      if (current != null) _remember(current);
+    }
+  }
+
   /// Applies playback-level DSP values to the engine.
   ///
   /// The full mpv filter chain (bass, EQ, 96 kHz, 7.1) is built in M5; speed
@@ -115,24 +140,45 @@ class DesktopPlayer {
     if (engine == null) return;
     final speed =
         ((values['speed'] as num?)?.toDouble() ?? 1.0).clamp(0.25, 4.0);
-    await engine.setRate(speed);
+    try {
+      await engine.setRate(speed);
+    } catch (_) {
+      // Keep the rest of the DSP chain usable.
+    }
     final platform = engine.platform;
     if (platform is! NativePlayer) return;
-    await platform.setProperty(
-        'audio-pitch-correction', values['lockPitch'] != false ? 'yes' : 'no');
-    await platform.setProperty('af', buildAudioFilterChain(values) ?? '');
-    await platform.setProperty('audio-samplerate',
-        values['resample96k'] == true ? '96000' : '0');
-    await platform.setProperty('audio-channels',
+    // A property this mpv build does not know must not abort the others
+    // (audit D15).
+    await _setProperty(
+        platform, 'audio-pitch-correction', values['lockPitch'] != false ? 'yes' : 'no');
+    await _setProperty(platform, 'af', buildAudioFilterChain(values) ?? '');
+    if (values['resample96k'] == true) {
+      await _setProperty(platform, 'audio-samplerate', '96000');
+      _resample96k = true;
+    } else if (_resample96k) {
+      await _setProperty(platform, 'audio-samplerate', '0');
+      _resample96k = false;
+    }
+    await _setProperty(platform, 'audio-channels',
         values['upmix71'] == true ? '7.1' : 'auto-safe');
-    await platform.setProperty('audio-exclusive',
+    await _setProperty(platform, 'audio-exclusive',
         values['exclusive'] == true ? 'yes' : 'no');
     final replayGain = values['replayGain'] == true;
-    await platform.setProperty(
+    await _setProperty(
+        platform,
         'replaygain',
         !replayGain
             ? 'no'
             : (values['replayGainAlbum'] == true ? 'album' : 'track'));
+  }
+
+  Future<void> _setProperty(
+      NativePlayer platform, String name, String value) async {
+    try {
+      await platform.setProperty(name, value);
+    } catch (_) {
+      // Unsupported property or value on this mpv: ignore it.
+    }
   }
 
   // -- state ----------------------------------------------------------------
@@ -279,12 +325,20 @@ class DesktopPlayer {
     final uri = _uriOf(track);
     if (uri.isEmpty) return;
     final at = (_index + 1).clamp(0, _queue.length);
-    _queue.insert(at, track);
     final platform = _engine?.platform;
     if (platform is NativePlayer) {
+      _mpvMutations++;
       try {
         await platform.command(['playlist-insert', '$at', uri]);
-      } catch (_) {}
+        // Only mirror the insert once mpv accepted it (audit D16).
+        _queue.insert(at, track);
+      } catch (_) {
+        // mpv refused: the queue stays as it was.
+      } finally {
+        _mpvMutations--;
+      }
+    } else {
+      _queue.insert(at, track);
     }
   }
 
@@ -294,17 +348,22 @@ class DesktopPlayer {
     final b = to.toInt();
     if (a < 0 || a >= _queue.length || b < 0 || b >= _queue.length) return;
     final platform = _engine?.platform;
-    if (platform is NativePlayer) {
-      try {
+    _mpvMutations++;
+    try {
+      if (platform is NativePlayer) {
         await platform.command(['playlist-move', '$a', '$b']);
-      } catch (_) {}
-    }
-    final current = _current;
-    final track = _queue.removeAt(a);
-    _queue.insert(b, track);
-    if (current != null) {
-      final index = _queue.indexOf(current);
-      if (index >= 0) _index = index;
+      }
+      final current = _current;
+      final track = _queue.removeAt(a);
+      _queue.insert(b, track);
+      if (current != null) {
+        final index = _queue.indexOf(current);
+        if (index >= 0) _index = index;
+      }
+    } catch (_) {
+      // mpv refused: the queue keeps its order.
+    } finally {
+      _mpvMutations--;
     }
   }
 
@@ -313,14 +372,22 @@ class DesktopPlayer {
     final i = index.toInt();
     if (i < 0 || i >= _queue.length) return;
     final platform = _engine?.platform;
-    if (platform is NativePlayer) {
-      try {
+    _mpvMutations++;
+    try {
+      if (platform is NativePlayer) {
         await platform.command(['playlist-remove', '$i']);
-      } catch (_) {}
+      }
+      _queue.removeAt(i);
+      // Removing an entry before the current one shifts it down by one.
+      if (i < _index) _index--;
+      if (_index >= _queue.length) _index = _queue.length - 1;
+      if (_index < 0) _index = 0;
+      if (i == _index && _queue.isNotEmpty) _remember(_queue[_index]);
+    } catch (_) {
+      // mpv refused: the queue keeps its entries.
+    } finally {
+      _mpvMutations--;
     }
-    _queue.removeAt(i);
-    if (_index >= _queue.length) _index = _queue.length - 1;
-    if (_index < 0) _index = 0;
   }
 
   void _setSleepTimer(Object? args) {
@@ -485,4 +552,25 @@ class DesktopPlayer {
         return null;
     }
   }
+}
+
+/// Reorders [queue] to match [uris] (mpv's playlist order), pairing entries by
+/// URI. Duplicate URIs are paired in their queue order. Returns null when
+/// [uris] is not a pure reorder of [queue], so callers keep what they have.
+List<Map<String, dynamic>>? reorderQueueByUri(
+  List<Map<String, dynamic>> queue,
+  List<String> uris,
+) {
+  if (uris.length != queue.length) return null;
+  final byUri = <String, List<int>>{};
+  for (var i = 0; i < queue.length; i++) {
+    byUri.putIfAbsent('${queue[i]['uri'] ?? ''}', () => <int>[]).add(i);
+  }
+  final reordered = <Map<String, dynamic>>[];
+  for (final uri in uris) {
+    final indices = byUri[uri];
+    if (indices == null || indices.isEmpty) return null;
+    reordered.add(queue[indices.removeAt(0)]);
+  }
+  return reordered;
 }

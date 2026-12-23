@@ -16,6 +16,7 @@ class DesktopDsp {
   final DesktopSettings _settings;
   final DesktopPlayer _player;
   bool _loaded = false;
+  Future<void>? _loading;
   Map<String, dynamic> _values = _defaults();
 
   /// Mirrors the defaults of `_dsp` in lib/main.dart, plus the desktop-only
@@ -57,17 +58,26 @@ class DesktopDsp {
         'exclusive': false,
       };
 
-  Future<void> _ensureLoaded() async {
-    if (_loaded) return;
-    _loaded = true;
-    final raw = await _settings.desktopValueAsync<String>('dsp');
-    if (raw == null) return;
+  /// Loads the persisted DSP map once; concurrent callers wait for the same
+  /// load instead of reading the defaults (audit D2).
+  Future<void> _ensureLoaded() {
+    if (_loaded) return Future<void>.value();
+    return _loading ??= _load();
+  }
+
+  Future<void> _load() async {
     try {
+      final raw = await _settings.desktopValueAsync<String>('dsp');
+      if (raw == null) return;
       final decoded = jsonDecode(raw);
       if (decoded is Map) {
         _values = {..._defaults(), ...Map<String, dynamic>.from(decoded)};
       }
-    } catch (_) {}
+    } catch (_) {
+      // Corrupt DSP JSON falls back to the defaults.
+    } finally {
+      _loaded = true;
+    }
   }
 
   Future<void> _persist() =>

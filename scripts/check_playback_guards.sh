@@ -6,7 +6,6 @@ set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SERVICE="$ROOT/android/app/src/main/kotlin/com/a/musicplayer/PlaybackService.kt"
 MANIFEST="$ROOT/android/app/src/main/AndroidManifest.xml"
-DART="$ROOT/lib/main.dart"
 fail=0
 
 check() { # label, regex, file
@@ -27,7 +26,13 @@ check "togglePlay handles IDLE" "Player\\.STATE_IDLE" "$SERVICE"
 check "manifest declares the media playback service" 'foregroundServiceType="mediaPlayback"' "$MANIFEST"
 check "manifest keeps the task alive (stopWithTask=false)" 'android:stopWithTask="false"' "$MANIFEST"
 check "manifest declares the MediaSessionService action" 'androidx\.media3\.session\.MediaSessionService' "$MANIFEST"
-check "Dart retries a cold playback service" "PLAYER_NOT_READY' && attempt < 5" "$DART"
+# The Dart side is split over several files now, so search all of lib/.
+if grep -rqE "PLAYER_NOT_READY' && attempt < 5" "$ROOT/lib"; then
+  echo "ok:   Dart retries a cold playback service"
+else
+  echo "FAIL: Dart retries a cold playback service"
+  fail=1
+fi
 
 # onTaskRemoved must keep the session alive: no super call, no stopSelf.
 # Comments are stripped first (they explain the rule and mention it by name).

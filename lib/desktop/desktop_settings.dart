@@ -21,12 +21,15 @@ const int desktopBuildNumber =
 /// `app` mirrors the Android settings map (same schema, so export/import keeps
 /// working), while `desktop` keeps host-only bookkeeping.
 class DesktopSettings {
-  DesktopSettings({DesktopUpdater? updater})
-      : updater = updater ??
+  DesktopSettings({
+    DesktopUpdater? updater,
+    Future<Directory> Function()? dataDirectory,
+  })  : updater = updater ??
             DesktopUpdater(
               currentVersion: desktopAppVersion,
               currentBuild: desktopBuildNumber,
-            ) {
+            ),
+        _dataDirectory = dataDirectory ?? ensureDesktopDataDirectory {
     // Make A visible in Windows "Open with" and Default apps. It never
     // changes the default player by itself, and tests must not touch the
     // registry of the machine running them.
@@ -38,9 +41,13 @@ class DesktopSettings {
   /// Windows update pipeline shared with the existing in-app UI.
   final DesktopUpdater updater;
 
+  /// Where settings, lyrics, caches and exports live; injectable for tests.
+  final Future<Directory> Function() _dataDirectory;
+
   Map<String, dynamic> _app = <String, dynamic>{};
   Map<String, dynamic> _desktop = <String, dynamic>{};
   bool _loaded = false;
+  Future<void>? _loading;
   Future<void> _writeChain = Future<void>.value();
 
   /// Desktop-only value (welcome flag, DSP snapshot, ...).
@@ -61,11 +68,16 @@ class DesktopSettings {
     await _scheduleWrite();
   }
 
-  Future<void> _ensureLoaded() async {
-    if (_loaded) return;
-    _loaded = true;
+  /// Loads the settings file once. Concurrent callers share the same future,
+  /// so none of them sees half-loaded settings (audit D1).
+  Future<void> _ensureLoaded() {
+    if (_loaded) return Future<void>.value();
+    return _loading ??= _load();
+  }
+
+  Future<void> _load() async {
     try {
-      final dir = await ensureDesktopDataDirectory();
+      final dir = await _dataDirectory();
       final file = File(desktopPath(dir, 'settings.json'));
       if (!await file.exists()) return;
       final decoded = jsonDecode(await file.readAsString());
@@ -77,6 +89,8 @@ class DesktopSettings {
       }
     } catch (_) {
       // A corrupt settings file must not stop the app from opening.
+    } finally {
+      _loaded = true;
     }
   }
 
@@ -84,7 +98,7 @@ class DesktopSettings {
     final snapshot = jsonEncode({'app': _app, 'desktop': _desktop});
     _writeChain = _writeChain.then<void>((_) async {
       try {
-        final dir = await ensureDesktopDataDirectory();
+        final dir = await _dataDirectory();
         await File(desktopPath(dir, 'settings.json'))
             .writeAsString(snapshot, flush: true);
       } catch (_) {}
@@ -220,7 +234,7 @@ class DesktopSettings {
 
   Future<Directory> _lyricsDir() async {
     final dir = Directory(
-      desktopPath(await ensureDesktopDataDirectory(), 'lyrics'),
+      desktopPath(await _dataDirectory(), 'lyrics'),
     );
     if (!await dir.exists()) await dir.create(recursive: true);
     return dir;
@@ -265,7 +279,7 @@ class DesktopSettings {
     } catch (_) {}
     var libraryBytes = 0;
     try {
-      final file = File(desktopPath(await ensureDesktopDataDirectory(),
+      final file = File(desktopPath(await _dataDirectory(),
           'library_cache.json'));
       if (await file.exists()) libraryBytes = await file.length();
     } catch (_) {}
@@ -284,7 +298,7 @@ class DesktopSettings {
       }
     } catch (_) {}
     try {
-      final file = File(desktopPath(await ensureDesktopDataDirectory(),
+      final file = File(desktopPath(await _dataDirectory(),
           'library_cache.json'));
       if (await file.exists()) await file.delete();
     } catch (_) {}
@@ -315,7 +329,7 @@ class DesktopSettings {
     if (bytes is! Uint8List) return null;
     try {
       final dir = Directory(
-        desktopPath(await ensureDesktopDataDirectory(), 'exports'),
+        desktopPath(await _dataDirectory(), 'exports'),
       );
       if (!await dir.exists()) await dir.create(recursive: true);
       final stamp = DateTime.now()
@@ -334,7 +348,7 @@ class DesktopSettings {
     if (json.isEmpty) return null;
     try {
       final dir = Directory(
-        desktopPath(await ensureDesktopDataDirectory(), 'exports'),
+        desktopPath(await _dataDirectory(), 'exports'),
       );
       if (!await dir.exists()) await dir.create(recursive: true);
       final file = File(desktopPath(dir, 'A-settings.json'));

@@ -67,6 +67,7 @@ WindowsAsset? selectWindowsAsset(List<dynamic> assets, String architecture) {
   final exact = candidates.where((a) => a.name.toLowerCase().contains(architecture));
   if (exact.isNotEmpty) return exact.first;
   if (architecture == 'arm64') {
+    // Windows on ARM runs x64 apps under emulation.
     final x64 = candidates.where((a) => a.name.toLowerCase().contains('x64'));
     if (x64.isNotEmpty) {
       final base = x64.first;
@@ -79,7 +80,14 @@ WindowsAsset? selectWindowsAsset(List<dynamic> assets, String architecture) {
       );
     }
   }
-  return candidates.first;
+  // The other direction is not possible: an ARM64 build cannot run on an x64
+  // machine. Only an asset without an architecture in its name is acceptable
+  // then (audit D4).
+  final neutral = candidates.where((a) {
+    final name = a.name.toLowerCase();
+    return !name.contains('arm64') && !name.contains('aarch64');
+  });
+  return neutral.isNotEmpty ? neutral.first : null;
 }
 
 /// `sha256:abc...` -> `abc...`, lower-case; empty stays empty.
@@ -102,28 +110,74 @@ bool isSafeArchivePath(String name) {
 int downloadPercent(int downloaded, int total) =>
     total > 0 ? (downloaded * 100 ~/ total).clamp(0, 100) : 0;
 
-/// Compares dotted version names (`3.1.0` is newer than `3.0.9`).
+/// A dotted version with an optional semver prerelease (`3.2.0-beta.2`).
+class _Version implements Comparable<_Version> {
+  const _Version(this.core, this.prerelease);
+
+  final List<int> core;
+  final List<String> prerelease;
+
+  static _Version parse(String text) {
+    var value = text.trim();
+    if (value.startsWith('v') || value.startsWith('V')) {
+      value = value.substring(1);
+    }
+    // Build metadata (`+64`) never affects ordering.
+    value = value.split('+').first;
+    final dash = value.indexOf('-');
+    final coreText = dash < 0 ? value : value.substring(0, dash);
+    final preText = dash < 0 ? '' : value.substring(dash + 1);
+    final core = coreText.split('.').map((e) => int.tryParse(e) ?? 0).toList();
+    while (core.length < 3) {
+      core.add(0);
+    }
+    return _Version(
+      core.take(3).toList(),
+      preText.isEmpty ? const <String>[] : preText.split('.'),
+    );
+  }
+
+  @override
+  int compareTo(_Version other) {
+    for (var i = 0; i < 3; i++) {
+      final diff = core[i].compareTo(other.core[i]);
+      if (diff != 0) return diff;
+    }
+    // A release is newer than any prerelease of the same version.
+    if (prerelease.isEmpty && other.prerelease.isEmpty) return 0;
+    if (prerelease.isEmpty) return 1;
+    if (other.prerelease.isEmpty) return -1;
+    final shared = prerelease.length < other.prerelease.length
+        ? prerelease.length
+        : other.prerelease.length;
+    for (var i = 0; i < shared; i++) {
+      final a = prerelease[i];
+      final b = other.prerelease[i];
+      final aNumber = int.tryParse(a);
+      final bNumber = int.tryParse(b);
+      int diff;
+      if (aNumber != null && bNumber != null) {
+        diff = aNumber.compareTo(bNumber);
+      } else if (aNumber != null) {
+        diff = -1; // numeric identifiers sort before alphanumeric ones
+      } else if (bNumber != null) {
+        diff = 1;
+      } else {
+        diff = a.compareTo(b);
+      }
+      if (diff != 0) return diff;
+    }
+    return prerelease.length.compareTo(other.prerelease.length);
+  }
+}
+
+/// Compares version names with semver rules (`3.1.0` is newer than `3.0.9`,
+/// `3.2.0` is newer than `3.2.0-beta.2`).
 ///
 /// Mirrors the in-app UI comparison, so a build can never be offered an
 /// update it already has (or an older one).
-bool isNewerVersion(String latest, String current) {
-  final a = latest
-      .replaceFirst(RegExp(r'^v'), '')
-      .split('.')
-      .map((e) => int.tryParse(e) ?? 0)
-      .toList();
-  final b = current
-      .replaceFirst(RegExp(r'^v'), '')
-      .split('.')
-      .map((e) => int.tryParse(e) ?? 0)
-      .toList();
-  for (var i = 0; i < 3; i++) {
-    final x = i < a.length ? a[i] : 0;
-    final y = i < b.length ? b[i] : 0;
-    if (x != y) return x > y;
-  }
-  return false;
-}
+bool isNewerVersion(String latest, String current) =>
+    _Version.parse(latest).compareTo(_Version.parse(current)) > 0;
 
 /// Version of a release entry without the `v` prefix.
 String releaseVersion(Map<dynamic, dynamic> release) =>

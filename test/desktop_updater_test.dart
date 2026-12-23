@@ -41,6 +41,26 @@ void main() {
       expect(asset?.emulated, isTrue);
     });
 
+    test('x64 never falls back to an ARM64 build', () {
+      final arm64Only = [
+        {
+          'name': 'A-Music-3.1.0-windows-arm64.zip',
+          'browser_download_url': 'https://example.test/arm64.zip',
+        },
+      ];
+      expect(selectWindowsAsset(arm64Only, 'x64'), isNull);
+
+      final neutral = [
+        ...arm64Only,
+        {
+          'name': 'A-Music-3.1.0-windows.zip',
+          'browser_download_url': 'https://example.test/neutral.zip',
+        },
+      ];
+      expect(selectWindowsAsset(neutral, 'x64')?.name,
+          'A-Music-3.1.0-windows.zip');
+    });
+
     test('prefers the setup EXE over the portable ZIP', () {
       final assets = [
         {
@@ -165,6 +185,17 @@ void main() {
       expect(isNewerVersion('3.0.3', '3.1.0'), isFalse);
       expect(isNewerVersion('3.1.0', '3.1.0'), isFalse);
       expect(isNewerVersion('3.1.1', '3.1'), isTrue);
+    });
+
+    test('orders prereleases with semver rules', () {
+      expect(isNewerVersion('3.2.0', '3.2.0-beta.2'), isTrue);
+      expect(isNewerVersion('3.2.0-beta.2', '3.2.0-beta.1'), isTrue);
+      expect(isNewerVersion('3.2.0-beta.1', '3.2.0-beta.2'), isFalse);
+      expect(isNewerVersion('3.2.0-beta.10', '3.2.0-beta.2'), isTrue);
+      expect(isNewerVersion('3.2.0-beta.1', '3.2.0-alpha.9'), isTrue);
+      expect(isNewerVersion('3.2.0-beta', '3.2.0-beta.1'), isFalse);
+      expect(isNewerVersion('3.2.0+build.5', '3.2.0'), isFalse);
+      expect(isNewerVersion('v3.2.1', '3.2.0'), isTrue);
     });
   });
 
