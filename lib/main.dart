@@ -11612,6 +11612,8 @@ const _arabic = <String, String>{
   'Downloaded to your library.': 'تم التنزيل إلى مكتبتك.',
   'The download failed.': 'فشل التنزيل.',
   'Waiting for the download to finish…': 'بانتظار انتهاء التنزيل…',
+  'The download is taking longer than expected; check the library later.':
+      'التنزيل يستغرق وقتًا أطول من المتوقع؛ تحقق من المكتبة لاحقًا.',
   'Car mode': 'وضع السيارة',
   'Cast': 'البث إلى التلفاز',
   'Layout': 'التخطيط',

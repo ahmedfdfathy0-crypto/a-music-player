@@ -20,6 +20,10 @@ import java.util.concurrent.Executors
  * violates their terms and copyright, so it is deliberately not implemented.
  */
 object AudioDownloader {
+    private const val MAX_BYTES = 4L * 1024 * 1024 * 1024 // 4 GB
+    private const val MAX_REDIRECTS = 8
+    private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
+
     @Volatile
     private var state: Map<String, Any?> = mapOf("status" to "idle", "progress" to 0)
 
@@ -27,6 +31,8 @@ object AudioDownloader {
 
     @Volatile
     private var cancelRequested = false
+
+    private var nextJob = 0
 
     fun state(): Map<String, Any?> = state
 
@@ -41,7 +47,8 @@ object AudioDownloader {
     fun start(context: Context, url: String, title: String, cookie: String? = null) {
         if (state["status"] == "downloading") return
         cancelRequested = false
-        set("status" to "downloading", "progress" to 0, "title" to title, "error" to null)
+        val job = ++nextJob
+        set("status" to "downloading", "progress" to 0, "title" to title, "error" to null, "job" to job)
         val app = context.applicationContext
         executor.execute {
             try {
@@ -54,20 +61,49 @@ object AudioDownloader {
         }
     }
 
+    /** Deletes half-written Music/A rows left behind by a killed process. */
+    fun cleanupOrphans(context: Context) {
+        if (Build.VERSION.SDK_INT < 29) return
+        val app = context.applicationContext
+        executor.execute {
+            try {
+                val resolver = app.contentResolver
+                val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+                val selection = "${MediaStore.Audio.Media.IS_PENDING}=1 AND " +
+                    "${MediaStore.Audio.Media.RELATIVE_PATH} LIKE ?"
+                // Rows this old cannot belong to a download that is still running.
+                val cutoff = System.currentTimeMillis() / 1000 - 3600
+                resolver.query(
+                    collection,
+                    arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.DATE_ADDED),
+                    selection,
+                    arrayOf(Environment.DIRECTORY_MUSIC + "/A%"),
+                    null,
+                )?.use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val added = cursor.getLong(1)
+                        if (added <= 0 || added >= cutoff) continue
+                        val uri = android.content.ContentUris.withAppendedId(collection, cursor.getLong(0))
+                        // Other apps' rows cannot be deleted anyway; ignore failures.
+                        runCatching { resolver.delete(uri, null, null) }
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     private fun download(app: Context, url: String, title: String, cookie: String?) {
-        val conn = URL(url).openConnection() as HttpURLConnection
-        conn.instanceFollowRedirects = true
-        conn.setRequestProperty("User-Agent", "A-Music-Player")
-        if (!cookie.isNullOrBlank()) conn.setRequestProperty("Cookie", cookie)
-        conn.connectTimeout = 15000
-        conn.readTimeout = 30000
+        val conn = openConnection(url, cookie)
         try {
             if (conn.responseCode !in 200..299) throw IllegalStateException("HTTP ${conn.responseCode}")
+            val finalUrl = conn.url.toString()
             val contentType = conn.contentType ?: ""
-            val ext = guessExtension(url, contentType)
-            val rawName = title.ifBlank { url.substringAfterLast('/').substringBefore('?') }
+            val ext = guessExtension(finalUrl, contentType)
+            val rawName = title.ifBlank { finalUrl.substringAfterLast('/').substringBefore('?') }
             val name = sanitize(rawName.ifBlank { "audio" }) + "." + ext
             val total = conn.contentLengthLong
+            if (total > MAX_BYTES) throw IllegalStateException("File is too large")
             if (Build.VERSION.SDK_INT >= 29) {
                 val resolver = app.contentResolver
                 val values = ContentValues().apply {
@@ -105,6 +141,41 @@ object AudioDownloader {
         }
     }
 
+    /**
+     * Follows redirects by hand so the Cookie header only ever reaches the
+     * original host, and is dropped for good on an https -> http downgrade.
+     */
+    private fun openConnection(url: String, cookie: String?): HttpURLConnection {
+        val originalHost = URL(url).host
+        var current = URL(url)
+        var cookiesAllowed = true
+        for (hop in 0..MAX_REDIRECTS) {
+            val conn = current.openConnection() as HttpURLConnection
+            conn.instanceFollowRedirects = false
+            conn.setRequestProperty("User-Agent", "A-Music-Player")
+            if (cookiesAllowed && !cookie.isNullOrBlank() &&
+                current.host.equals(originalHost, ignoreCase = true)
+            ) {
+                conn.setRequestProperty("Cookie", cookie)
+            }
+            conn.connectTimeout = 15000
+            conn.readTimeout = 30000
+            val code = conn.responseCode
+            val location = conn.getHeaderField("Location")
+            if (code !in REDIRECT_CODES) return conn
+            conn.disconnect()
+            if (location.isNullOrBlank()) throw IllegalStateException("Redirect without a location")
+            if (hop == MAX_REDIRECTS) break
+            val next = URL(current, location)
+            if (next.protocol != "http" && next.protocol != "https") {
+                throw IllegalStateException("Unsupported redirect")
+            }
+            if (current.protocol == "https" && next.protocol != "https") cookiesAllowed = false
+            current = next
+        }
+        throw IllegalStateException("Too many redirects")
+    }
+
     private fun copy(input: java.io.InputStream, output: java.io.OutputStream, total: Long) {
         val buffer = ByteArray(64 * 1024)
         var done = 0L
@@ -115,6 +186,7 @@ object AudioDownloader {
             if (read <= 0) break
             output.write(buffer, 0, read)
             done += read
+            if (done > MAX_BYTES) throw IllegalStateException("File is too large")
             val percent = if (total > 0) ((done * 100) / total).toInt() else -1
             if (percent != lastPercent) {
                 lastPercent = percent

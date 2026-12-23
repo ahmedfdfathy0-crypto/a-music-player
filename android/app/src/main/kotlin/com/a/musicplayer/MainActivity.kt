@@ -54,6 +54,7 @@ class MainActivity : FlutterActivity() {
         super.onCreate(savedInstanceState)
         PlaybackService.installCrashHandlerStatic(filesDir)
         startService(Intent(this, PlaybackService::class.java))
+        AudioDownloader.cleanupOrphans(this)
         handleInstallIntent(intent)
     }
 
@@ -935,8 +936,8 @@ class MainActivity : FlutterActivity() {
         } else if (requestCode == webBrowserRequestCode) {
             val result = pendingWebBrowser
             pendingWebBrowser = null
-            val downloaded = data?.getBooleanExtra(WebBrowserActivity.EXTRA_DOWNLOADED, false) ?: false
-            result?.success(downloaded)
+            val job = data?.getIntExtra(WebBrowserActivity.EXTRA_DOWNLOAD_JOB, 0) ?: 0
+            result?.success(job.takeIf { it > 0 })
         }
     }
 
@@ -946,7 +947,7 @@ class MainActivity : FlutterActivity() {
         pendingWebBrowser?.let { result ->
             pendingWebBrowser = null
             try {
-                result.success(false)
+                result.success(null)
             } catch (_: Exception) {
             }
         }

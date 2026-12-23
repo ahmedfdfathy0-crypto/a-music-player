@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:a_music_player/main.dart';
+import 'package:a_music_player/online_music.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -132,13 +133,61 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
 
     expect(find.text('Free music browser'), findsOneWidget);
-    expect(find.text('SoundCloud'), findsOneWidget);
+    expect(find.text('Songs you download there land in your library'), findsOneWidget);
+    for (final site in ['Anghami', 'SoundCloud', 'Bandcamp', 'Jamendo']) {
+      expect(find.text(site), findsOneWidget);
+    }
 
     await tester.tap(find.text('SoundCloud'));
     await tester.pump();
 
     final browserCall = calls.lastWhere((call) => call.method == 'openWebBrowser');
     expect((browserCall.arguments as Map)['url'], 'https://soundcloud.com');
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('browser download refreshes the library when it finishes', (tester) async {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(player, (call) async {
+      switch (call.method) {
+        case 'searchOnline':
+          return <dynamic>[];
+        case 'openWebBrowser':
+          return 7;
+        case 'getDownloadState':
+          return <String, dynamic>{'status': 'done', 'progress': 100, 'job': 7};
+        default:
+          return null;
+      }
+    });
+
+    var refreshed = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: OnlineMusicScreen(
+          tr: (text) => text,
+          accent: const Color(0xFFE53935),
+          onDownloaded: () => refreshed++,
+          onPlayed: () {},
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    await tester.tap(find.text('Anghami'));
+    await tester.pump();
+    await tester.pump();
+    // The browser call came back with a download job.
+    expect(refreshed, 1);
+    expect(find.text('Waiting for the download to finish…'), findsOneWidget);
+
+    // One poll later the downloader reports the job is done.
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    expect(refreshed, 2);
 
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -165,6 +214,16 @@ void main() {
       scrollable: find.byType(Scrollable).first,
     );
     expect(find.text('Pure OLED black'), findsOneWidget);
+
+    // The free music browser lives on the Online screen now; the library
+    // tools section must not keep a second entry.
+    await tester.scrollUntilVisible(
+      find.text('INTERNET RADIO'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('INTERNET RADIO'), findsOneWidget);
+    expect(find.text('Free music browser'), findsNothing);
 
     await tester.pumpWidget(const SizedBox.shrink());
   });

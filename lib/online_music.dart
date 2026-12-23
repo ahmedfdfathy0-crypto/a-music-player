@@ -263,13 +263,13 @@ class _OnlineMusicScreenState extends State<OnlineMusicScreen> {
   }
 
   /// Opens the in-app WebView browser at [url]. On Android the native call
-  /// returns when the browser closes, with true when a download was started
-  /// there (WebBrowserActivity saves direct audio links to Music/A), so the
-  /// library is refreshed once the file lands in it.
+  /// returns when the browser closes, with the download job started there
+  /// (WebBrowserActivity saves direct audio links to Music/A), so the library
+  /// is refreshed once the file lands in it.
   Future<void> _openBrowser([String url = _browserHome]) async {
-    bool? downloaded;
+    int? downloadJob;
     try {
-      downloaded = await _player.invokeMethod<bool>('openWebBrowser', {
+      downloadJob = await _player.invokeMethod<int>('openWebBrowser', {
         'url': url,
         'accent': widget.accent.toARGB32(),
         'lang': widget.language,
@@ -281,16 +281,17 @@ class _OnlineMusicScreenState extends State<OnlineMusicScreen> {
       _showMessage(_t('Could not open the browser.'));
       return;
     }
-    if (!mounted || downloaded != true) return;
+    if (!mounted || downloadJob == null) return;
     // The file may still be downloading in the background.
     widget.onDownloaded();
     _showMessage(_t('Waiting for the download to finish…'));
-    await _watchBrowserDownload();
+    await _watchBrowserDownload(downloadJob);
   }
 
-  /// Follows a download started in the browser and rescans the library when
-  /// it finishes, so the new song appears without leaving the screen.
-  Future<void> _watchBrowserDownload() async {
+  /// Follows one download started in the browser and rescans the library when
+  /// it finishes, so the new song appears without leaving the screen. The job
+  /// id keeps it from tracking another download that starts meanwhile.
+  Future<void> _watchBrowserDownload(int downloadJob) async {
     if (_watchingBrowserDownload) return;
     _watchingBrowserDownload = true;
     try {
@@ -304,15 +305,26 @@ class _OnlineMusicScreenState extends State<OnlineMusicScreen> {
           return;
         }
         final status = '${state?['status'] ?? ''}';
+        final job = (state?['job'] as num?)?.toInt();
+        if (job != null && job != downloadJob) {
+          // The shared downloader moved on to another file; ours ended earlier.
+          widget.onDownloaded();
+          return;
+        }
         if (status == 'downloading') continue;
         if (status == 'done') {
           widget.onDownloaded();
           _showMessage(_t('Downloaded to your library.'));
         } else if (status == 'error') {
           _showMessage(_t('The download failed.'));
+        } else {
+          widget.onDownloaded();
         }
         return;
       }
+      // Gave up following it: refresh once so whatever landed shows up.
+      widget.onDownloaded();
+      _showMessage(_t('The download is taking longer than expected; check the library later.'));
     } finally {
       _watchingBrowserDownload = false;
     }

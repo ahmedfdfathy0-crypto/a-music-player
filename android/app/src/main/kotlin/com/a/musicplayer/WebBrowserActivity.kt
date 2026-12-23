@@ -48,8 +48,9 @@ class WebBrowserActivity : Activity() {
         const val EXTRA_URL = "url"
         const val EXTRA_ACCENT = "accent"
         const val EXTRA_LANG = "lang"
-        const val EXTRA_DOWNLOADED = "downloaded"
+        const val EXTRA_DOWNLOAD_JOB = "downloadJob"
         private const val HOME_URL = "https://play.anghami.com"
+        private val AUDIO_EXTENSIONS = setOf("mp3", "m4a", "aac", "ogg", "opus", "flac", "wav")
 
         private val SITES = listOf(
             "أنغامي" to "https://play.anghami.com",
@@ -141,7 +142,7 @@ class WebBrowserActivity : Activity() {
     private var mediaTitle = ""
     private var mediaSite = ""
     private var serviceStarted = false
-    private var downloaded = false
+    private var downloadJob = 0
     private var stopHandle: Runnable? = null
 
     private fun s(en: String, ar: String): String = if (arabic) ar else en
@@ -475,8 +476,11 @@ class WebBrowserActivity : Activity() {
             ).show()
             return
         }
-        val title = downloadTitle(url, contentDisposition)
-        val audio = mimeType?.startsWith("audio/") == true || isAudioUrl(url)
+        val fileName = dispositionName(contentDisposition)
+        val title = downloadTitle(url, fileName)
+        val audio = mimeType?.startsWith("audio/") == true ||
+            isAudioName(url) ||
+            isAudioName(fileName.orEmpty())
         if (!audio) {
             Toast.makeText(
                 this,
@@ -497,7 +501,11 @@ class WebBrowserActivity : Activity() {
             return
         }
         AudioDownloader.start(this, url, title, CookieManager.getInstance().getCookie(url))
-        downloaded = true
+        downloadJob = (AudioDownloader.state()["job"] as? Number)?.toInt() ?: 0
+        // Report the download now: some system finish paths skip finish().
+        if (downloadJob > 0) {
+            setResult(RESULT_OK, Intent().putExtra(EXTRA_DOWNLOAD_JOB, downloadJob))
+        }
         Toast.makeText(
             this,
             "${s("Saving to the library", "جارٍ الحفظ في المكتبة")}: $title",
@@ -505,28 +513,33 @@ class WebBrowserActivity : Activity() {
         ).show()
     }
 
-    private fun isAudioUrl(url: String): Boolean {
-        val extension = url.substringBefore('?').substringAfterLast('/').substringAfterLast('.', "")
-        return extension.lowercase() in
-            setOf("mp3", "m4a", "aac", "ogg", "opus", "flac", "wav")
+    /** Extension of a file name or URL, ignoring a query string and a fragment. */
+    private fun extensionOf(nameOrUrl: String): String {
+        val path = nameOrUrl.substringBefore('#').substringBefore('?').substringAfterLast('/')
+        return path.substringAfterLast('.', "").lowercase()
     }
 
-    private fun downloadTitle(url: String, contentDisposition: String?): String {
-        val header = contentDisposition
-            ?.substringAfter("filename=", "")
-            ?.substringBefore(';')
-            ?.trim()
-            ?.trim('"')
-            ?.takeIf { it.isNotEmpty() }
-        val raw = header ?: url.substringBefore('?').substringAfterLast('/')
+    private fun isAudioName(nameOrUrl: String): Boolean =
+        extensionOf(nameOrUrl) in AUDIO_EXTENSIONS
+
+    private fun dispositionName(contentDisposition: String?): String? = contentDisposition
+        ?.substringAfter("filename=", "")
+        ?.substringBefore(';')
+        ?.trim()
+        ?.trim('"')
+        ?.takeIf { it.isNotEmpty() }
+
+    private fun downloadTitle(url: String, dispositionName: String?): String {
+        val raw = dispositionName
+            ?: url.substringBefore('#').substringBefore('?').substringAfterLast('/')
         val decoded = try {
             Uri.decode(raw)
         } catch (_: Exception) {
             raw
         }
         // AudioDownloader appends its own extension.
-        val extension = decoded.substringAfterLast('.', "").lowercase()
-        val base = if (extension in setOf("mp3", "m4a", "aac", "ogg", "opus", "flac", "wav")) {
+        val extension = extensionOf(decoded)
+        val base = if (extension in AUDIO_EXTENSIONS) {
             decoded.dropLast(extension.length + 1)
         } else {
             decoded
@@ -536,8 +549,8 @@ class WebBrowserActivity : Activity() {
 
     override fun finish() {
         setResult(
-            if (downloaded) RESULT_OK else RESULT_CANCELED,
-            Intent().putExtra(EXTRA_DOWNLOADED, downloaded),
+            if (downloadJob > 0) RESULT_OK else RESULT_CANCELED,
+            Intent().putExtra(EXTRA_DOWNLOAD_JOB, downloadJob),
         )
         super.finish()
     }
