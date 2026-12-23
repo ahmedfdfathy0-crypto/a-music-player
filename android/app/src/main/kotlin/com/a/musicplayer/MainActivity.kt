@@ -43,6 +43,8 @@ class MainActivity : FlutterActivity() {
     private var pendingTagUri: Uri? = null
     private var pendingTagValues: android.content.ContentValues? = null
     private var pendingCoverResult: MethodChannel.Result? = null
+    private var pendingWebBrowser: MethodChannel.Result? = null
+    private val webBrowserRequestCode = 4209
     private var pendingDeleteResult: MethodChannel.Result? = null
     private var pendingDeleteUri: Uri? = null
     private var pendingForceRescan = false
@@ -254,13 +256,24 @@ class MainActivity : FlutterActivity() {
                     val accent = (args?.get("accent") as? Number)?.toInt()
                         ?: 0xFF4ADE80.toInt()
                     val lang = args?.get("lang") as? String ?: "en"
-                    startActivity(
-                        Intent(this, WebBrowserActivity::class.java)
-                            .putExtra(WebBrowserActivity.EXTRA_URL, url)
-                            .putExtra(WebBrowserActivity.EXTRA_ACCENT, accent)
-                            .putExtra(WebBrowserActivity.EXTRA_LANG, lang),
-                    )
-                    result.success(null)
+                    if (pendingWebBrowser != null) {
+                        result.error("BROWSER_OPEN", "The browser is already open.", null)
+                    } else {
+                        pendingWebBrowser = result
+                        try {
+                            @Suppress("DEPRECATION")
+                            startActivityForResult(
+                                Intent(this, WebBrowserActivity::class.java)
+                                    .putExtra(WebBrowserActivity.EXTRA_URL, url)
+                                    .putExtra(WebBrowserActivity.EXTRA_ACCENT, accent)
+                                    .putExtra(WebBrowserActivity.EXTRA_LANG, lang),
+                                webBrowserRequestCode,
+                            )
+                        } catch (e: Exception) {
+                            pendingWebBrowser = null
+                            result.error("NO_BROWSER", e.message, null)
+                        }
+                    }
                 }
                 "getSpectrum" -> result.success(PlaybackService.instance?.spectrumSnapshot() ?: emptyList<Float>())
                 "setSpectrumEnabled" -> {
@@ -919,7 +932,25 @@ class MainActivity : FlutterActivity() {
             } else {
                 result?.success(null)
             }
+        } else if (requestCode == webBrowserRequestCode) {
+            val result = pendingWebBrowser
+            pendingWebBrowser = null
+            val downloaded = data?.getBooleanExtra(WebBrowserActivity.EXTRA_DOWNLOADED, false) ?: false
+            result?.success(downloaded)
         }
+    }
+
+    override fun onDestroy() {
+        // Do not leave the Dart call waiting if the shell goes away while the
+        // browser is still open (for example with "don't keep activities").
+        pendingWebBrowser?.let { result ->
+            pendingWebBrowser = null
+            try {
+                result.success(false)
+            } catch (_: Exception) {
+            }
+        }
+        super.onDestroy()
     }
 
     private fun isTelevision(): Boolean {

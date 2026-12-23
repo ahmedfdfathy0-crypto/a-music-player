@@ -71,6 +71,24 @@ const List<QuranTrack> abdulrahmanMossadTracks = [
   QuranTrack('سورة الناس', 'https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/114.mp3'),
 ];
 
+/// A shortcut shown on the browser card.
+class BrowserSite {
+  const BrowserSite(this.name, this.url, this.icon);
+
+  final String name;
+  final String url;
+  final IconData icon;
+}
+
+/// Free music platforms offered as one-tap shortcuts. The native browser has
+/// the same list (plus a few more) in its own quick-sites row.
+const List<BrowserSite> browserSites = [
+  BrowserSite('Anghami', 'https://play.anghami.com', Icons.graphic_eq_rounded),
+  BrowserSite('SoundCloud', 'https://soundcloud.com', Icons.cloud_rounded),
+  BrowserSite('Bandcamp', 'https://bandcamp.com', Icons.album_rounded),
+  BrowserSite('Jamendo', 'https://www.jamendo.com', Icons.library_music_rounded),
+];
+
 /// Online Quran page: complete surahs from the open mp3quran.net library,
 /// every Abdulrahman Mossad recitation from way2quran.com, and an in-app
 /// browser for free music platforms. Downloads merge into the device library.
@@ -111,6 +129,8 @@ class _OnlineMusicScreenState extends State<OnlineMusicScreen> {
   int _downloadTotal = 0;
   int _downloadProgress = 0;
   String _downloadTitle = '';
+  bool _watchingBrowserDownload = false;
+  static const String _browserHome = 'https://play.anghami.com';
 
   String _t(String text) => widget.tr(text);
 
@@ -242,15 +262,67 @@ class _OnlineMusicScreenState extends State<OnlineMusicScreen> {
     if (pick != null) await _openReciter(pick);
   }
 
-  /// Opens the in-app WebView browser on the free music platforms.
-  Future<void> _openBrowser() async {
+  /// Opens the in-app WebView browser at [url]. On Android the native call
+  /// returns when the browser closes, with true when a download was started
+  /// there (WebBrowserActivity saves direct audio links to Music/A), so the
+  /// library is refreshed once the file lands in it.
+  Future<void> _openBrowser([String url = _browserHome]) async {
+    bool? downloaded;
     try {
-      await _player.invokeMethod('openWebBrowser', {
-        'url': 'https://play.anghami.com',
+      downloaded = await _player.invokeMethod<bool>('openWebBrowser', {
+        'url': url,
         'accent': widget.accent.toARGB32(),
         'lang': widget.language,
       });
-    } catch (_) {}
+    } on PlatformException {
+      _showMessage(_t('Could not open the browser.'));
+      return;
+    } on MissingPluginException {
+      _showMessage(_t('Could not open the browser.'));
+      return;
+    }
+    if (!mounted || downloaded != true) return;
+    // The file may still be downloading in the background.
+    widget.onDownloaded();
+    _showMessage(_t('Waiting for the download to finish…'));
+    await _watchBrowserDownload();
+  }
+
+  /// Follows a download started in the browser and rescans the library when
+  /// it finishes, so the new song appears without leaving the screen.
+  Future<void> _watchBrowserDownload() async {
+    if (_watchingBrowserDownload) return;
+    _watchingBrowserDownload = true;
+    try {
+      for (var attempt = 0; attempt < 600; attempt++) {
+        await Future<void>.delayed(const Duration(seconds: 1));
+        if (!mounted) return;
+        Map<String, dynamic>? state;
+        try {
+          state = await _player.invokeMapMethod<String, dynamic>('getDownloadState');
+        } catch (_) {
+          return;
+        }
+        final status = '${state?['status'] ?? ''}';
+        if (status == 'downloading') continue;
+        if (status == 'done') {
+          widget.onDownloaded();
+          _showMessage(_t('Downloaded to your library.'));
+        } else if (status == 'error') {
+          _showMessage(_t('The download failed.'));
+        }
+        return;
+      }
+    } finally {
+      _watchingBrowserDownload = false;
+    }
+  }
+
+  void _showMessage(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
+    );
   }
 
   Future<void> _openResult(Map<String, dynamic> row) async {
@@ -434,7 +506,7 @@ class _OnlineMusicScreenState extends State<OnlineMusicScreen> {
         actions: [
           IconButton(
             tooltip: _t('Free music browser'),
-            onPressed: _openBrowser,
+            onPressed: () => _openBrowser(),
             icon: Icon(Icons.travel_explore_rounded, color: accent),
           ),
           IconButton(
@@ -482,6 +554,7 @@ class _OnlineMusicScreenState extends State<OnlineMusicScreen> {
               ),
             ),
           ),
+          _browserCard(accent),
           if (_reciter != null)
             Padding(
               padding: const EdgeInsets.fromLTRB(10, 2, 10, 2),
@@ -604,6 +677,106 @@ class _OnlineMusicScreenState extends State<OnlineMusicScreen> {
                 ),
               ),
             ),
+        ],
+      ),
+    );
+  }
+
+  /// The browser entry that used to live in the library tools: a card with
+  /// one-tap site shortcuts and a note about where downloads go.
+  Widget _browserCard(Color accent) {
+    return Container(
+      margin: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+      decoration: BoxDecoration(
+        color: _panelHigh,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: accent.withValues(alpha: .35)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          InkWell(
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
+            onTap: () => _openBrowser(),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
+              child: Row(
+                children: [
+                  Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: accent.withValues(alpha: .16),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Icon(Icons.travel_explore_rounded, color: accent, size: 23),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          _t('Free music browser'),
+                          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          _t('Anghami, SoundCloud, Bandcamp, Jamendo and more in a built-in browser'),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: Colors.white70,
+                            height: 1.35,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Icon(Icons.open_in_new_rounded, color: accent, size: 18),
+                ],
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+            child: Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                for (final site in browserSites)
+                  ActionChip(
+                    avatar: Icon(site.icon, size: 15, color: accent),
+                    label: Text(site.name),
+                    labelStyle: const TextStyle(fontSize: 11, color: Colors.white),
+                    backgroundColor: _panel,
+                    side: BorderSide(color: accent.withValues(alpha: .3)),
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    onPressed: () => _openBrowser(site.url),
+                  ),
+              ],
+            ),
+          ),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.fromLTRB(14, 7, 14, 8),
+            decoration: const BoxDecoration(
+              border: Border(top: BorderSide(color: Colors.white12)),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.download_done_rounded, size: 14, color: accent),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    _t('Songs you download there land in your library'),
+                    style: const TextStyle(fontSize: 10.5, color: Colors.white54),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ],
       ),
     );

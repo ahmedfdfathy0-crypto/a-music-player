@@ -2430,19 +2430,6 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     );
   }
 
-  /// Opens the native WebView browser on the free music platforms.
-  Future<void> _openWebBrowser() async {
-    try {
-      await _playerChannel.invokeMethod('openWebBrowser', {
-        'url': 'https://play.anghami.com',
-        'accent': _settings.accent.toARGB32(),
-        'lang': _settings.language,
-      });
-    } catch (_) {
-      _reportError(_t('Could not open the browser.'));
-    }
-  }
-
   Future<void> _openAssistant() async {
     await showModalBottomSheet<void>(
       context: context,
@@ -10058,17 +10045,6 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                 trailing: const Icon(Icons.folder_open_rounded, size: 18, color: Colors.white),
                 onTap: _manageLibraryFolders,
               ),
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              dense: true,
-              title: Text(_t('Free music browser'), style: TextStyle(fontSize: 13)),
-              subtitle: Text(
-                _t('Anghami, SoundCloud, Bandcamp, Jamendo and more in a built-in browser'),
-                style: const TextStyle(fontSize: 11, color: Colors.white),
-              ),
-              trailing: const Icon(Icons.travel_explore_rounded, size: 18, color: Colors.white),
-              onTap: _openWebBrowser,
-            ),
             const SizedBox(height: 6),
             Wrap(
               spacing: 8,
@@ -11631,6 +11607,11 @@ const _arabic = <String, String>{
   'Anghami, SoundCloud, Bandcamp, Jamendo and more in a built-in browser':
       'أنغامي وSoundCloud وBandcamp وJamendo وغيرها في متصفح داخلي',
   'Could not open the browser.': 'تعذّر فتح المتصفح.',
+  'Songs you download there land in your library':
+      'الأغاني التي تنزّلها هناك تظهر في مكتبتك',
+  'Downloaded to your library.': 'تم التنزيل إلى مكتبتك.',
+  'The download failed.': 'فشل التنزيل.',
+  'Waiting for the download to finish…': 'بانتظار انتهاء التنزيل…',
   'Car mode': 'وضع السيارة',
   'Cast': 'البث إلى التلفاز',
   'Layout': 'التخطيط',

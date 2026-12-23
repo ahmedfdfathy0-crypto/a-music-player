@@ -38,14 +38,14 @@ object AudioDownloader {
         state = state.toMutableMap().apply { for ((k, v) in pairs) put(k, v) }
     }
 
-    fun start(context: Context, url: String, title: String) {
+    fun start(context: Context, url: String, title: String, cookie: String? = null) {
         if (state["status"] == "downloading") return
         cancelRequested = false
         set("status" to "downloading", "progress" to 0, "title" to title, "error" to null)
         val app = context.applicationContext
         executor.execute {
             try {
-                download(app, url, title)
+                download(app, url, title, cookie)
             } catch (e: java.util.concurrent.CancellationException) {
                 set("status" to "idle", "progress" to 0)
             } catch (e: Exception) {
@@ -54,10 +54,11 @@ object AudioDownloader {
         }
     }
 
-    private fun download(app: Context, url: String, title: String) {
+    private fun download(app: Context, url: String, title: String, cookie: String?) {
         val conn = URL(url).openConnection() as HttpURLConnection
         conn.instanceFollowRedirects = true
         conn.setRequestProperty("User-Agent", "A-Music-Player")
+        if (!cookie.isNullOrBlank()) conn.setRequestProperty("Cookie", cookie)
         conn.connectTimeout = 15000
         conn.readTimeout = 30000
         try {

@@ -106,6 +106,43 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('online screen hosts the browser card with site shortcuts', (tester) async {
+    final calls = <MethodCall>[];
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(player, (call) async {
+      calls.add(call);
+      switch (call.method) {
+        case 'getTracks':
+          return <dynamic>[];
+        case 'getState':
+          return <String, dynamic>{'isPlaying': false};
+        case 'searchOnline':
+          return <dynamic>[];
+        default:
+          return null;
+      }
+    });
+
+    await tester.pumpWidget(const AMusicApp());
+    await tester.pump(const Duration(milliseconds: 100));
+
+    await tester.tap(find.text('Online'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(find.text('Free music browser'), findsOneWidget);
+    expect(find.text('SoundCloud'), findsOneWidget);
+
+    await tester.tap(find.text('SoundCloud'));
+    await tester.pump();
+
+    final browserCall = calls.lastWhere((call) => call.method == 'openWebBrowser');
+    expect((browserCall.arguments as Map)['url'], 'https://soundcloud.com');
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('settings tab exposes theme customization', (tester) async {
     await tester.pumpWidget(const AMusicApp());
     await tester.pump(const Duration(milliseconds: 100));

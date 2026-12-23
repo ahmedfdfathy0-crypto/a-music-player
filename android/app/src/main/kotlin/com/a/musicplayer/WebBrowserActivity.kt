@@ -48,6 +48,7 @@ class WebBrowserActivity : Activity() {
         const val EXTRA_URL = "url"
         const val EXTRA_ACCENT = "accent"
         const val EXTRA_LANG = "lang"
+        const val EXTRA_DOWNLOADED = "downloaded"
         private const val HOME_URL = "https://play.anghami.com"
 
         private val SITES = listOf(
@@ -140,6 +141,7 @@ class WebBrowserActivity : Activity() {
     private var mediaTitle = ""
     private var mediaSite = ""
     private var serviceStarted = false
+    private var downloaded = false
     private var stopHandle: Runnable? = null
 
     private fun s(en: String, ar: String): String = if (arabic) ar else en
@@ -213,8 +215,8 @@ class WebBrowserActivity : Activity() {
         root.addView(
             TextView(this).apply {
                 text = s(
-                    "Some sites stop streaming when you leave the app; background playback depends on the site.",
-                    "قد تُوقف بعض المواقع البث عند الخروج من التطبيق؛ التشغيل في الخلفية يعتمد على الموقع.",
+                    "Some sites stop streaming when you leave the app; background playback depends on the site. Audio downloads go to your music library.",
+                    "قد تُوقف بعض المواقع البث عند الخروج من التطبيق؛ التشغيل في الخلفية يعتمد على الموقع. التنزيلات الصوتية تُحفظ في مكتبة الموسيقى.",
                 )
                 textSize = 10f
                 setTextColor(0xFF9E9E9E.toInt())
@@ -332,6 +334,9 @@ class WebBrowserActivity : Activity() {
         CookieManager.getInstance().setAcceptThirdPartyCookies(view, true)
 
         view.addJavascriptInterface(AndroidMedia(), "AndroidMedia")
+        view.setDownloadListener { url, _, contentDisposition, mimeType, _ ->
+            handleDownload(url, contentDisposition, mimeType)
+        }
 
         view.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(
@@ -451,6 +456,90 @@ class WebBrowserActivity : Activity() {
         try {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
         } catch (_: Exception) {}
+    }
+
+    /**
+     * Saves a download tapped in the page into the music library. Direct
+     * audio links go through AudioDownloader (MediaStore, Music/A), with the
+     * page cookies so downloads behind a login work too.
+     */
+    private fun handleDownload(url: String, contentDisposition: String?, mimeType: String?) {
+        if (!url.startsWith("http")) {
+            Toast.makeText(
+                this,
+                s(
+                    "This download cannot be saved to the library.",
+                    "لا يمكن حفظ هذا التنزيل في المكتبة.",
+                ),
+                Toast.LENGTH_SHORT,
+            ).show()
+            return
+        }
+        val title = downloadTitle(url, contentDisposition)
+        val audio = mimeType?.startsWith("audio/") == true || isAudioUrl(url)
+        if (!audio) {
+            Toast.makeText(
+                this,
+                s(
+                    "Only audio files are saved to the library.",
+                    "تُحفظ الملفات الصوتية فقط في المكتبة.",
+                ),
+                Toast.LENGTH_SHORT,
+            ).show()
+            return
+        }
+        if (AudioDownloader.state()["status"] == "downloading") {
+            Toast.makeText(
+                this,
+                s("Another download is running.", "يوجد تنزيل آخر قيد التشغيل."),
+                Toast.LENGTH_SHORT,
+            ).show()
+            return
+        }
+        AudioDownloader.start(this, url, title, CookieManager.getInstance().getCookie(url))
+        downloaded = true
+        Toast.makeText(
+            this,
+            "${s("Saving to the library", "جارٍ الحفظ في المكتبة")}: $title",
+            Toast.LENGTH_SHORT,
+        ).show()
+    }
+
+    private fun isAudioUrl(url: String): Boolean {
+        val extension = url.substringBefore('?').substringAfterLast('/').substringAfterLast('.', "")
+        return extension.lowercase() in
+            setOf("mp3", "m4a", "aac", "ogg", "opus", "flac", "wav")
+    }
+
+    private fun downloadTitle(url: String, contentDisposition: String?): String {
+        val header = contentDisposition
+            ?.substringAfter("filename=", "")
+            ?.substringBefore(';')
+            ?.trim()
+            ?.trim('"')
+            ?.takeIf { it.isNotEmpty() }
+        val raw = header ?: url.substringBefore('?').substringAfterLast('/')
+        val decoded = try {
+            Uri.decode(raw)
+        } catch (_: Exception) {
+            raw
+        }
+        // AudioDownloader appends its own extension.
+        val extension = decoded.substringAfterLast('.', "").lowercase()
+        val base = if (extension in setOf("mp3", "m4a", "aac", "ogg", "opus", "flac", "wav")) {
+            decoded.dropLast(extension.length + 1)
+        } else {
+            decoded
+        }
+        return base.ifBlank { "audio" }
+    }
+
+    override fun finish() {
+        setResult(
+            if (downloaded) RESULT_OK else RESULT_CANCELED,
+            Intent().putExtra(EXTRA_DOWNLOADED, downloaded),
+        )
+        super.finish()
     }
 
     private inner class AndroidMedia {
