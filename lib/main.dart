@@ -9524,6 +9524,7 @@ const _arabic = <String, String>{
   'Artist only': 'الفنان فقط',
   'Complete Quran': 'القرآن كامل',
   'suras': 'سورة',
+  'recitations': 'تلاوة',
   'Free full albums': 'ألبومات كاملة مجانية',
   'Audio file': 'ملف صوتي',
   'Search a reciter name, or tap Complete Quran': 'ابحث باسم القارئ، أو اضغط «القرآن كامل»',

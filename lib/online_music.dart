@@ -10,6 +10,67 @@ const _player = MethodChannel('com.a.musicplayer/player');
 const _panel = Color(0xFF111111);
 const _panelHigh = Color(0xFF181818);
 
+/// One complete recitation file.
+class QuranTrack {
+  const QuranTrack(this.title, this.url);
+
+  final String title;
+  final String url;
+}
+
+/// Every recitation of Abdulrahman Mossad published on way2quran.com
+/// (full surahs and "ma tayassara" selections), hosted on their media CDN.
+const List<QuranTrack> abdulrahmanMossadTracks = [
+  QuranTrack('ما تيسر من سورة البقرة (1)', 'https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/002-001.mp3'),
+  QuranTrack('ما تيسر من سورة البقرة (2)', 'https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/002-002.mp3'),
+  QuranTrack('ما تيسر من سورة البقرة (3)', 'https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/002-003.mp3'),
+  QuranTrack('ما تيسر من سورة آل عمران (1)', 'https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/003-001.mp3'),
+  QuranTrack('ما تيسر من سورة آل عمران (2)', 'https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/003-002.mp3'),
+  QuranTrack('ما تيسر من سورة آل عمران (3)', 'https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/003-003.mp3'),
+  QuranTrack('ما تيسر من سورة المائدة (1)', 'https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/005-001.mp3'),
+  QuranTrack('ما تيسر من سورة الأعراف (1)', 'https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/007-001.mp3'),
+  QuranTrack('ما تيسر من سورة يونس (1)', 'https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/010-001.mp3'),
+  QuranTrack('سورة هود', 'https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/011.mp3'),
+  QuranTrack('ما تيسر من سورة الرعد (1)', 'https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/013-001.mp3'),
+  QuranTrack('ما تيسر من سورة الرعد (2)', 'https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/013-002.mp3'),
+  QuranTrack('ما تيسر من سورة الرعد (3)', 'https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/013-003.mp3'),
+  QuranTrack('ما تيسر من سورة إبراهيم (1)', 'https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/014-001.mp3'),
+  QuranTrack('سورة الحجر', 'https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/015.mp3'),
+  QuranTrack('ما تيسر من سورة النحل (1)', 'https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/016-001.mp3'),
+  QuranTrack('ما تيسر من سورة النحل (2)', 'https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/016-002.mp3'),
+  QuranTrack('سورة الإسراء', 'https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/017.mp3'),
+  QuranTrack('ما تيسر من سورة مريم (1)', 'https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/019-001.mp3'),
+  QuranTrack('ما تيسر من سورة مريم (2)', 'https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/019-002.mp3'),
+  QuranTrack('ما تيسر من سورة مريم (3)', 'https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/019-003.mp3'),
+  QuranTrack('ما تيسر من سورة الأنبياء (1)', 'https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/021-001.mp3'),
+  QuranTrack('ما تيسر من سورة المؤمنون (1)', 'https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/023-001.mp3'),
+  QuranTrack('ما تيسر من سورة النور (1)', 'https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/024-001.mp3'),
+  QuranTrack('سورة الفرقان', 'https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/025.mp3'),
+  QuranTrack('ما تيسر من سورة الفرقان (1)', 'https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/025-001.mp3'),
+  QuranTrack('ما تيسر من سورة الفرقان (2)', 'https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/025-002.mp3'),
+  QuranTrack('ما تيسر من سورة النمل (1)', 'https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/027-001.mp3'),
+  QuranTrack('ما تيسر من سورة العنكبوت (1)', 'https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/029-001.mp3'),
+  QuranTrack('ما تيسر من سورة العنكبوت (2)', 'https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/029-002.mp3'),
+  QuranTrack('ما تيسر من سورة الروم (1)', 'https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/030-001.mp3'),
+  QuranTrack('سورة السجدة', 'https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/032.mp3'),
+  QuranTrack('ما تيسر من سورة الزمر (1)', 'https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/039-001.mp3'),
+  QuranTrack('سورة الحجرات', 'https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/049.mp3'),
+  QuranTrack('سورة الملك', 'https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/067.mp3'),
+  QuranTrack('سورة المزمل', 'https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/073.mp3'),
+  QuranTrack('سورة النبأ', 'https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/078.mp3'),
+  QuranTrack('سورة الأعلى', 'https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/087.mp3'),
+  QuranTrack('سورة الغاشية', 'https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/088.mp3'),
+  QuranTrack('سورة الضحى', 'https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/093.mp3'),
+  QuranTrack('سورة الشرح', 'https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/094.mp3'),
+  QuranTrack('سورة التين', 'https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/095.mp3'),
+  QuranTrack('سورة العاديات', 'https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/100.mp3'),
+  QuranTrack('سورة القارعة', 'https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/101.mp3'),
+  QuranTrack('سورة الماعون', 'https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/107.mp3'),
+  QuranTrack('سورة الإخلاص', 'https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/112.mp3'),
+  QuranTrack('سورة الفلق', 'https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/113.mp3'),
+  QuranTrack('سورة الناس', 'https://media.way2quran.com/abdul-rahman-musaad/hafs-an-asim/114.mp3'),
+];
+
 /// Full online music page: the iTunes catalogue (previews), complete Quran
 /// recitations from mp3quran.net and free full-length audio from the
 /// Internet Archive. Downloads are merged into every result row.
@@ -145,7 +206,45 @@ class _OnlineMusicScreenState extends State<OnlineMusicScreen> {
         ..clear()
         ..addAll(rows);
       _results.addAll(rows);
+      _results.insert(0, {
+        'kind': 'mossad',
+        'id': 'abdulrahman-mossad',
+        'title': 'عبدالرحمن مسعد',
+        'artist': 'way2quran.com',
+        'album': '',
+        'durationMs': 0,
+        'url': '',
+        'art': '',
+        'surahTotal': abdulrahmanMossadTracks.length,
+      });
       _loading = false;
+    });
+  }
+
+  /// Shows every available recitation of Abdulrahman Mossad.
+  void _openMossad() {
+    setState(() {
+      _reciter = {
+        'title': 'عبدالرحمن مسعد',
+        'artist': 'way2quran.com',
+        'surahTotal': abdulrahmanMossadTracks.length,
+      };
+      _results
+        ..clear()
+        ..addAll([
+          for (final track in abdulrahmanMossadTracks)
+            {
+              'kind': 'quranSurah',
+              'id': track.url,
+              'title': track.title,
+              'artist': 'عبدالرحمن مسعد',
+              'album': 'way2quran.com',
+              'durationMs': 0,
+              'url': track.url,
+              'art': '',
+            },
+        ]);
+      _more = false;
     });
   }
 
@@ -285,6 +384,8 @@ class _OnlineMusicScreenState extends State<OnlineMusicScreen> {
 
   Future<void> _openResult(Map<String, dynamic> row) async {
     switch ('${row['kind']}') {
+      case 'mossad':
+        _openMossad();
       case 'quranReciter':
         await _openReciter(row);
       case 'archiveItem':
@@ -450,6 +551,7 @@ class _OnlineMusicScreenState extends State<OnlineMusicScreen> {
     'artist' => Icons.person_rounded,
     'musicVideo' => Icons.videocam_rounded,
     'quranReciter' => Icons.record_voice_over_rounded,
+    'mossad' => Icons.menu_book_rounded,
     'quranSurah' => Icons.menu_book_rounded,
     'archiveItem' => Icons.inventory_2_rounded,
     'archiveFile' => Icons.audiotrack_rounded,
@@ -475,6 +577,9 @@ class _OnlineMusicScreenState extends State<OnlineMusicScreen> {
       case 'quranReciter':
         final total = (row['surahTotal'] as num?)?.toInt() ?? 0;
         return '${artist.isEmpty ? _t('Reciter') : artist} · $total ${_t('suras')}';
+      case 'mossad':
+        final total = (row['surahTotal'] as num?)?.toInt() ?? 0;
+        return '$total ${_t('recitations')} · way2quran.com';
       case 'archiveItem':
         return [artist, if (year.isNotEmpty) year, _t('Free full albums')]
             .where((part) => part.isNotEmpty)
