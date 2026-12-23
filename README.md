@@ -20,38 +20,3 @@
 ## نسخة الكمبيوتر (Windows)
 
 تعمل نفس واجهة Flutter على Windows بمحرك صوت libmpv (media_kit) عبر شيم قنوات في `lib/desktop/`، مع سلسلة فلاتر DSP لمعادل الصوت والباس و8D و96kHz و7.1. خطوات البناء والتشغيل والحالة الحالية في [WINDOWS_DESKTOP.md](WINDOWS_DESKTOP.md).
-
-## البناء
-
-```bash
-flutter pub get
-flutter analyze --no-pub
-flutter test --no-pub
-flutter build apk --release
-```
-
-كل Release ينشر أربع نسخ APK: `arm64-v8a` و`armeabi-v7a` و`x86_64` و`universal` عبر `.github/workflows/build-apk.yml` عند دفع وسم `v*`.
-
-## بنية المشروع
-
-```text
-lib/main.dart                                      واجهة Flutter وقناة التشغيل وDSP
-lib/online_music.dart                              صفحة القرآن أونلاين
-android/app/src/main/kotlin/com/a/musicplayer/     Activity وخدمة Media3 ومعالج DSP
-android/app/src/main/kotlin/com/a/musicplayer/WebBrowserActivity.kt   المتصفح الداخلي
-android/app/src/main/AndroidManifest.xml           أذونات الوسائط وخدمة التشغيل
-android/app/build.gradle.kts                       هوية التطبيق وMedia3 والتوقيع
-assets/brand/                                       شعار وأيقونات A
-```
-
-## التحكم من تطبيقات الأتمتة (Tasker/MacroDroid/adb)
-
-يدعم التطبيق مستقبل بث:
-
-```bash
-adb shell am broadcast -a com.a.musicplayer.CONTROL --es command next
-```
-
-الأوامر: `play`, `pause`, `toggle`, `next`, `prev`, `bass_up`, `bass_down`,
-`spatial`, `eq`, `shuffle`, `repeat`, `sleep_15`, `sleep_30`, `sleep_60`,
-`sleep_off`, `sleep_track`.
