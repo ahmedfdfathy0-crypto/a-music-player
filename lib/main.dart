@@ -6568,7 +6568,10 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
       case 'close':
         setState(() {
           _desktopClosedTabs = {..._desktopClosedTabs, id};
-          if (_desktopPlaylist == id) _desktopPlaylist = '';
+          if (_desktopPlaylist == id) {
+            _desktopPlaylist = '';
+            _desktopSortId = 'title';
+          }
         });
         _saveDesktopLayout();
       case 'delete':
