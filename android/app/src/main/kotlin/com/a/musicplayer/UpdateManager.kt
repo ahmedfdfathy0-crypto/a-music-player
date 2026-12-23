@@ -79,23 +79,29 @@ object UpdateManager {
         )
     }
 
+    /** Parsed APK identity when the file is a readable APK of this package. */
+    private fun apkInfo(context: Context, apk: File): Map<String, Any?>? {
+        return try {
+            val info = context.packageManager.getPackageArchiveInfo(apk.absolutePath, 0) ?: return null
+            if (info.packageName != context.packageName) return null
+            @Suppress("DEPRECATION")
+            val code = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
+            mapOf("versionName" to (info.versionName ?: ""), "versionCode" to code)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     /**
      * True only when the file is a readable APK of this package with a
      * versionCode newer than the installed build, so a corrupt or downgraded
      * file can never be offered for install.
      */
     private fun validate(context: Context, apk: File): Map<String, Any?>? {
-        return try {
-            val info = context.packageManager.getPackageArchiveInfo(apk.absolutePath, 0) ?: return null
-            if (info.packageName != context.packageName) return null
-            @Suppress("DEPRECATION")
-            val code = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
-            val current = (appVersion(context)["versionCode"] as? Long) ?: 0L
-            if (code <= current) return null
-            mapOf("versionName" to (info.versionName ?: ""), "versionCode" to code)
-        } catch (_: Exception) {
-            null
-        }
+        val info = apkInfo(context, apk) ?: return null
+        val code = (info["versionCode"] as? Long) ?: 0L
+        val current = (appVersion(context)["versionCode"] as? Long) ?: 0L
+        return if (code > current) info else null
     }
 
     /** Blocking network call: run it from a background thread. */
@@ -349,8 +355,24 @@ object UpdateManager {
                     temp.copyTo(target, overwrite = true)
                     temp.delete()
                 }
-                val info = validate(app, target)
-                    ?: throw IllegalStateException("invalid APK or already installed")
+                val parsed = apkInfo(app, target)
+                if (parsed == null) {
+                    runCatching { target.delete() }
+                    throw IllegalStateException("corrupt APK")
+                }
+                val currentCode = (appVersion(app)["versionCode"] as? Long) ?: 0L
+                if (((parsed["versionCode"] as? Long) ?: 0L) <= currentCode) {
+                    // Not an error: the downloaded build is not newer than what is installed.
+                    runCatching { target.delete() }
+                    set(
+                        "status" to "uptodate",
+                        "progress" to 0,
+                        "latest" to (parsed["versionName"] ?: version),
+                        "apkPath" to null,
+                        "error" to null,
+                    )
+                    return
+                }
                 // Keep only the freshly downloaded APK.
                 runCatching {
                     dir.listFiles()?.forEach { if (it != target) it.delete() }

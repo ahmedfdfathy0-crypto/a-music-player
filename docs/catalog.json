@@ -45,6 +45,48 @@
       "sourceUrl": "https://archive.org/details/yabay"
     },
     {
+      "id": "ar-004",
+      "title": "Ma hadi zayeh",
+      "artist": "Moses Cohen",
+      "album": "78rpm · Arabic",
+      "streamUrl": "https://archive.org/download/loc-jukebox-41673-ma-hadi-zayeh/jukebox-41673_ma-hadi-zayeh.mp3",
+      "artworkUrl": "https://archive.org/services/img/loc-jukebox-41673-ma-hadi-zayeh",
+      "durationMs": 204930,
+      "licenseType": "pd",
+      "licenseName": "Public Domain Mark 1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/mark/1.0/",
+      "attribution": "Moses Cohen — Ma hadi zayeh, 78rpm record, Library of Congress / Internet Archive",
+      "sourceUrl": "https://archive.org/details/loc-jukebox-41673-ma-hadi-zayeh"
+    },
+    {
+      "id": "ar-005",
+      "title": "Al yadi yadi",
+      "artist": "Abraham Halaby · Shehadi Ashkar · A. Karakand · C. Souse",
+      "album": "78rpm · Arabic",
+      "streamUrl": "https://archive.org/download/loc-jukebox-25821-al-yadi-yadi/jukebox-25821_al-yadi-yadi.mp3",
+      "artworkUrl": "https://archive.org/services/img/loc-jukebox-25821-al-yadi-yadi",
+      "durationMs": 179700,
+      "licenseType": "pd",
+      "licenseName": "Public Domain Mark 1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/mark/1.0/",
+      "attribution": "Abraham Halaby, Shehadi Ashkar, A. Karakand, C. Souse — Al yadi yadi, 78rpm record, Library of Congress / Internet Archive",
+      "sourceUrl": "https://archive.org/details/loc-jukebox-25821-al-yadi-yadi"
+    },
+    {
+      "id": "ar-006",
+      "title": "Ya zain Tetbah Halak",
+      "artist": "Louis Wardiny",
+      "album": "78rpm · Arabic",
+      "streamUrl": "https://archive.org/download/loc-jukebox-23696-ya-zain-tetbah-halak/jukebox-23696_ya-zain-tetbah-halak.mp3",
+      "artworkUrl": "https://archive.org/services/img/loc-jukebox-23696-ya-zain-tetbah-halak",
+      "durationMs": 171100,
+      "licenseType": "pd",
+      "licenseName": "Public Domain Mark 1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/mark/1.0/",
+      "attribution": "Louis Wardiny — Ya zain Tetbah Halak, 78rpm record, Library of Congress / Internet Archive",
+      "sourceUrl": "https://archive.org/details/loc-jukebox-23696-ya-zain-tetbah-halak"
+    },
+    {
       "id": "classical-001",
       "title": "Die Zauberflöte · Ach, ich fühl's (Mozart)",
       "artist": "Dorothy Maynor · Serge Koussevitzky",
