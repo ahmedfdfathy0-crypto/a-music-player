@@ -1,3 +1,6 @@
+// Flutter 3.50 deprecates the bundled Material library in favor of the external
+// material_ui package; this project deliberately stays on Flutter's bundled API.
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 
 /// One tab above the desktop track table (the library or a playlist).

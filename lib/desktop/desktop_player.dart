@@ -32,6 +32,12 @@ class DesktopPlayer {
   int _repeat = 0;
   int _abA = -1;
   int _abB = -1;
+  // Real output figures reported by mpv for the status bar.
+  String _audioFormat = '';
+  int _sampleRate = 0;
+  String _audioChannels = '';
+  int _channelCount = 0;
+  double _volume = 100;
   int _sleepMinutes = 0;
   bool _sleepEndOfTrack = false;
   int _sleepAfterTracks = 0;
@@ -84,6 +90,12 @@ class DesktopPlayer {
       _index = value.index;
       _positionMs = 0;
       _remember(_queue[_index]);
+    });
+    player.stream.audioParams.listen((params) {
+      _audioFormat = params.format ?? '';
+      _sampleRate = params.sampleRate ?? 0;
+      _audioChannels = params.channels ?? '';
+      _channelCount = params.channelCount ?? 0;
     });
     player.stream.error.listen((message) {
       appendDesktopCrashLog('audio engine: $message');
@@ -155,6 +167,11 @@ class DesktopPlayer {
       'abB': _abB,
       'remoteUrl': '',
       'bassEnergy': 0.0,
+      'audioFormat': _audioFormat,
+      'sampleRate': _sampleRate,
+      'audioChannels': _audioChannels,
+      'channelCount': _channelCount,
+      'volume': _volume,
     };
   }
 
@@ -415,6 +432,14 @@ class DesktopPlayer {
         if (args is num) {
           _positionMs = args.toInt();
           await _mpv.seek(Duration(milliseconds: _positionMs));
+        }
+        return null;
+      case 'getVolume':
+        return _volume;
+      case 'setVolume':
+        if (args is num) {
+          _volume = args.toDouble().clamp(0.0, 100.0).toDouble();
+          await _mpv.setVolume(_volume);
         }
         return null;
       case 'togglePlay':

@@ -929,6 +929,8 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
   bool _desktopSortAsc = true;
   String _desktopPanel = 'properties';
   bool _desktopRightOpen = true;
+  bool _desktopLeftOpen = true;
+  String _desktopMode = 'custom';
   List<Track> _desktopSelection = const [];
   final FocusNode _desktopSearchFocus = FocusNode(debugLabel: 'desktop-search');
   bool _loading = true;
@@ -959,6 +961,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
   int _lastDownloadedBytes = 0;
   int? _etaSeconds;
   double? _seekDrag;
+  double? _volumeDrag;
   IslandSettings _islandSettings = const IslandSettings();
   bool _islandStudioOpen = false;
   bool _islandPressed = false;
@@ -1041,6 +1044,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     _loadLibrary();
+    if (_isDesktop) _restoreDesktopLayout();
     _refreshState();
     _refreshDsp();
     _loadIsland();
@@ -2854,6 +2858,8 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
       } else if (method == 'togglePlay') {
         final playing = _state['isPlaying'] == true;
         setState(() => _state = {..._state, 'isPlaying': !playing});
+      } else if (method == 'setVolume' && args is num) {
+        setState(() => _state = {..._state, 'volume': args.toDouble()});
       }
     }
     try {
@@ -5395,7 +5401,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
       child: DesktopShell(
         menuBar: _desktopMenuBar(),
         toolbar: _desktopToolbar(),
-        left: _desktopSourcesPanel(),
+        left: _desktopLeftOpen ? _desktopSourcesPanel() : null,
         right: _desktopRightOpen ? _desktopSidePanel() : null,
         body: _desktopCenter(),
         statusBar: _desktopStatusBar(),
@@ -5565,13 +5571,46 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                   ? _t('Hide side panel')
                   : _t('Show side panel'),
               icon: Icons.view_sidebar_rounded,
-              onSelected: () =>
-                  setState(() => _desktopRightOpen = !_desktopRightOpen),
+              onSelected: () {
+                setState(() => _desktopRightOpen = !_desktopRightOpen);
+                _saveDesktopLayout();
+              },
+            ),
+            DesktopMenuEntry(
+              label: _desktopLeftOpen
+                  ? _t('Hide sources panel')
+                  : _t('Show sources panel'),
+              icon: Icons.view_list_rounded,
+              onSelected: () {
+                setState(() => _desktopLeftOpen = !_desktopLeftOpen);
+                _saveDesktopLayout();
+              },
             ),
             DesktopMenuEntry(
               label: _t('Focus mode'),
               icon: Icons.visibility_off_outlined,
               onSelected: () => setState(() => _focusMode = !_focusMode),
+            ),
+            const DesktopMenuEntry.separator(),
+            DesktopMenuEntry(
+              label: _t('Listener mode'),
+              icon: Icons.headphones_rounded,
+              onSelected: () => _applyDesktopMode('listener'),
+            ),
+            DesktopMenuEntry(
+              label: _t('Studio mode'),
+              icon: Icons.equalizer_rounded,
+              onSelected: () => _applyDesktopMode('studio'),
+            ),
+            DesktopMenuEntry(
+              label: _t('Party mode'),
+              icon: Icons.celebration_rounded,
+              onSelected: () => _applyDesktopMode('party'),
+            ),
+            DesktopMenuEntry(
+              label: _t('Default layout'),
+              icon: Icons.restart_alt_rounded,
+              onSelected: () => _applyDesktopMode('custom'),
             ),
             const DesktopMenuEntry.separator(),
             DesktopMenuEntry(
@@ -5628,6 +5667,10 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
             .clamp(0, duration > 0 ? duration : 0)
             .toDouble();
     final repeat = (_state['repeatMode'] as num?)?.toInt() ?? 0;
+    final volume =
+        ((_volumeDrag ?? (_state['volume'] as num?)?.toDouble() ?? 100)
+                .clamp(0, 100))
+            .toDouble();
     return Container(
       height: 44,
       color: const Color(0xFF0D0D0D),
@@ -5703,6 +5746,30 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
             () => _control('cycleRepeat'),
             active: repeat != 0,
           ),
+          _desktopToolButton(
+            volume <= 0 ? Icons.volume_off_rounded : Icons.volume_up_rounded,
+            _t('Volume'),
+            () => _control('setVolume', volume > 0 ? 0 : 100),
+          ),
+          SizedBox(
+            width: 84,
+            child: SliderTheme(
+              data: SliderTheme.of(context).copyWith(
+                trackHeight: 2,
+                thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 4),
+                overlayShape: SliderComponentShape.noOverlay,
+              ),
+              child: Slider(
+                value: volume,
+                max: 100,
+                onChanged: (value) => setState(() => _volumeDrag = value),
+                onChangeEnd: (value) {
+                  _control('setVolume', value);
+                  setState(() => _volumeDrag = null);
+                },
+              ),
+            ),
+          ),
           Container(
             width: 1,
             height: 18,
@@ -5721,6 +5788,47 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                 : _t('Show side panel'),
             () => setState(() => _desktopRightOpen = !_desktopRightOpen),
             active: _desktopRightOpen,
+          ),
+          PopupMenuButton<String>(
+            tooltip: _t('Layout modes'),
+            color: _panelHigh,
+            onSelected: _applyDesktopMode,
+            itemBuilder: (_) => [
+              PopupMenuItem(
+                value: 'listener',
+                child: Text(_t('Listener mode')),
+              ),
+              PopupMenuItem(
+                value: 'studio',
+                child: Text(_t('Studio mode')),
+              ),
+              PopupMenuItem(
+                value: 'party',
+                child: Text(_t('Party mode')),
+              ),
+              const PopupMenuDivider(),
+              PopupMenuItem(
+                value: 'custom',
+                child: Text(_t('Default layout')),
+              ),
+            ],
+            child: SizedBox(
+              width: 30,
+              height: 30,
+              child: Icon(
+                _desktopMode == 'listener'
+                    ? Icons.headphones_rounded
+                    : _desktopMode == 'studio'
+                    ? Icons.equalizer_rounded
+                    : _desktopMode == 'party'
+                    ? Icons.celebration_rounded
+                    : Icons.dashboard_customize_rounded,
+                size: 17,
+                color: _desktopMode == 'custom'
+                    ? Colors.white70
+                    : _settings.accent,
+              ),
+            ),
           ),
         ],
       ),
@@ -5864,6 +5972,69 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
       _desktopSortId = '';
       _desktopSelection = const [];
     });
+    _saveDesktopLayout();
+  }
+
+  /// Shell layout persisted in the desktop settings file.
+  Future<void> _restoreDesktopLayout() async {
+    try {
+      final raw = await _settingsChannel
+          .invokeMethod<String>('getDesktopValue', 'shellLayout');
+      if (raw == null || !mounted) return;
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return;
+      setState(() {
+        _desktopLeftOpen = decoded['left'] != false;
+        _desktopRightOpen = decoded['right'] != false;
+        _desktopPanel = '${decoded['panel'] ?? 'properties'}';
+        _desktopSortId = '${decoded['sortId'] ?? 'title'}';
+        _desktopSortAsc = decoded['sortAsc'] != false;
+        _desktopMode = '${decoded['mode'] ?? 'custom'}';
+      });
+    } catch (_) {}
+  }
+
+  void _saveDesktopLayout() {
+    if (!_isDesktop) return;
+    final raw = jsonEncode({
+      'left': _desktopLeftOpen,
+      'right': _desktopRightOpen,
+      'panel': _desktopPanel,
+      'sortId': _desktopSortId,
+      'sortAsc': _desktopSortAsc,
+      'mode': _desktopMode,
+    });
+    _settingsChannel
+        .invokeMethod('setDesktopValue', {'key': 'shellLayout', 'value': raw})
+        .catchError((_) => null);
+  }
+
+  /// Listener / Studio / Party arrange the shell in one click.
+  void _applyDesktopMode(String mode) {
+    setState(() {
+      _desktopMode = mode;
+      switch (mode) {
+        case 'listener':
+          _desktopLeftOpen = false;
+          _desktopRightOpen = false;
+          _tab = 0;
+        case 'studio':
+          _desktopLeftOpen = true;
+          _desktopRightOpen = true;
+          _desktopPanel = 'spectrum';
+          _tab = 2;
+        case 'party':
+          _desktopLeftOpen = false;
+          _desktopRightOpen = true;
+          _desktopPanel = 'cover';
+          _tab = 1;
+        default:
+          _desktopLeftOpen = true;
+          _desktopRightOpen = true;
+          _desktopPanel = 'properties';
+      }
+    });
+    _saveDesktopLayout();
   }
 
   Widget _desktopSectionLabel(String label, {Widget? trailing}) => Padding(
@@ -6040,6 +6211,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
         _desktopSortAsc = true;
       }
     });
+    _saveDesktopLayout();
   }
 
   Widget _desktopLibraryView() {
@@ -6191,6 +6363,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
             _desktopPlaylist = '';
             _desktopSortId = 'title';
           });
+          _saveDesktopLayout();
         } else {
           _openDesktopPlaylist(id);
         }
@@ -6226,7 +6399,10 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                     child: Tooltip(
                       message: label,
                       child: InkWell(
-                        onTap: () => setState(() => _desktopPanel = id),
+                        onTap: () {
+                          setState(() => _desktopPanel = id);
+                          _saveDesktopLayout();
+                        },
                         child: Container(
                           decoration: BoxDecoration(
                             border: Border(
@@ -6361,6 +6537,9 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     final duration = (_state['durationMs'] as num?)?.toInt() ?? 0;
     final selectedMs =
         _desktopSelection.fold<int>(0, (sum, t) => sum + t.durationMs);
+    final sampleRate = (_state['sampleRate'] as num?)?.toInt() ?? 0;
+    final channelCount = (_state['channelCount'] as num?)?.toInt() ?? 0;
+    final channels = '${_state['audioChannels'] ?? ''}';
     return DesktopStatusBar(
       accent: _settings.accent,
       playing: playing,
@@ -6372,6 +6551,10 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
       center: [
         if (current != null && current.qualityLabel.isNotEmpty)
           current.qualityLabel,
+        if (sampleRate > 0)
+          '${(sampleRate / 1000).toStringAsFixed(1)} kHz',
+        if (channels.isNotEmpty) channels,
+        if (channelCount > 0) '$channelCount ch',
         if (duration > 0) '${_time(position)} / ${_time(duration)}',
       ],
       right: [
@@ -6487,6 +6670,27 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
           hint: _t('View'),
           icon: Icons.view_sidebar_rounded,
           run: () => setState(() => _desktopRightOpen = !_desktopRightOpen),
+        ),
+        DesktopCommand(
+          id: 'mode-listener',
+          label: _t('Listener mode'),
+          hint: _t('View'),
+          icon: Icons.headphones_rounded,
+          run: () => _applyDesktopMode('listener'),
+        ),
+        DesktopCommand(
+          id: 'mode-studio',
+          label: _t('Studio mode'),
+          hint: _t('View'),
+          icon: Icons.equalizer_rounded,
+          run: () => _applyDesktopMode('studio'),
+        ),
+        DesktopCommand(
+          id: 'mode-party',
+          label: _t('Party mode'),
+          hint: _t('View'),
+          icon: Icons.celebration_rounded,
+          run: () => _applyDesktopMode('party'),
         ),
         DesktopCommand(
           id: 'filter-all',
