@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 
+import 'desktop_audio_filters.dart';
 import 'desktop_paths.dart';
 
 /// Dart-side implementation of `com.a.musicplayer/player`.
@@ -101,11 +102,22 @@ class DesktopPlayer {
         ((values['speed'] as num?)?.toDouble() ?? 1.0).clamp(0.25, 4.0);
     await engine.setRate(speed);
     final platform = engine.platform;
-    if (platform is NativePlayer) {
-      final lock = values['lockPitch'] != false;
-      await platform.setProperty(
-          'audio-pitch-correction', lock ? 'yes' : 'no');
-    }
+    if (platform is! NativePlayer) return;
+    await platform.setProperty(
+        'audio-pitch-correction', values['lockPitch'] != false ? 'yes' : 'no');
+    await platform.setProperty('af', buildAudioFilterChain(values) ?? '');
+    await platform.setProperty('audio-samplerate',
+        values['resample96k'] == true ? '96000' : '0');
+    await platform.setProperty('audio-channels',
+        values['upmix71'] == true ? '7.1' : 'auto-safe');
+    await platform.setProperty('audio-exclusive',
+        values['exclusive'] == true ? 'yes' : 'no');
+    final replayGain = values['replayGain'] == true;
+    await platform.setProperty(
+        'replaygain',
+        !replayGain
+            ? 'no'
+            : (values['replayGainAlbum'] == true ? 'album' : 'track'));
   }
 
   // -- state ----------------------------------------------------------------

@@ -7,9 +7,9 @@ import 'desktop_settings.dart';
 
 /// Dart-side implementation of `com.a.musicplayer/dsp`.
 ///
-/// Holds the full DSP settings map the UI sliders read, persists it with the
-/// rest of the desktop settings, and (from M2 on) forwards the values to the
-/// audio engine filters.
+/// Holds the full DSP settings map the UI sliders read (same schema as the
+/// Android Kotlin processor), persists it with the desktop settings, and
+/// forwards it to the mpv filter chain built in [desktop_audio_filters.dart].
 class DesktopDsp {
   DesktopDsp(this._settings, this._player);
 
@@ -18,37 +18,43 @@ class DesktopDsp {
   bool _loaded = false;
   Map<String, dynamic> _values = _defaults();
 
+  /// Mirrors the defaults of `_dsp` in lib/main.dart, plus the desktop-only
+  /// extension keys (`eqBands`, `exclusive`).
   static Map<String, dynamic> _defaults() => <String, dynamic>{
-        'balance': 0.0,
+        'processed': false,
+        'mode': 'airpods',
         'bass': 0.0,
-        'bassFrequency': 80.0,
-        'bassHarmonics': 0.3,
-        'bassMono': false,
-        'clarity': 0.6,
-        'crossfadeMs': 0,
-        'crossfeed': 0.0,
-        'denoise': false,
+        'clarity': 0.35,
+        'spatial': false,
+        'orbitSpeed': 1.0,
+        'orbitDepth': 0.6,
+        'orbitDirection': 1,
         'eqEnabled': false,
         'eqGains': <double>[0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        'eqBands': <Map<String, dynamic>>[],
         'eqPreamp': 0.0,
-        'gapless': true,
+        'resample96k': false,
+        'upmix71': false,
+        'bassMono': false,
+        'stereoWidth': 1.0,
         'karaoke': false,
-        'karaokeAmount': 0.5,
-        'lockPitch': true,
-        'mode': 0,
+        'karaokeAmount': 0.8,
+        'subBass': 0.0,
+        'noiseGate': 0.0,
+        'denoise': 0.0,
+        'crossfeed': 0.0,
         'nightMode': false,
-        'noiseGate': false,
-        'orbitDepth': 0.5,
-        'orbitDirection': 1,
-        'orbitSpeed': 1.0,
-        'processed': true,
+        'skipSilence': false,
+        'crossfadeMs': 0,
+        'gapless': true,
         'replayGain': false,
         'replayGainAlbum': false,
-        'skipSilence': false,
-        'spatial': false,
+        'bassFrequency': 105.0,
+        'bassHarmonics': 0.0,
+        'balance': 0.0,
         'speed': 1.0,
-        'stereoWidth': 1.0,
-        'subBass': 0.0,
+        'lockPitch': true,
+        'exclusive': false,
       };
 
   Future<void> _ensureLoaded() async {
