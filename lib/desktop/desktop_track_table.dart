@@ -67,6 +67,8 @@ class DesktopTrackTable extends StatefulWidget {
     required this.onContext,
     this.onSelectionChanged,
     this.onTogglePlay,
+    this.widths = const {},
+    this.onWidthsChanged,
     this.currentId = '',
     this.playing = false,
     this.emptyMessage = 'No tracks',
@@ -90,6 +92,12 @@ class DesktopTrackTable extends StatefulWidget {
 
   /// Space toggles playback, like foobar's playlist view.
   final VoidCallback? onTogglePlay;
+
+  /// Restored column widths, by column id.
+  final Map<String, double> widths;
+
+  /// Fired after a resize drag so the app can persist the widths.
+  final ValueChanged<Map<String, double>>? onWidthsChanged;
 
   final String currentId;
   final bool playing;
@@ -145,7 +153,10 @@ class _DesktopTrackTableState extends State<DesktopTrackTable> {
 
   void _syncColumns() {
     for (final column in widget.columns) {
-      _widths.putIfAbsent(column.id, () => column.width);
+      _widths.putIfAbsent(
+        column.id,
+        () => widget.widths[column.id] ?? column.width,
+      );
     }
   }
 
@@ -287,6 +298,7 @@ class _DesktopTrackTableState extends State<DesktopTrackTable> {
       final current = _widths[column.id] ?? column.width;
       _widths[column.id] = math.max(column.minWidth, current + delta);
     });
+    widget.onWidthsChanged?.call(Map.unmodifiable(_widths));
   }
 
   @override

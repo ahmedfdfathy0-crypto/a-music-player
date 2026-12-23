@@ -43,6 +43,13 @@ lib/desktop/
   desktop_dsp.dart        # بديل قناة com.a.musicplayer/dsp
   desktop_updater.dart    # تحديثات ويندوز: فحص/تنزيل/تحقق/تركيب
   desktop_paths.dart      # مجلدات البيانات على سطح المكتب
+  desktop_window.dart     # النافذة والتراي وأزرار الميديا العالمية
+  desktop_shell.dart      # هيكل M6: قوائم/أدوات/لوحات قابلة للسحب/شريط حالة
+  desktop_menu_bar.dart   # شريط القوائم المنسدلة
+  desktop_playlist_tabs.dart # تبويبات قوائم التشغيل
+  desktop_track_table.dart   # جدول الأغاني: أعمدة قابلة للفرز وتغيير العرض
+  desktop_status_bar.dart    # شريط الحالة
+  desktop_command_palette.dart # Ctrl+K
 windows/                  # قالب منصة Flutter الرسمي
 scripts/generate_windows_icon.py  # يولد windows/runner/resources/app_icon.ico
 ```

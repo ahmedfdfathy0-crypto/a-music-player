@@ -932,6 +932,9 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
   bool _desktopLeftOpen = true;
   String _desktopMode = 'custom';
   List<Track> _desktopSelection = const [];
+  Set<String> _desktopHiddenColumns = const {};
+  Map<String, double> _desktopColumnWidths = const {};
+  Timer? _desktopSaveTimer;
   final FocusNode _desktopSearchFocus = FocusNode(debugLabel: 'desktop-search');
   bool _loading = true;
   String? _error;
@@ -1120,6 +1123,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     _lyricsTimer?.cancel();
     _search.dispose();
     _desktopSearchFocus.dispose();
+    _desktopSaveTimer?.cancel();
     super.dispose();
   }
 
@@ -5567,6 +5571,11 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               onSelected: _openCommandPalette,
             ),
             DesktopMenuEntry(
+              label: _t('Columns'),
+              icon: Icons.view_column_rounded,
+              onSelected: _openColumnPicker,
+            ),
+            DesktopMenuEntry(
               label: _desktopRightOpen
                   ? _t('Hide side panel')
                   : _t('Show side panel'),
@@ -5990,8 +5999,28 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
         _desktopSortId = '${decoded['sortId'] ?? 'title'}';
         _desktopSortAsc = decoded['sortAsc'] != false;
         _desktopMode = '${decoded['mode'] ?? 'custom'}';
+        _desktopPlaylist = '${decoded['playlist'] ?? ''}';
+        final hidden = decoded['hidden'];
+        if (hidden is List) {
+          _desktopHiddenColumns = {for (final id in hidden) '$id'};
+        }
+        final widths = decoded['widths'];
+        if (widths is Map) {
+          _desktopColumnWidths = {
+            for (final entry in widths.entries)
+              if (entry.value is num)
+                '${entry.key}': (entry.value as num).toDouble(),
+          };
+        }
       });
     } catch (_) {}
+  }
+
+  /// Saves after a short pause: column resizes fire on every drag update.
+  void _scheduleDesktopSave() {
+    _desktopSaveTimer?.cancel();
+    _desktopSaveTimer =
+        Timer(const Duration(milliseconds: 600), _saveDesktopLayout);
   }
 
   void _saveDesktopLayout() {
@@ -6003,6 +6032,9 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
       'sortId': _desktopSortId,
       'sortAsc': _desktopSortAsc,
       'mode': _desktopMode,
+      'playlist': _desktopPlaylist,
+      'widths': _desktopColumnWidths,
+      'hidden': _desktopHiddenColumns.toList(),
     });
     _settingsChannel
         .invokeMethod('setDesktopValue', {'key': 'shellLayout', 'value': raw})
@@ -6108,7 +6140,11 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     );
   }
 
-  List<DesktopColumn> get _desktopColumns => [
+  List<DesktopColumn> get _desktopColumns => _desktopAllColumns
+      .where((column) => !_desktopHiddenColumns.contains(column.id))
+      .toList();
+
+  List<DesktopColumn> get _desktopAllColumns => [
         DesktopColumn(id: 'index', label: '#', width: 40, numeric: true),
         DesktopColumn(
           id: 'title',
@@ -6158,7 +6194,13 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
       for (final candidate in _playlistList()) {
         if ('${candidate['name']}' == _desktopPlaylist) playlist = candidate;
       }
-      list = playlist == null ? <Track>[] : _playlistTracks(playlist);
+      final byId = {for (final track in _tracks) track.id: track};
+      list = playlist == null
+          ? <Track>[]
+          : [
+              for (final id in (playlist['ids'] as List))
+                if (byId['$id'] != null) byId['$id']!,
+            ];
       final query = _search.text.trim().toLowerCase();
       if (query.isNotEmpty) {
         list = list
@@ -6202,8 +6244,59 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _openColumnPicker() async {
+    await showDialog<void>(
+      context: context,
+      builder: (dialog) => StatefulBuilder(
+        builder: (dialog, setDialog) => AlertDialog(
+          backgroundColor: _panel,
+          title: Text(_t('Columns'), style: const TextStyle(fontSize: 15)),
+          contentPadding: const EdgeInsets.fromLTRB(8, 12, 8, 0),
+          content: SizedBox(
+            width: 280,
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                for (final column in _desktopAllColumns)
+                  CheckboxListTile(
+                    dense: true,
+                    value: !_desktopHiddenColumns.contains(column.id),
+                    title: Text(column.label,
+                        style: const TextStyle(fontSize: 13)),
+                    onChanged: (value) {
+                      setDialog(() {
+                        setState(() {
+                          final hidden = {..._desktopHiddenColumns};
+                          if (value == true) {
+                            hidden.remove(column.id);
+                          } else {
+                            hidden.add(column.id);
+                          }
+                          _desktopHiddenColumns = hidden;
+                        });
+                      });
+                    },
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialog).pop(),
+              child: Text(_t('Done')),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   void _desktopSort(String id) {
     setState(() {
+      if (id == 'index') {
+        _desktopSortId = '';
+        return;
+      }
       if (_desktopSortId == id) {
         _desktopSortAsc = !_desktopSortAsc;
       } else {
@@ -6326,6 +6419,11 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                   ]);
             },
             onTogglePlay: () => _control('togglePlay'),
+            widths: _desktopColumnWidths,
+            onWidthsChanged: (widths) {
+              _desktopColumnWidths = widths;
+              _scheduleDesktopSave();
+            },
             currentId: '${_state['trackId'] ?? ''}',
             playing: _state['isPlaying'] == true,
             emptyMessage: _tracks.isEmpty
@@ -6721,7 +6819,9 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
           icon: Icons.search_rounded,
           run: () {
             setState(() => _tab = 0);
-            _desktopSearchFocus.requestFocus();
+            WidgetsBinding.instance.addPostFrameCallback(
+              (_) => _desktopSearchFocus.requestFocus(),
+            );
           },
         ),
       ],
@@ -11430,6 +11530,16 @@ const _arabic = <String, String>{
   'Focus the search box': 'الانتقال إلى مربع البحث',
   'No lyrics for this track.': 'لا توجد كلمات لهذا المقطع.',
   'Open lyrics': 'فتح الكلمات',
+  'Volume': 'الصوت',
+  'Columns': 'الأعمدة',
+  'Done': 'تم',
+  'Listener mode': 'وضع المستمع',
+  'Studio mode': 'وضع الاستوديو',
+  'Party mode': 'وضع الحفلة',
+  'Default layout': 'التخطيط الافتراضي',
+  'Hide sources panel': 'إخفاء لوحة المصادر',
+  'Show sources panel': 'إظهار لوحة المصادر',
+  'Layout modes': 'أوضاع التخطيط',
 };
 
 // ---------------------------------------------------------------------------

@@ -100,6 +100,13 @@ class DesktopSettings {
         if (args is Map) _app = Map<String, dynamic>.from(args);
         await _scheduleWrite();
         return null;
+      case 'getDesktopValue':
+        return _desktop['$args'];
+      case 'setDesktopValue':
+        if (args is Map) {
+          await desktopSet('${args['key']}', args['value']);
+        }
+        return null;
       case 'isWelcomeSeen':
         return _desktop['welcomeSeen'] == true;
       case 'setWelcomeSeen':
