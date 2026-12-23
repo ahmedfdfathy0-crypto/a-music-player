@@ -13,6 +13,9 @@ dependencies:
   just_audio: ^0.10.6
   audio_service: ^0.18.19
   http: ^1.7.0
+  # Desktop playback engine (mpv/libmpv) - Windows implementation.
+  media_kit: ^1.2.6
+  media_kit_libs_windows_audio: ^1.0.9
 
 dev_dependencies:
   flutter_test:

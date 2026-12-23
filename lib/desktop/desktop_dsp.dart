@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/services.dart';
 
+import 'desktop_player.dart';
 import 'desktop_settings.dart';
 
 /// Dart-side implementation of `com.a.musicplayer/dsp`.
@@ -10,9 +11,10 @@ import 'desktop_settings.dart';
 /// rest of the desktop settings, and (from M2 on) forwards the values to the
 /// audio engine filters.
 class DesktopDsp {
-  DesktopDsp(this._settings);
+  DesktopDsp(this._settings, this._player);
 
   final DesktopSettings _settings;
+  final DesktopPlayer _player;
   bool _loaded = false;
   Map<String, dynamic> _values = _defaults();
 
@@ -68,6 +70,7 @@ class DesktopDsp {
   Future<Map<String, dynamic>> _apply(Object? args) async {
     if (args is Map) _values = {..._values, ...Map<String, dynamic>.from(args)};
     await _persist();
+    await _player.applyDsp(_values);
     return _values;
   }
 

@@ -5,7 +5,6 @@ import 'desktop_dsp.dart';
 import 'desktop_paths.dart';
 import 'desktop_player.dart';
 import 'desktop_settings.dart';
-
 /// Channel names shared with the Android native bridge.
 const String playerChannelName = 'com.a.musicplayer/player';
 const String dspChannelName = 'com.a.musicplayer/dsp';
@@ -24,10 +23,11 @@ DesktopPlatform? get desktopPlatform => _current;
 void initDesktopPlatform() {
   if (_current != null) return;
   final settings = DesktopSettings();
+  final player = DesktopPlayer();
   final platform = DesktopPlatform(
     settings: settings,
-    player: DesktopPlayer(),
-    dsp: DesktopDsp(settings),
+    player: player,
+    dsp: DesktopDsp(settings, player),
   );
   _current = platform;
   MethodChannel(settingsChannelName)
