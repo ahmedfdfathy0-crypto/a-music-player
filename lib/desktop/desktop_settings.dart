@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 
+import 'desktop_associations.dart';
 import 'desktop_paths.dart';
 import 'desktop_updater.dart';
 
@@ -24,7 +26,14 @@ class DesktopSettings {
             DesktopUpdater(
               currentVersion: desktopAppVersion,
               currentBuild: desktopBuildNumber,
-            );
+            ) {
+    // Make A visible in Windows "Open with" and Default apps. It never
+    // changes the default player by itself, and tests must not touch the
+    // registry of the machine running them.
+    if (Platform.isWindows && Platform.environment['FLUTTER_TEST'] != 'true') {
+      unawaited(registerWindowsAudioAssociations());
+    }
+  }
 
   /// Windows update pipeline shared with the existing in-app UI.
   final DesktopUpdater updater;

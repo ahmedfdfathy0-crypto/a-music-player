@@ -9,10 +9,10 @@ import 'package:http/http.dart' as http;
 
 import 'desktop_paths.dart';
 
-/// Latest stable release only: GitHub returns the most recent release that is
-/// neither a draft nor a prerelease, so beta builds are never offered.
-const String _repoApi =
-    'https://api.github.com/repos/ahmedfdfathy0-crypto/a-music-player/releases/latest';
+/// Recent releases, newest first. Drafts are only visible to their owner, so
+/// an anonymous request never sees them.
+const String _releasesApi =
+    'https://api.github.com/repos/ahmedfdfathy0-crypto/a-music-player/releases?per_page=30';
 
 const String _userAgent = 'A-Music-Player';
 
@@ -38,24 +38,31 @@ class WindowsAsset {
   final bool emulated;
 }
 
-/// Picks the Windows ZIP that matches [architecture] (`x64` or `arm64`).
+/// Picks the Windows setup EXE (preferred) or ZIP that matches
+/// [architecture] (`x64` or `arm64`).
 ///
 /// ARM64 machines fall back to the x64 build, which Windows runs under
 /// emulation, when no native ARM64 asset exists.
 WindowsAsset? selectWindowsAsset(List<dynamic> assets, String architecture) {
-  final candidates = <WindowsAsset>[];
+  final installers = <WindowsAsset>[];
+  final archives = <WindowsAsset>[];
   for (final asset in assets) {
     if (asset is! Map) continue;
     final name = '${asset['name'] ?? ''}';
     final lower = name.toLowerCase();
-    if (!lower.endsWith('.zip') || !lower.contains('windows')) continue;
-    candidates.add(WindowsAsset(
+    if (!lower.contains('windows')) continue;
+    final isInstaller = lower.endsWith('.exe');
+    if (!isInstaller && !lower.endsWith('.zip')) continue;
+    final entry = WindowsAsset(
       name: name,
       url: '${asset['browser_download_url'] ?? ''}',
       digest: normalizeDigest(asset['digest']),
       size: (asset['size'] as num?)?.toInt() ?? 0,
-    ));
+    );
+    (isInstaller ? installers : archives).add(entry);
   }
+  // The setup EXE is preferred: it also creates shortcuts and the uninstaller.
+  final candidates = [...installers, ...archives];
   if (candidates.isEmpty) return null;
   final exact = candidates.where((a) => a.name.toLowerCase().contains(architecture));
   if (exact.isNotEmpty) return exact.first;
@@ -118,6 +125,73 @@ bool isNewerVersion(String latest, String current) {
   return false;
 }
 
+/// Version of a release entry without the `v` prefix.
+String releaseVersion(Map<dynamic, dynamic> release) =>
+    '${release['tag_name'] ?? ''}'.replaceFirst(RegExp(r'^v'), '');
+
+/// The newest non-prerelease version in [releases], or empty.
+String stableReleaseVersion(List<dynamic> releases) {
+  for (final release in releases) {
+    if (release is! Map || release['prerelease'] == true) continue;
+    final version = releaseVersion(release);
+    if (version.isNotEmpty) return version;
+  }
+  return '';
+}
+
+/// A release that can update this build, with the asset for this machine.
+class ReleaseChoice {
+  const ReleaseChoice({
+    required this.version,
+    required this.url,
+    required this.notes,
+    required this.asset,
+    required this.prerelease,
+  });
+
+  final String version;
+  final String url;
+  final String notes;
+  final WindowsAsset asset;
+  final bool prerelease;
+}
+
+/// Picks the newest release newer than [currentVersion] that has a Windows
+/// asset for [architecture].
+///
+/// Stable builds only get stable releases. A build that is already ahead of
+/// the newest stable release (a beta tester) may also get prereleases, so
+/// Beta installs can update to the next Beta instead of being stuck forever.
+ReleaseChoice? selectReleaseForUpdate(
+  List<dynamic> releases, {
+  required String architecture,
+  required String currentVersion,
+}) {
+  final stable = stableReleaseVersion(releases);
+  final allowPrerelease =
+      stable.isEmpty || !isNewerVersion(stable, currentVersion);
+  for (final release in releases) {
+    if (release is! Map) continue;
+    final version = releaseVersion(release);
+    if (version.isEmpty || !isNewerVersion(version, currentVersion)) continue;
+    final prerelease = release['prerelease'] == true;
+    if (prerelease && !allowPrerelease) continue;
+    final asset = selectWindowsAsset(
+      (release['assets'] as List?) ?? const <dynamic>[],
+      architecture,
+    );
+    if (asset == null) continue;
+    return ReleaseChoice(
+      version: version,
+      url: '${release['html_url'] ?? ''}',
+      notes: '${release['body'] ?? ''}',
+      asset: asset,
+      prerelease: prerelease,
+    );
+  }
+  return null;
+}
+
 class _Cancelled implements Exception {
   const _Cancelled();
 }
@@ -172,7 +246,7 @@ class DesktopUpdater {
     }
     try {
       final res = await http.get(
-        Uri.parse(_repoApi),
+        Uri.parse(_releasesApi),
         headers: const {
           'Accept': 'application/vnd.github+json',
           'User-Agent': _userAgent,
@@ -181,36 +255,41 @@ class DesktopUpdater {
       if (res.statusCode != 200) {
         return {'error': 'HTTP ${res.statusCode}'};
       }
-      final json = jsonDecode(res.body) as Map<String, dynamic>;
-      final latest =
-          '${json['tag_name'] ?? ''}'.replaceFirst(RegExp(r'^v'), '');
-      final assets = (json['assets'] as List?) ?? const <dynamic>[];
-      final asset = selectWindowsAsset(assets, architecture);
-      // Not an error: the newest stable release may simply have no Windows
-      // build yet (the Android-only releases). Reporting an error here made
-      // the UI claim there is no internet connection.
+      final decoded = jsonDecode(res.body);
+      final releases = decoded is List ? decoded : const <dynamic>[];
+      if (releases.isEmpty) return {'error': 'No releases found.'};
+      final choice = selectReleaseForUpdate(
+        releases,
+        architecture: architecture,
+        currentVersion: currentVersion,
+      );
+      // Not an error: the newest release may simply have no Windows build
+      // yet (the Android-only releases). Reporting an error here made the UI
+      // claim there is no internet connection.
+      final stable = stableReleaseVersion(releases);
       final info = <String, dynamic>{
-        'latest': latest,
-        'url': '${json['html_url'] ?? ''}',
-        'notes': '${json['body'] ?? ''}',
+        'latest': choice?.version ?? stable,
+        'url': choice?.url ?? '',
+        'notes': choice?.notes ?? '',
         // The UI reuses `apkUrl` for the package of any platform.
-        'apkUrl': asset?.url ?? '',
+        'apkUrl': choice?.asset.url ?? '',
         'currentVersion': currentVersion,
         'currentCode': currentBuild,
         'architecture': architecture,
-        'noWindowsAsset': asset == null,
+        'noWindowsAsset': choice == null,
+        'prerelease': choice?.prerelease ?? false,
       };
-      if (asset == null) return info;
+      if (choice == null) return info;
       _pending = {
-        'latest': latest,
-        'url': asset.url,
-        'digest': asset.digest,
-        'asset': asset.name,
+        'latest': choice.version,
+        'url': choice.asset.url,
+        'digest': choice.asset.digest,
+        'asset': choice.asset.name,
       };
       await _savePending();
-      info['assetName'] = asset.name;
-      info['assetSize'] = asset.size;
-      info['emulated'] = asset.emulated;
+      info['assetName'] = choice.asset.name;
+      info['assetSize'] = choice.asset.size;
+      info['emulated'] = choice.asset.emulated;
       return info;
     } catch (e) {
       return {'error': '$e'};
@@ -240,14 +319,23 @@ class DesktopUpdater {
     return _state;
   }
 
+  /// `.exe` for the setup installer, `.zip` for the portable archive.
+  String _packageExtension(String url) {
+    final asset = '${_pending['asset'] ?? ''}'.toLowerCase();
+    if (asset.endsWith('.exe')) return '.exe';
+    if (asset.endsWith('.zip')) return '.zip';
+    final path = Uri.tryParse('${_pending['url'] ?? url}')?.path.toLowerCase() ?? '';
+    return path.endsWith('.exe') ? '.exe' : '.zip';
+  }
+
   Future<void> _runDownload(String url) async {
     final dir = Directory(desktopPath(await ensureDesktopDataDirectory(), 'updates'));
+    // A restart between check and download loses the digest from memory.
+    if (_pending['digest'] == null) await _loadPending();
     final safe = _latest.replaceAll(RegExp(r'[^0-9A-Za-z._-]'), '_');
-    final target = File(desktopPath(dir, 'A-$safe-windows.zip'));
+    final target = File(desktopPath(dir, 'A-$safe-windows${_packageExtension(url)}'));
     final part = File('${target.path}.part');
     try {
-      // A restart between check and download loses the digest from memory.
-      if (_pending['digest'] == null) await _loadPending();
       await dir.create(recursive: true);
       await _downloadOnce(url, part);
       if (_cancelRequested) {
@@ -338,8 +426,8 @@ class DesktopUpdater {
     return _state;
   }
 
-  /// After a restart a ZIP downloaded earlier is still on disk: offer it as
-  /// ready instead of downloading it again.
+  /// After a restart a package downloaded earlier is still on disk: offer it
+  /// as ready instead of downloading it again.
   Future<void> _restoreIfNeeded() async {
     if (_restored) return;
     _restored = true;
@@ -347,23 +435,25 @@ class DesktopUpdater {
     try {
       final dir = Directory(desktopPath(await ensureDesktopDataDirectory(), 'updates'));
       if (!await dir.exists()) return;
-      final zips = <File>[];
+      final packages = <File>[];
       await for (final entity in dir.list()) {
-        if (entity is File && entity.path.toLowerCase().endsWith('.zip')) {
-          zips.add(entity);
+        if (entity is! File) continue;
+        final lower = entity.path.toLowerCase();
+        if (lower.endsWith('.zip') || lower.endsWith('.exe')) {
+          packages.add(entity);
         }
       }
-      if (zips.isEmpty) return;
-      zips.sort((a, b) => b.lastModifiedSync().compareTo(a.lastModifiedSync()));
+      if (packages.isEmpty) return;
+      packages.sort((a, b) => b.lastModifiedSync().compareTo(a.lastModifiedSync()));
       await _loadPending();
       _latest = '${_pending['latest'] ?? ''}'.replaceFirst(RegExp(r'^v'), '');
       if (_latest.isEmpty || !isNewerVersion(_latest, currentVersion)) {
         // Stale file: already installed, or older than this build.
-        await _deleteQuietly(zips.first);
+        await _deleteQuietly(packages.first);
         await _deleteQuietly(await _pendingFile());
         return;
       }
-      _set({'status': 'ready', 'progress': 100, 'apkPath': zips.first.path, 'latest': _latest});
+      _set({'status': 'ready', 'progress': 100, 'apkPath': packages.first.path, 'latest': _latest});
     } catch (_) {}
   }
 
@@ -391,10 +481,13 @@ class DesktopUpdater {
 
   // -- install --------------------------------------------------------------
 
-  /// Replaces the app files with the downloaded build and restarts the app.
+  /// Installs the downloaded build and restarts the app.
   ///
-  /// Only call it after the user agreed: the helper waits for this process to
-  /// exit, copies the new files next to the .exe and launches it again.
+  /// A setup EXE (the normal release) runs silently in per-user mode. A ZIP
+  /// is applied by a helper that waits for this process to exit, copies the
+  /// new files next to the .exe and launches it again.
+  ///
+  /// Only call it after the user agreed.
   Future<Map<String, dynamic>> install() async {
     if (!Platform.isWindows) {
       return {'error': 'Updates are available in the Windows build only.'};
@@ -406,6 +499,9 @@ class DesktopUpdater {
     if (!await zip.exists()) {
       _set({'status': 'idle', 'apkPath': null});
       return {'error': 'Update file is missing.'};
+    }
+    if (path.toLowerCase().endsWith('.exe')) {
+      return _installSetup(zip);
     }
     final exe = File(Platform.resolvedExecutable);
     final target = exe.parent;
@@ -459,6 +555,22 @@ class DesktopUpdater {
         mode: ProcessStartMode.detached,
       );
       // Give the helper a moment to start, then release the exe file locks.
+      Timer(const Duration(milliseconds: 900), () => exit(0));
+      return {'started': true};
+    } catch (e) {
+      return {'error': '$e'};
+    }
+  }
+
+  /// Runs the Inno Setup installer silently in per-user mode, then exits so
+  /// it can replace the files.
+  Future<Map<String, dynamic>> _installSetup(File setup) async {
+    try {
+      await Process.start(
+        setup.path,
+        ['/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS'],
+        mode: ProcessStartMode.detached,
+      );
       Timer(const Duration(milliseconds: 900), () => exit(0));
       return {'started': true};
     } catch (e) {

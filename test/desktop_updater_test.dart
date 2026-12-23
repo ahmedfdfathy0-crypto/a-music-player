@@ -41,6 +41,23 @@ void main() {
       expect(asset?.emulated, isTrue);
     });
 
+    test('prefers the setup EXE over the portable ZIP', () {
+      final assets = [
+        {
+          'name': 'A-Music-3.2.1-windows-x64.zip',
+          'browser_download_url': 'https://example.test/win.zip',
+        },
+        {
+          'name': 'A-Music-3.2.1-windows-x64-setup.exe',
+          'browser_download_url': 'https://example.test/win-setup.exe',
+        },
+      ];
+      expect(
+        selectWindowsAsset(assets, 'x64')?.url,
+        'https://example.test/win-setup.exe',
+      );
+    });
+
     test('ignores Android APKs and empty lists', () {
       final apkOnly = [
         {'name': 'app-arm64-v8a-release.apk'},
@@ -70,6 +87,74 @@ void main() {
       expect(isSafeArchivePath('/etc/passwd'), isFalse);
       expect(isSafeArchivePath(r'C:\Windows\evil.dll'), isFalse);
       expect(isSafeArchivePath(''), isFalse);
+    });
+  });
+
+  group('selectReleaseForUpdate', () {
+    final winZip = {
+      'name': 'A-Music-3.2.0-windows-x64.zip',
+      'browser_download_url': 'https://example.test/win.zip',
+    };
+
+    test('a stable build never gets a prerelease', () {
+      final releases = [
+        {'tag_name': 'v3.2.0-beta.1', 'prerelease': true, 'assets': [winZip]},
+        {
+          'tag_name': 'v3.0.3',
+          'prerelease': false,
+          'assets': [
+            {'name': 'app-arm64-v8a-release.apk'},
+          ],
+        },
+      ];
+      expect(
+        selectReleaseForUpdate(releases,
+            architecture: 'x64', currentVersion: '3.0.2'),
+        isNull,
+      );
+    });
+
+    test('a beta build can move to the next beta', () {
+      final releases = [
+        {'tag_name': 'v3.2.0-beta.1', 'prerelease': true, 'assets': [winZip]},
+        {'tag_name': 'v3.0.3', 'prerelease': false, 'assets': <dynamic>[]},
+      ];
+      final choice = selectReleaseForUpdate(releases,
+          architecture: 'x64', currentVersion: '3.1.0');
+      expect(choice?.version, '3.2.0-beta.1');
+      expect(choice?.prerelease, isTrue);
+    });
+
+    test('stable releases are preferred when they are newer', () {
+      final releases = [
+        {'tag_name': 'v3.2.0-beta.1', 'prerelease': true, 'assets': [winZip]},
+        {
+          'tag_name': 'v3.1.0',
+          'prerelease': false,
+          'assets': [
+            {
+              'name': 'A-Music-3.1.0-windows-x64.zip',
+              'browser_download_url': 'https://example.test/stable.zip',
+            },
+          ],
+        },
+      ];
+      final choice = selectReleaseForUpdate(releases,
+          architecture: 'x64', currentVersion: '3.0.3');
+      expect(choice?.version, '3.1.0');
+      expect(choice?.prerelease, isFalse);
+    });
+
+    test('nothing newer means no choice, even if older releases have assets',
+        () {
+      final releases = [
+        {'tag_name': 'v3.2.0-beta.1', 'prerelease': true, 'assets': [winZip]},
+      ];
+      expect(
+        selectReleaseForUpdate(releases,
+            architecture: 'x64', currentVersion: '3.2.0'),
+        isNull,
+      );
     });
   });
 
