@@ -264,6 +264,44 @@ class _Artwork extends StatelessWidget {
   }
 }
 
+/// Tactile press feedback: the child scales down slightly while pressed
+/// and springs back on release. It only observes gestures (no onTap of its
+/// own), so inner buttons and tiles keep handling every tap. Disabled
+/// whenever the system/user disables animations (battery saver profile).
+class _PressScale extends StatefulWidget {
+  const _PressScale({required this.child, this.scale = 0.96, super.key});
+  final Widget child;
+  final double scale;
+
+  @override
+  State<_PressScale> createState() => _PressScaleState();
+}
+
+class _PressScaleState extends State<_PressScale> {
+  bool _pressed = false;
+
+  void _set(bool value) {
+    if (mounted && _pressed != value) setState(() => _pressed = value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final animate = !MediaQuery.disableAnimationsOf(context);
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onTapDown: (_) => _set(true),
+      onTapUp: (_) => _set(false),
+      onTapCancel: () => _set(false),
+      child: AnimatedScale(
+        scale: animate && _pressed ? widget.scale : 1.0,
+        duration: const Duration(milliseconds: 160),
+        curve: Curves.easeOutBack,
+        child: widget.child,
+      ),
+    );
+  }
+}
+
 class _PulseDot extends StatefulWidget {
   const _PulseDot({required this.color});
   final Color color;
@@ -1007,6 +1045,15 @@ const _arabic = <String, String>{
   'Playback command failed.': 'فشل أمر التشغيل.',
   'Saved settings live in app storage (a_settings).': 'الإعدادات محفوظة في تخزين التطبيق (a_settings).',
   'AUDIO ENGINE': 'محرك الصوت',
+  'OUTPUT RATE': 'سرعة الإخراج',
+  'Native': 'أصلي',
+  'Engine quality': 'جودة المحرك',
+  'Eco': 'اقتصادي',
+  'Studio': 'استوديو',
+  'Engine quality sets the resampler length: Eco is lightest on battery, Studio is the cleanest conversion.': 'جودة المحرك تحدد طول إعادة المعاينة: الاقتصادي أخف على البطارية، والاستوديو أنظف تحويلًا.',
+  'True-peak limiter': 'محدد الذروة الحقيقية',
+  'Lookahead limiting catches peaks before they clip': 'التحديد الاستباقي يلتقط الذروات قبل حدوث التشويش',
+  'MASTER GAIN': 'الكسب الرئيسي',
   '96 kHz resampler': 'إعادة معاينة 96 كيلوهرتز',
   'SoX-style polyphase resampling for high-rate output': 'إعادة معاينة متعددة الأطوار بأسلوب SoX لمخرج عالي التردد',
   'Upmix to 7.1': 'رفع إلى 7.1',

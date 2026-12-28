@@ -38,7 +38,7 @@ class PlaybackService : MediaLibraryService() {
         @Volatile var instance: PlaybackService? = null
             private set
         private const val PREFS = "a_settings"
-        private const val SETTINGS_SCHEMA = 6
+        private const val SETTINGS_SCHEMA = 7
         private const val FADE_MS = 10_000L
         const val ACTION_TOGGLE_PLAY = "com.a.musicplayer.action.TOGGLE_PLAY"
         const val ACTION_PLAY = "com.a.musicplayer.action.PLAY"
@@ -88,6 +88,7 @@ class PlaybackService : MediaLibraryService() {
     private val replayGainToken = java.util.concurrent.atomic.AtomicInteger(0)
     @Volatile private var lastError: String? = null
     private var lastFailedMediaId: String? = null
+    private var consecutiveErrors = 0
     private var resumeAfterDisconnect = false
     private var vibrator: android.os.Vibrator? = null
     private var hapticBass = false
@@ -538,6 +539,7 @@ class PlaybackService : MediaLibraryService() {
                 if (playbackState == Player.STATE_READY) {
                     lastError = null
                     lastFailedMediaId = null
+                    consecutiveErrors = 0
                 }
                 if (sleepEndsAtTrackEnd && playbackState == Player.STATE_ENDED) {
                     expireSleepTimer()
@@ -547,19 +549,21 @@ class PlaybackService : MediaLibraryService() {
             override fun onPlayerError(error: PlaybackException) {
                 lastError = error.message ?: error.errorCodeName
                 val failedId = player.currentMediaItem?.mediaId
-                // If the same item keeps failing, stop instead of looping forever.
-                if (failedId != null && failedId == lastFailedMediaId) {
+                consecutiveErrors++
+                // A broken queue (all files missing/corrupt, repeat-all) must not
+                // spin forever: stop after a small run of consecutive failures.
+                if ((failedId != null && failedId == lastFailedMediaId) || consecutiveErrors >= 5) {
                     player.pause()
                     return
                 }
                 lastFailedMediaId = failedId
-                // A broken item should not kill the whole queue: skip ahead once,
-                // but keep the player's play/pause intention unchanged.
-                if (player.hasNextMediaItem()) {
+                if (player.hasNextMediaItem() || player.repeatMode == Player.REPEAT_MODE_ALL) {
                     val wasPlaying = player.playWhenReady
-                    player.seekToNextMediaItem()
+                    player.seekToNext()
                     player.prepare()
                     if (wasPlaying) player.play()
+                } else {
+                    player.pause()
                 }
             }
         })
@@ -605,9 +609,14 @@ class PlaybackService : MediaLibraryService() {
             ACTION_PREVIOUS -> if (player.hasPreviousMediaItem()) player.seekToPreviousMediaItem()
             ACTION_OPEN_AUDIO, Intent.ACTION_VIEW -> intent.data?.let { playSingle(it) }
             ACTION_UPDATE_DOWNLOAD -> {
+                // Only accept update URLs that point to our own GitHub release assets.
                 val url = intent?.getStringExtra("apk_url")
                 val version = intent?.getStringExtra("apk_version") ?: ""
-                if (!url.isNullOrBlank()) UpdateManager.startDownload(this, url, version)
+                if (!url.isNullOrBlank() && url.startsWith("https://github.com/") &&
+                    (url.contains("/releases/download/") || url.contains(".apk"))
+                ) {
+                    UpdateManager.startDownload(this, url, version)
+                }
             }
         }
         if (intent == null) {
@@ -683,6 +692,17 @@ class PlaybackService : MediaLibraryService() {
                 .putInt("settings_schema", 6)
                 .apply()
         }
+        if (version < 7) {
+            // Audio Engine 3.3: unified output-rate mode replaces the lone
+            // 96 kHz switch; an old 96 kHz choice carries over as mode 2.
+            preferences.edit()
+                .putInt("dsp_output_rate", if (preferences.getBoolean("dsp_resample96k", false)) 2 else 0)
+                .putFloat("dsp_master_gain_db", 0f)
+                .putBoolean("dsp_lookahead", false)
+                .putInt("dsp_engine_quality", 1)
+                .putInt("settings_schema", 7)
+                .apply()
+        }
     }
 
     private fun loadSettings() {
@@ -715,6 +735,13 @@ class PlaybackService : MediaLibraryService() {
             bassFrequency = preferences.getFloat("dsp_bass_frequency", 105f),
             bassHarmonics = preferences.getFloat("dsp_bass_harmonics", 0f),
             balance = preferences.getFloat("dsp_balance", 0f),
+            outputRate = preferences.getInt(
+                "dsp_output_rate",
+                if (preferences.getBoolean("dsp_resample96k", false)) 2 else 0,
+            ),
+            masterGainDb = preferences.getFloat("dsp_master_gain_db", 0f),
+            lookaheadLimiter = preferences.getBoolean("dsp_lookahead", false),
+            engineQuality = preferences.getInt("dsp_engine_quality", 1),
         )
         dspProcessor.setConfiguration(dspConfiguration)
         speed = preferences.getFloat("playback_speed", 1f).coerceIn(0.5f, 3f)
@@ -754,9 +781,15 @@ class PlaybackService : MediaLibraryService() {
         bassFrequency: Float = dspConfiguration.bassFrequency,
         bassHarmonics: Float = dspConfiguration.bassHarmonics,
         balance: Float = dspConfiguration.balance,
+        outputRate: Int = dspConfiguration.outputRate,
+        masterGainDb: Float = dspConfiguration.masterGainDb,
+        lookaheadLimiter: Boolean = dspConfiguration.lookaheadLimiter,
+        engineQuality: Int = dspConfiguration.engineQuality,
     ) {
         val formatChanged = resample96k != dspConfiguration.resample96k ||
-            upmix71 != dspConfiguration.upmix71
+            upmix71 != dspConfiguration.upmix71 ||
+            outputRate != dspConfiguration.outputRate ||
+            engineQuality != dspConfiguration.engineQuality
         val next = DspConfiguration(
             processed = processed,
             mode = if (mode == "speaker") "speaker" else "airpods",
@@ -769,7 +802,9 @@ class PlaybackService : MediaLibraryService() {
             eqEnabled = eqEnabled,
             eqGains = eqGains,
             eqPreamp = eqPreamp,
-            resample96k = resample96k,
+            // Keep the legacy flag in sync with the unified rate mode.
+            resample96k = outputRate.coerceIn(0, 2) == 2 ||
+                (outputRate.coerceIn(0, 2) == 0 && resample96k),
             upmix71 = upmix71,
             bassMono = bassMono,
             stereoWidth = stereoWidth,
@@ -783,6 +818,10 @@ class PlaybackService : MediaLibraryService() {
             bassFrequency = bassFrequency,
             bassHarmonics = bassHarmonics,
             balance = balance,
+            outputRate = outputRate.coerceIn(0, 2),
+            masterGainDb = masterGainDb,
+            lookaheadLimiter = lookaheadLimiter,
+            engineQuality = engineQuality.coerceIn(0, 2),
         )
         dspConfiguration = next
         dspProcessor.setConfiguration(next)
@@ -812,16 +851,20 @@ class PlaybackService : MediaLibraryService() {
             .putFloat("dsp_bass_frequency", next.bassFrequency)
             .putFloat("dsp_bass_harmonics", next.bassHarmonics)
             .putFloat("dsp_balance", next.balance)
+            .putInt("dsp_output_rate", next.outputRate)
+            .putFloat("dsp_master_gain_db", next.masterGainDb)
+            .putBoolean("dsp_lookahead", next.lookaheadLimiter)
+            .putInt("dsp_engine_quality", next.engineQuality)
             .apply()
         // The output format is fixed when the audio pipeline is configured,
         // so restart the current item to apply resampler/upmix changes.
         if (formatChanged && ::player.isInitialized && player.mediaItemCount > 0) {
             val position = player.currentPosition
-            val wasPlaying = player.isPlaying
+            val wasPlayWhenReady = player.playWhenReady
             player.stop()
             player.prepare()
             player.seekTo(position)
-            if (wasPlaying) player.play()
+            if (wasPlayWhenReady) player.play()
         }
     }
 
@@ -1159,6 +1202,16 @@ class PlaybackService : MediaLibraryService() {
         "bassFrequency" to dspConfiguration.bassFrequency.toDouble(),
         "bassHarmonics" to dspConfiguration.bassHarmonics.toDouble(),
         "balance" to dspConfiguration.balance.toDouble(),
+        "outputRate" to dspConfiguration.outputRate,
+        "masterGainDb" to dspConfiguration.masterGainDb.toDouble(),
+        "lookaheadLimiter" to dspConfiguration.lookaheadLimiter,
+        "engineQuality" to dspConfiguration.engineQuality,
+        "engineInputRate" to (dspProcessor.engineInfo()["inputRate"] ?: 0),
+        "engineOutputRate" to (dspProcessor.engineInfo()["outputRate"] ?: 0),
+        "engineChannels" to (dspProcessor.engineInfo()["channels"] ?: 0),
+        "engineEncoding" to (dspProcessor.engineInfo()["encoding"] ?: ""),
+        "engineResampling" to (dspProcessor.engineInfo()["resampling"] ?: false),
+        "engineTaps" to (dspProcessor.engineInfo()["taps"] ?: 0),
         "skipSilence" to preferences.getBoolean("skip_silence", false),
         "crossfadeMs" to crossfadeMs,
         "gapless" to gapless,
@@ -1437,6 +1490,9 @@ class PlaybackService : MediaLibraryService() {
                     .put("title", item.mediaMetadata.title?.toString() ?: "")
                     .put("artist", item.mediaMetadata.artist?.toString() ?: "")
                     .put("album", item.mediaMetadata.albumTitle?.toString() ?: "")
+                val art = item.mediaMetadata.artworkUri?.toString() ?: ""
+                val albumId = Regex("/albumart/(\\d+)").find(art)?.groupValues?.get(1)?.toLongOrNull() ?: -1L
+                if (albumId > 0) row.put("albumId", albumId)
                 if (clip.startPositionMs > 0 || clip.endPositionMs > 0) {
                     row.put("cueStartMs", clip.startPositionMs).put("cueEndMs", clip.endPositionMs)
                 }
@@ -1469,16 +1525,21 @@ class PlaybackService : MediaLibraryService() {
                 val row = arr.getJSONObject(i)
                 val uri = row.optString("uri")
                 if (uri.isEmpty()) return@mapNotNull null
+                val albumId = row.optLong("albumId", -1L)
+                val metadata = MediaMetadata.Builder()
+                    .setTitle(row.optString("title"))
+                    .setArtist(row.optString("artist"))
+                    .setAlbumTitle(row.optString("album"))
+                    .apply {
+                        if (albumId > 0) {
+                            setArtworkUri(Uri.parse("content://media/external/audio/albumart/$albumId"))
+                        }
+                    }
+                    .build()
                 val builder = MediaItem.Builder()
                     .setMediaId(row.optString("id"))
                     .setUri(uri)
-                    .setMediaMetadata(
-                        MediaMetadata.Builder()
-                            .setTitle(row.optString("title"))
-                            .setArtist(row.optString("artist"))
-                            .setAlbumTitle(row.optString("album"))
-                            .build(),
-                    )
+                    .setMediaMetadata(metadata)
                 val clipStart = if (row.has("cueStartMs")) row.optLong("cueStartMs") else -1L
                 val clipEnd = if (row.has("cueEndMs")) row.optLong("cueEndMs") else -1L
                 if (clipStart > 0 || clipEnd > 0) {

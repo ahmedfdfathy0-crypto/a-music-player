@@ -13,7 +13,19 @@ class PlaybackTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
-        PlaybackService.instance?.togglePlay()
+        val service = PlaybackService.instance
+        if (service != null) {
+            service.togglePlay()
+        } else {
+            // Service not running: start it and ask it to resume/toggle.
+            val intent = android.content.Intent(this, PlaybackService::class.java)
+                .setAction(PlaybackService.ACTION_TOGGLE_PLAY)
+            try {
+                androidx.core.content.ContextCompat.startForegroundService(this, intent)
+            } catch (_: Exception) {
+                try { startService(intent) } catch (_: Exception) {}
+            }
+        }
         updateTile()
     }
 

@@ -152,6 +152,11 @@ class MainActivity : FlutterActivity() {
                     PlaybackService.instance?.player?.seekTo((call.arguments as? Number)?.toLong() ?: 0L)
                     result.success(null)
                 }
+                "setVolume" -> {
+                    val value = ((call.arguments as? Number)?.toFloat() ?: 100f).coerceIn(0f, 100f)
+                    PlaybackService.instance?.player?.volume = value / 100f
+                    result.success(null)
+                }
                 "next" -> { PlaybackService.instance?.player?.seekToNextMediaItem(); result.success(null) }
                 "previous" -> { PlaybackService.instance?.player?.seekToPreviousMediaItem(); result.success(null) }
                 "getAlbumArt" -> {
@@ -421,6 +426,10 @@ class MainActivity : FlutterActivity() {
                             bassFrequency = (args["bassFrequency"] as? Number)?.toFloat() ?: (current["bassFrequency"] as Double).toFloat(),
                             bassHarmonics = (args["bassHarmonics"] as? Number)?.toFloat() ?: (current["bassHarmonics"] as Double).toFloat(),
                             balance = (args["balance"] as? Number)?.toFloat() ?: (current["balance"] as Double).toFloat(),
+                            outputRate = (args["outputRate"] as? Number)?.toInt() ?: current["outputRate"] as Int,
+                            masterGainDb = (args["masterGainDb"] as? Number)?.toFloat() ?: (current["masterGainDb"] as Double).toFloat(),
+                            lookaheadLimiter = args["lookaheadLimiter"] as? Boolean ?: current["lookaheadLimiter"] as Boolean,
+                            engineQuality = (args["engineQuality"] as? Number)?.toInt() ?: current["engineQuality"] as Int,
                         )
                         result.success(service.dspState())
                     }
@@ -1279,6 +1288,16 @@ class MainActivity : FlutterActivity() {
         "bassFrequency" to 105.0,
         "bassHarmonics" to 0.0,
         "balance" to 0.0,
+        "outputRate" to 0,
+        "masterGainDb" to 0.0,
+        "lookaheadLimiter" to false,
+        "engineQuality" to 1,
+        "engineInputRate" to 0,
+        "engineOutputRate" to 0,
+        "engineChannels" to 0,
+        "engineEncoding" to "",
+        "engineResampling" to false,
+        "engineTaps" to 0,
         "skipSilence" to false,
         "crossfadeMs" to 0,
         "gapless" to true,

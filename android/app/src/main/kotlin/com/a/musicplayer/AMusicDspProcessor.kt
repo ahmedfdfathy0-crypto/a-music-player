@@ -47,6 +47,14 @@ data class DspConfiguration(
     val bassFrequency: Float = 105f,
     val bassHarmonics: Float = 0f,
     val balance: Float = 0f,
+    /** Output sample-rate mode: 0 native, 1 = 48 kHz, 2 = 96 kHz. */
+    val outputRate: Int = 0,
+    /** Master output gain in dB (-12..+6), applied before the limiter. */
+    val masterGainDb: Float = 0f,
+    /** 1 ms lookahead true-peak limiter instead of the instant limiter. */
+    val lookaheadLimiter: Boolean = false,
+    /** Resampler quality: 0 eco (16 taps), 1 balanced (32), 2 studio (64). */
+    val engineQuality: Int = 1,
 )
 
 /**
@@ -90,6 +98,9 @@ class AMusicDspProcessor : BaseAudioProcessor() {
             bassFrequency = value.bassFrequency.coerceIn(60f, 180f),
             bassHarmonics = value.bassHarmonics.coerceIn(0f, 1f),
             balance = value.balance.coerceIn(-1f, 1f),
+            outputRate = value.outputRate.coerceIn(0, 2),
+            masterGainDb = value.masterGainDb.coerceIn(-12f, 6f),
+            engineQuality = value.engineQuality.coerceIn(0, 2),
         )
     }
 
@@ -136,6 +147,44 @@ class AMusicDspProcessor : BaseAudioProcessor() {
     private var limiterGain = 1f
     private var limiterAttack = 0f
     private var limiterRelease = 0f
+
+    // Click-free parameter smoothing: slider moves ramp over ~20-50 ms
+    // instead of stepping, so live tweaks never zipper or thump.
+    private var bassNow = 0f
+    private var subNow = 0f
+    private var masterNow = 1f
+    private var masterTarget = 1f
+    private var transitionNow = 1f
+    private var paramSmooth = 0f
+    private var masterSmooth = 0f
+    private var transitionSmooth = 0f
+
+    // Lookahead limiter: a ~1 ms delay line lets the gain dip before a
+    // transient peaks instead of reacting after it.
+    private var laBufL = FloatArray(256)
+    private var laBufR = FloatArray(256)
+    private var laWrite = 0
+    private var laCount = 0
+    private var laDelay = 48
+    private var laGain = 1f
+    private var laAttack = 0f
+
+    // Live engine format, surfaced to the UI (Sound Studio HUD).
+    @Volatile private var engineInputRate = 0
+    @Volatile private var engineOutputRate = 0
+    @Volatile private var engineChannels = 0
+    @Volatile private var engineEncoding = ""
+    @Volatile private var engineTaps = 0
+
+    fun engineInfo(): Map<String, Any> = mapOf(
+        "inputRate" to engineInputRate,
+        "outputRate" to engineOutputRate,
+        "channels" to engineChannels,
+        "encoding" to engineEncoding,
+        "resampling" to activeResample,
+        "taps" to engineTaps,
+        "upmix" to activeUpmix,
+    )
 
     // Sub-bass (50 Hz band cascaded from the bass low-pass) and noise gate.
     private var subLowLeft = 0f
@@ -307,10 +356,31 @@ class AMusicDspProcessor : BaseAudioProcessor() {
         encoding = inputAudioFormat.encoding
 
         val config = configuration
-        activeResample = config.resample96k && sampleRate != 96000
+        // Unified output-rate mode; the legacy resample96k flag still wins
+        // in Native mode so old saved settings keep working.
+        val targetRate = when (config.outputRate) {
+            1 -> 48000
+            2 -> 96000
+            else -> if (config.resample96k) 96000 else sampleRate
+        }
+        activeResample = targetRate != sampleRate
         activeUpmix = config.upmix71
-        outputSampleRate = if (activeResample) 96000 else sampleRate
+        outputSampleRate = if (activeResample) targetRate else sampleRate
         outputChannelCount = if (activeUpmix) UPMIX_CHANNELS else channelCount
+        engineInputRate = sampleRate
+        engineOutputRate = outputSampleRate
+        engineChannels = outputChannelCount
+        engineEncoding = if (encoding == C.ENCODING_PCM_FLOAT) "float" else "16-bit"
+        engineTaps = when (config.engineQuality) {
+            0 -> 16
+            2 -> 64
+            else -> 32
+        }
+        laDelay = (sampleRate * 0.001).toInt().coerceIn(8, laBufL.size - 1)
+        laAttack = (1.0 - exp(-1.0 / (sampleRate * 0.0003))).toFloat()
+        paramSmooth = (1.0 - exp(-1.0 / (sampleRate * 0.02))).toFloat()
+        masterSmooth = (1.0 - exp(-1.0 / (sampleRate * 0.05))).toFloat()
+        transitionSmooth = (1.0 - exp(-1.0 / (sampleRate * 0.03))).toFloat()
 
         bassAlpha = (1.0 - exp(-2.0 * PI * config.bassFrequency / sampleRate)).toFloat()
         mudAlpha = (1.0 - exp(-2.0 * PI * 260.0 / sampleRate)).toFloat()
@@ -324,7 +394,7 @@ class AMusicDspProcessor : BaseAudioProcessor() {
         roomLeft = FloatArray(roomDelay + 2)
         roomRight = FloatArray(roomDelay + 2)
 
-        if (activeResample) configureResampler(sampleRate, outputSampleRate)
+        if (activeResample) configureResampler(sampleRate, outputSampleRate, engineTaps)
         if (activeUpmix) configureUpmix(outputSampleRate)
 
         // New sample rate invalidates the filter coefficients.
@@ -332,7 +402,8 @@ class AMusicDspProcessor : BaseAudioProcessor() {
         return AudioProcessor.AudioFormat(outputSampleRate, outputChannelCount, encoding)
     }
 
-    private fun configureResampler(inputRate: Int, outputRate: Int) {
+    private fun configureResampler(inputRate: Int, outputRate: Int, taps: Int) {
+        resTaps = taps.coerceIn(8, 128)
         val g = gcd(inputRate, outputRate)
         resL = outputRate / g
         resM = inputRate / g
@@ -401,10 +472,57 @@ class AMusicDspProcessor : BaseAudioProcessor() {
             return
         }
         val effectsActive = config.processed || wetMix > 0f
-        if (!effectsActive && !activeResample && !activeUpmix &&
+        // Master gain and the limiter are post-fader: they must work even
+        // when the creative DSP chain is bypassed.
+        val postActive = config.masterGainDb != 0f || config.lookaheadLimiter
+        if (!effectsActive && !activeResample && !activeUpmix && !postActive &&
             transitionGain >= 1f && replayGainLinear == 1f
         ) {
+            // Even with DSP fully bypassed the visualizer and haptic bass
+            // need the signal: read a duplicate view, then copy untouched.
+            val view = inputBuffer.duplicate().order(ByteOrder.LITTLE_ENDIAN)
+            while (view.remaining() >= frameBytes) {
+                val l = if (encoding == C.ENCODING_PCM_16BIT) view.short / 32768f else view.float
+                val r = if (channelCount == 2) {
+                    if (encoding == C.ENCODING_PCM_16BIT) view.short / 32768f else view.float
+                } else l
+                if (spectrumEnabled) feedSpectrum(l, r)
+                bassLowLeft += bassAlpha * (l - bassLowLeft)
+                if (channelCount == 2) bassLowRight += bassAlpha * (r - bassLowRight)
+                bassEnergy = (abs(bassLowLeft) + abs(bassLowRight)).coerceIn(0f, 1f)
+            }
             output.put(inputBuffer)
+            output.flip()
+            return
+        }
+        if (!effectsActive && !activeResample && !activeUpmix) {
+            // Bypassed creative chain, but post-fader/master/limiter is on.
+            updateForConfiguration(config)
+            val src = inputBuffer.order(ByteOrder.LITTLE_ENDIAN)
+            while (src.remaining() >= frameBytes) {
+                var l = if (encoding == C.ENCODING_PCM_16BIT) src.short / 32768f else src.float
+                var r = if (channelCount == 2) {
+                    if (encoding == C.ENCODING_PCM_16BIT) src.short / 32768f else src.float
+                } else l
+                bassLowLeft += bassAlpha * (l - bassLowLeft)
+                if (channelCount == 2) bassLowRight += bassAlpha * (r - bassLowRight)
+                bassEnergy = (abs(bassLowLeft) + abs(bassLowRight)).coerceIn(0f, 1f)
+                masterNow += (masterTarget - masterNow) * masterSmooth
+                transitionNow += (transitionGain - transitionNow) * transitionSmooth
+                val gain = transitionNow * replayGainLinear * masterNow
+                l *= gain; r *= gain
+                if (config.lookaheadLimiter) applyLookaheadLimiter(l, r)
+                else {
+                    val peak = max(abs(l), abs(r))
+                    val targetGain = if (peak > 0.88f) 0.88f / peak else 1f
+                    val smoothing = if (targetGain < limiterGain) limiterAttack else limiterRelease
+                    limiterGain += smoothing * (targetGain - limiterGain)
+                    frameResult[0] = softClip(l * limiterGain)
+                    frameResult[1] = if (channelCount == 2) softClip(r * limiterGain) else frameResult[0]
+                }
+                feedSpectrum(frameResult[0], frameResult[1])
+                writeFrame(output, frameResult[0], frameResult[1])
+            }
             output.flip()
             return
         }
@@ -429,7 +547,10 @@ class AMusicDspProcessor : BaseAudioProcessor() {
                 l = leftIn + (frameResult[0] - leftIn) * mix
                 r = rightIn + (frameResult[1] - rightIn) * mix
             }
-            val gain = transitionGain * replayGainLinear
+            // The crossfade tick updates every 100 ms; ramp per sample so
+            // the fade is smooth instead of a staircase.
+            transitionNow += (transitionGain - transitionNow) * transitionSmooth
+            val gain = transitionNow * replayGainLinear
             if (gain != 1f) {
                 l *= gain
                 r *= gain
@@ -486,6 +607,7 @@ class AMusicDspProcessor : BaseAudioProcessor() {
         itdScale = 0.0004f + 0.0006f * depth
         roomMix = (if (config.mode == "speaker") 0.03f else 0.055f) * depth
         eqPreampLinear = if (config.eqEnabled) 10.0.pow(config.eqPreamp / 20.0).toFloat() else 1f
+        masterTarget = 10.0.pow(config.masterGainDb / 20.0).toFloat()
         for (i in 0 until 10) {
             val frequency = EQ_FREQUENCIES[i]
             // Bands above the Nyquist limit are skipped instead of being clamped,
@@ -499,7 +621,8 @@ class AMusicDspProcessor : BaseAudioProcessor() {
     }
 
     private fun advanceWetMix(enabled: Boolean): Float {
-        val step = 1f / max(1f, sampleRate * 0.008f)
+        // ~25 ms crossfade between dry and processed: click-free A/B.
+        val step = 1f / max(1f, sampleRate * 0.025f)
         wetMix = if (enabled) minOf(1f, wetMix + step) else max(0f, wetMix - step)
         return wetMix
     }
@@ -507,6 +630,11 @@ class AMusicDspProcessor : BaseAudioProcessor() {
     private fun processFrame(leftIn: Float, rightIn: Float, config: DspConfiguration) {
         var left = leftIn
         var right = if (channelCount == 2) rightIn else leftIn
+
+        // Ramp the live amounts toward their targets (see paramSmooth).
+        bassNow += (bassAmount - bassNow) * paramSmooth
+        subNow += (subAmount - subNow) * paramSmooth
+        masterNow += (masterTarget - masterNow) * masterSmooth
 
         // Smart denoise: expander with a tracked noise floor, so quiet hiss
         // between phrases is pulled down without chopping the music.
@@ -541,11 +669,11 @@ class AMusicDspProcessor : BaseAudioProcessor() {
         bassEnergy = (abs(bassLowLeft) + abs(bassLowRight)).coerceIn(0f, 1f)
         if (config.bassMono && channelCount == 2) {
             val lowMono = (bassLowLeft + bassLowRight) * 0.5f
-            left += lowMono * bassAmount
-            right += lowMono * bassAmount
+            left += lowMono * bassNow
+            right += lowMono * bassNow
         } else {
-            left += bassLowLeft * bassAmount
-            if (channelCount == 2) right += bassLowRight * bassAmount
+            left += bassLowLeft * bassNow
+            if (channelCount == 2) right += bassLowRight * bassNow
         }
 
         // Harmonic bass: adds the upper harmonics of the low band so bass
@@ -562,8 +690,8 @@ class AMusicDspProcessor : BaseAudioProcessor() {
         if (config.subBass > 0f) {
             subLowLeft += subAlpha * (bassLowLeft - subLowLeft)
             if (channelCount == 2) subLowRight += subAlpha * (bassLowRight - subLowRight)
-            left += subLowLeft * subAmount
-            if (channelCount == 2) right += subLowRight * subAmount
+            left += subLowLeft * subNow
+            if (channelCount == 2) right += subLowRight * subNow
         }
 
         // Rumble/DC guard keeps boosted lows from pulling the mix down.
@@ -675,26 +803,78 @@ class AMusicDspProcessor : BaseAudioProcessor() {
             val threshold = 0.12f
             val target = if (compEnv > threshold) (threshold / compEnv).coerceIn(0.25f, 1f) else 1f
             compGain += compSmooth * (target - compGain)
-            val makeup = 1.6f
+            // Makeup only replaces what the compressor actually took, so
+            // quiet passages do not jump louder when night mode turns on.
+            val makeup = (1f + (1f - compGain) * 1.2f).coerceIn(1f, 1.6f)
             left *= compGain * makeup
             right *= compGain * makeup
         }
 
         // Manual left/right balance: -1 is fully left, +1 fully right.
+        // Attenuate-only law: the favored channel is never boosted above
+        // unity, so balancing cannot push it into clipping.
         if (channelCount == 2 && config.balance != 0f) {
-            left *= (1f - config.balance).coerceIn(0f, 1f)
-            right *= (1f + config.balance).coerceIn(0f, 1f)
+            val amount = abs(config.balance)
+            if (config.balance < 0f) right *= (1f - amount).coerceIn(0f, 1f)
+            else left *= (1f - amount).coerceIn(0f, 1f)
         }
 
-        feedSpectrum(frameResult[0], frameResult[1])
+        // Master gain (smoothed), then the limiter.
+        if (masterNow != 1f) {
+            left *= masterNow
+            right *= masterNow
+        }
 
-        // Stereo-linked peak reduction keeps the image centered; tanh supplies a soft clip knee.
-        val peak = max(abs(left), abs(right))
-        val targetGain = if (peak > 0.88f) 0.88f / peak else 1f
-        val smoothing = if (targetGain < limiterGain) limiterAttack else limiterRelease
-        limiterGain += smoothing * (targetGain - limiterGain)
-        frameResult[0] = softClip(left * limiterGain)
-        frameResult[1] = if (channelCount == 2) softClip(right * limiterGain) else frameResult[0]
+        if (config.lookaheadLimiter) {
+            applyLookaheadLimiter(left, right)
+        } else {
+            // Stereo-linked peak reduction keeps the image centered; tanh
+            // supplies a soft clip knee.
+            val peak = max(abs(left), abs(right))
+            val targetGain = if (peak > 0.88f) 0.88f / peak else 1f
+            val smoothing = if (targetGain < limiterGain) limiterAttack else limiterRelease
+            limiterGain += smoothing * (targetGain - limiterGain)
+            frameResult[0] = softClip(left * limiterGain)
+            frameResult[1] = if (channelCount == 2) softClip(right * limiterGain) else frameResult[0]
+        }
+
+        // The spectrum shows what actually leaves the chain (post-limiter).
+        feedSpectrum(frameResult[0], frameResult[1])
+    }
+
+    /**
+     * Lookahead limiter: the frame enters a short delay line and the gain
+     * is computed from the loudest sample inside the lookahead window, so
+     * the dip starts before the transient instead of after it. Output is
+     * delayed by [laDelay] samples (~1 ms, inaudible).
+     */
+    private fun applyLookaheadLimiter(left: Float, right: Float) {
+        laBufL[laWrite] = left
+        laBufR[laWrite] = right
+        laWrite = (laWrite + 1) % laBufL.size
+        if (laCount < laBufL.size) laCount++
+
+        var peak = 0f
+        val window = min(laDelay, laCount)
+        for (i in 0 until window) {
+            val idx = (laWrite - 1 - i + laBufL.size * 2) % laBufL.size
+            val p = max(abs(laBufL[idx]), abs(laBufR[idx]))
+            if (p > peak) peak = p
+        }
+        val target = if (peak > 0.88f) 0.88f / peak else 1f
+        val smoothing = if (target < laGain) laAttack else limiterRelease
+        laGain += smoothing * (target - laGain)
+
+        if (laCount <= laDelay) {
+            // Line not primed yet: emit silence for the first ~1 ms instead
+            // of repeating the priming samples when the delay starts.
+            frameResult[0] = 0f
+            frameResult[1] = 0f
+            return
+        }
+        val read = (laWrite - laDelay - 1 + laBufL.size * 2) % laBufL.size
+        frameResult[0] = softClip(laBufL[read] * laGain)
+        frameResult[1] = if (channelCount == 2) softClip(laBufR[read] * laGain) else frameResult[0]
     }
 
     // -- resampling ----------------------------------------------------------
@@ -840,6 +1020,29 @@ class AMusicDspProcessor : BaseAudioProcessor() {
         itdIndex = 0
         roomIndex = 0
         limiterGain = 1f
+        subLowLeft = 0f
+        subLowRight = 0f
+        gateEnv = 0f
+        gateGain = 1f
+        dnEnv = 0f
+        dnFloor = 0f
+        dnGain = 1f
+        cfLowL = 0f
+        cfLowR = 0f
+        cfBufL.fill(0f)
+        cfBufR.fill(0f)
+        cfIndex = 0
+        compEnv = 0f
+        compGain = 1f
+        bassNow = bassAmount
+        subNow = subAmount
+        masterNow = masterTarget
+        transitionNow = transitionGain
+        laBufL.fill(0f)
+        laBufR.fill(0f)
+        laWrite = 0
+        laCount = 0
+        laGain = 1f
         wetMix = if (configuration.processed) 1f else 0f
         presenceLeft.reset()
         presenceRight.reset()
@@ -869,6 +1072,9 @@ class AMusicDspProcessor : BaseAudioProcessor() {
         private var z2 = 0.0
 
         fun configure(rate: Int, frequency: Double, q: Double, gainDb: Double) {
+            // Deliberately keep z1/z2: wiping the state on every slider tick
+            // clicks; with the state kept, the old ringing decays naturally
+            // into the new coefficients within a few samples.
             if (gainDb == 0.0 || rate <= 0) {
                 b0 = 1.0; b1 = 0.0; b2 = 0.0; a1 = 0.0; a2 = 0.0
                 return
@@ -882,7 +1088,6 @@ class AMusicDspProcessor : BaseAudioProcessor() {
             b2 = (1.0 - alpha * a) / a0
             a1 = (-2.0 * cos(omega)) / a0
             a2 = (1.0 - alpha / a) / a0
-            z1 = 0.0; z2 = 0.0
         }
 
         fun process(input: Float): Float {

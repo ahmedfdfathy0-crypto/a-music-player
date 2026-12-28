@@ -16,7 +16,19 @@ import android.content.Intent
 class ControlReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != "com.a.musicplayer.CONTROL") return
-        val service = PlaybackService.instance ?: return
+        val service = PlaybackService.instance
+        if (service == null) {
+            // Start the service for start-style commands; others need a running session.
+            val cmd = intent.getStringExtra("command")?.lowercase()
+            if (cmd == "play" || cmd == "toggle") {
+                val start = Intent(context, PlaybackService::class.java)
+                    .setAction(PlaybackService.ACTION_TOGGLE_PLAY)
+                try { context.startForegroundService(start) } catch (_: Exception) {
+                    try { context.startService(start) } catch (_: Exception) {}
+                }
+            }
+            return
+        }
         val player = service.player
         when (intent.getStringExtra("command")?.lowercase()) {
             "play" -> if (!player.isPlaying) service.togglePlay()

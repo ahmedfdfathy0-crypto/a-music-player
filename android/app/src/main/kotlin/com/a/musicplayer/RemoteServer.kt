@@ -32,16 +32,17 @@ class RemoteServer(
 
     fun start() {
         if (running) return
-        running = true
         Thread {
             try {
                 val socket = ServerSocket(port)
                 server = socket
+                running = true
                 while (running) {
-                    val client = socket.accept()
+                    val client = try { socket.accept() } catch (_: Exception) { break }
                     pool.execute { handle(client) }
                 }
             } catch (_: Exception) {
+                running = false
             }
         }.apply { isDaemon = true }.start()
     }
@@ -91,10 +92,14 @@ class RemoteServer(
             client.soTimeout = 4000
             val input = client.getInputStream().bufferedReader()
             val requestLine = input.readLine() ?: return
+            if (requestLine.length > 4096) return
             val path = requestLine.split(" ").getOrNull(1) ?: "/"
+            var headerLines = 0
             while (true) {
                 val line = input.readLine() ?: break
                 if (line.isEmpty()) break
+                headerLines++
+                if (headerLines > 40 || line.length > 4096) return
             }
             val (status, contentType, body) = route(path)
             val bytes = body.toByteArray(Charsets.UTF_8)
@@ -114,19 +119,19 @@ class RemoteServer(
     private fun route(path: String): Triple<String, String, String> {
         val uri = URI(path)
         val query = parseQuery(uri.rawQuery)
-        // Everything except the page itself needs the session key.
-        if (uri.path != "/" && query["k"] != token) {
+        // The displayed URL carries the session key; every request must match.
+        if (query["k"] != token) {
             return Triple("403 Forbidden", "text/plain", "forbidden")
         }
         return when (uri.path) {
             "/" -> Triple("200 OK", "text/html; charset=utf-8", PAGE.replace("__TOKEN__", token))
-            "/state" -> Triple("200 OK", "application/json", service.onMain { stateJson() })
+            "/state" -> Triple("200 OK", "application/json", service.onMain { stateJson() } ?: "{}")
             "/cmd" -> {
                 val action = query["action"] ?: ""
                 val json = service.onMain {
                     runCommand(action)
                     stateJson()
-                }
+                } ?: "{}"
                 Triple("200 OK", "application/json", json)
             }
             else -> Triple("404 Not Found", "text/plain", "not found")

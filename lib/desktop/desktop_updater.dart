@@ -609,7 +609,7 @@ class DesktopUpdater {
         mode: ProcessStartMode.detached,
       );
       // Give the helper a moment to start, then release the exe file locks.
-      Timer(const Duration(milliseconds: 900), () => exit(0));
+      Timer(const Duration(milliseconds: 3000), () => exit(0));
       return {'started': true};
     } catch (e) {
       return {'error': '$e'};
@@ -625,7 +625,7 @@ class DesktopUpdater {
         ['/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS'],
         mode: ProcessStartMode.detached,
       );
-      Timer(const Duration(milliseconds: 900), () => exit(0));
+      Timer(const Duration(milliseconds: 3000), () => exit(0));
       return {'started': true};
     } catch (e) {
       return {'error': '$e'};

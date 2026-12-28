@@ -152,8 +152,11 @@ class DesktopPlayer {
     await _setProperty(
         platform, 'audio-pitch-correction', values['lockPitch'] != false ? 'yes' : 'no');
     await _setProperty(platform, 'af', buildAudioFilterChain(values) ?? '');
-    if (values['resample96k'] == true) {
-      await _setProperty(platform, 'audio-samplerate', '96000');
+    final outputRate = (values['outputRate'] as num?)?.toInt() ??
+        (values['resample96k'] == true ? 2 : 0);
+    if (outputRate == 1 || outputRate == 2) {
+      await _setProperty(
+          platform, 'audio-samplerate', outputRate == 1 ? '48000' : '96000');
       _resample96k = true;
     } else if (_resample96k) {
       await _setProperty(platform, 'audio-samplerate', '0');
@@ -329,7 +332,8 @@ class DesktopPlayer {
     if (platform is NativePlayer) {
       _mpvMutations++;
       try {
-        await platform.command(['playlist-insert', '$at', uri]);
+        // mpv: loadfile <url> insert-at <index> (playlist-insert is not a command).
+        await platform.command(['loadfile', uri, 'insert-at', '$at']);
         // Only mirror the insert once mpv accepted it (audit D16).
         _queue.insert(at, track);
       } catch (_) {

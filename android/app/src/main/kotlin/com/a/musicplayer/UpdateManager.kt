@@ -321,10 +321,17 @@ object UpdateManager {
             if (existing > 0) conn.setRequestProperty("Range", "bytes=$existing-")
             try {
                 if (conn.responseCode !in 200..299) {
+                    // Stale partial range: drop it and retry from scratch once.
+                    if (conn.responseCode == 416 && temp.exists()) {
+                        temp.delete()
+                        throw IllegalStateException("HTTP 416")
+                    }
                     throw IllegalStateException("HTTP ${conn.responseCode}")
                 }
                 val resuming = existing > 0 && conn.responseCode == 206
                 val total = (if (resuming) existing else 0L) + conn.contentLengthLong
+                // Guard against runaway/mistaken downloads.
+                if (total > 350L * 1024L * 1024L) throw IllegalStateException("APK too large")
                 conn.inputStream.use { input ->
                     java.io.FileOutputStream(temp, resuming).use { output ->
                         val buffer = ByteArray(64 * 1024)

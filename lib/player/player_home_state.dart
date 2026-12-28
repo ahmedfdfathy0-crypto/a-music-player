@@ -112,9 +112,21 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     'bassFrequency': 105.0,
     'bassHarmonics': 0.0,
     'balance': 0.0,
+    'outputRate': 0,
+    'masterGainDb': 0.0,
+    'lookaheadLimiter': false,
+    'engineQuality': 1,
+    'engineInputRate': 0,
+    'engineOutputRate': 0,
+    'engineChannels': 0,
+    'engineEncoding': '',
+    'engineResampling': false,
+    'engineTaps': 0,
     'speed': 1.0,
     'lockPitch': true,
   };
+  bool _dspSending = false;
+  Map<String, dynamic>? _dspPending;
 
   AppSettings get _settings => widget.settings.value;
 
@@ -223,6 +235,8 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     _updatePoll?.cancel();
     _updateInterval?.cancel();
     _lyricsTimer?.cancel();
+    _dspPending = null;
+    _dspSending = false;
     _search.dispose();
     _desktopSearchFocus.dispose();
     _desktopSaveTimer?.cancel();
@@ -986,13 +1000,31 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
   Future<void> _setDsp(Map<String, dynamic> changes) async {
     final next = Map<String, dynamic>.from(_dsp)..addAll(changes);
     setState(() => _dsp = next);
+    // Slider drags fire constantly: coalesce to the latest value and send
+    // one channel call at a time instead of one per tick. A stale reply
+    // never overwrites a newer optimistic value.
+    _dspPending = next;
+    if (_dspSending) return;
+    _dspSending = true;
     try {
-      final values = await _dspChannel.invokeMapMethod<String, dynamic>(
-        'setDsp',
-        next,
-      );
-      if (mounted && values != null) setState(() => _dsp = values);
-    } catch (_) {}
+      while (_dspPending != null) {
+        final send = _dspPending!;
+        _dspPending = null;
+        final values = await _dspChannel.invokeMapMethod<String, dynamic>(
+          'setDsp',
+          send,
+        );
+        if (!mounted) return;
+        // Apply the authoritative native state when nothing newer is queued.
+        if (values != null && _dspPending == null) {
+          setState(() => _dsp = values);
+        }
+      }
+    } catch (_) {
+      _dspPending = null;
+    } finally {
+      _dspSending = false;
+    }
   }
 
   static const _eqBandFrequencies = <double>[31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
@@ -6588,7 +6620,8 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                       final active = t.id == '${_state['trackId'] ?? ''}';
                       final fav = _favorites.contains(t.id);
                       final rating = _ratingMap()[t.id] ?? 0;
-                      return GestureDetector(
+                      return _PressScale(
+                        child: GestureDetector(
                         onSecondaryTap: () => _showTrackActions(t),
                         child: ListTile(
                           onTap: () => _play(t),
@@ -6673,6 +6706,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                             ],
                           ),
                         ),
+                      ),
                       );
                     },
                   ),
@@ -8018,6 +8052,19 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     final bassFrequency = ((_dsp['bassFrequency'] as num?)?.toDouble() ?? 105).clamp(60.0, 180.0);
     final bassHarmonics = ((_dsp['bassHarmonics'] as num?)?.toDouble() ?? 0).clamp(0.0, 1.0);
     final balance = ((_dsp['balance'] as num?)?.toDouble() ?? 0).clamp(-1.0, 1.0);
+    final outputRate = ((_dsp['outputRate'] as num?)?.toInt() ??
+            (resample96k ? 2 : 0))
+        .clamp(0, 2);
+    final masterGainDb =
+        ((_dsp['masterGainDb'] as num?)?.toDouble() ?? 0).clamp(-12.0, 6.0);
+    final lookaheadLimiter = _dsp['lookaheadLimiter'] == true;
+    final engineQuality =
+        ((_dsp['engineQuality'] as num?)?.toInt() ?? 1).clamp(0, 2);
+    final engineInputRate = (_dsp['engineInputRate'] as num?)?.toInt() ?? 0;
+    final engineOutputRate = (_dsp['engineOutputRate'] as num?)?.toInt() ?? 0;
+    final engineChannels = (_dsp['engineChannels'] as num?)?.toInt() ?? 0;
+    final engineEncoding = '${_dsp['engineEncoding'] ?? ''}';
+    final engineTaps = (_dsp['engineTaps'] as num?)?.toInt() ?? 0;
     final nightMode = _dsp['nightMode'] == true;
     final skipSilence = _dsp['skipSilence'] == true;
     final crossfadeMs = ((_dsp['crossfadeMs'] as num?)?.toInt() ?? 0).clamp(0, 12000);
@@ -8502,16 +8549,78 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
         const SizedBox(height: 12),
         _card(
           children: [
-            _cardHeader(Icons.multitrack_audio_rounded, _t('AUDIO ENGINE'), '96 kHz · 7.1'),
+            _cardHeader(
+              Icons.multitrack_audio_rounded,
+              _t('AUDIO ENGINE'),
+              engineInputRate > 0
+                  ? '${(engineInputRate / 1000).toStringAsFixed(engineInputRate % 1000 == 0 ? 0 : 1)} kHz → ${(engineOutputRate / 1000).toStringAsFixed(engineOutputRate % 1000 == 0 ? 0 : 1)} kHz'
+                  : 'Native · 7.1',
+            ),
+            if (engineInputRate > 0)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text(
+                  '$engineChannels ch · $engineEncoding'
+                  '${engineTaps > 0 ? ' · $engineTaps-tap resampler' : ''}'
+                  '${upmix71 ? ' · 7.1 upmix' : ''}',
+                  style: TextStyle(color: accent, fontSize: 11, fontWeight: FontWeight.w600),
+                ),
+              ),
+            Text(
+              _t('OUTPUT RATE'),
+              style: const TextStyle(color: Colors.white, fontSize: 11, letterSpacing: 1.4, fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 8),
+            SegmentedButton<int>(
+              segments: [
+                ButtonSegment(value: 0, label: Text(_t('Native'))),
+                const ButtonSegment(value: 1, label: Text('48 kHz')),
+                const ButtonSegment(value: 2, label: Text('96 kHz')),
+              ],
+              selected: {outputRate},
+              style: SegmentedButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                selectedBackgroundColor: accent.withValues(alpha: .22),
+              ),
+              onSelectionChanged: (v) => _setDsp({
+                'outputRate': v.first,
+                'resample96k': v.first == 2,
+              }),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              _t('SoX-style polyphase resampling for high-rate output'),
+              style: const TextStyle(color: Colors.white, fontSize: 11, height: 1.4),
+            ),
+            _labeledSlider(
+              _t('Engine quality'),
+              [_t('Eco'), _t('Balanced'), _t('Studio')][engineQuality],
+              engineQuality.toDouble(),
+              0,
+              2,
+              (v) => _setDsp({'engineQuality': v.round()}),
+            ),
+            Text(
+              _t('Engine quality sets the resampler length: Eco is lightest on battery, Studio is the cleanest conversion.'),
+              style: const TextStyle(color: Colors.white, fontSize: 11, height: 1.4),
+            ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
-              title: Text(_t('96 kHz resampler')),
+              title: Text(_t('True-peak limiter')),
               subtitle: Text(
-                _t('SoX-style polyphase resampling for high-rate output'),
+                _t('Lookahead limiting catches peaks before they clip'),
                 style: const TextStyle(fontSize: 11, color: Colors.white),
               ),
-              value: resample96k,
-              onChanged: (v) => _setDsp({'resample96k': v}),
+              value: lookaheadLimiter,
+              onChanged: (v) => _setDsp({'lookaheadLimiter': v}),
+            ),
+            _labeledSlider(
+              _t('MASTER GAIN'),
+              '${masterGainDb >= 0 ? '+' : ''}${masterGainDb.toStringAsFixed(1)} dB',
+              masterGainDb,
+              -12,
+              6,
+              (v) => _setDsp({'masterGainDb': v, 'processed': true}),
             ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
@@ -8574,6 +8683,11 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
             'orbitDepth': 0.6,
             'orbitDirection': 1,
             'mode': 'airpods',
+            'outputRate': 0,
+            'resample96k': false,
+            'masterGainDb': 0.0,
+            'lookaheadLimiter': false,
+            'engineQuality': 1,
           }),
           icon: const Icon(Icons.restart_alt_rounded, size: 18),
           label: Text(_t('Reset sound settings')),

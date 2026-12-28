@@ -41,6 +41,10 @@ jobs:
           "name=$name" >> $env:GITHUB_OUTPUT
           "build=$build" >> $env:GITHUB_OUTPUT
 
+      - name: Release rules guard
+        shell: bash
+        run: bash scripts/check_release_rules.sh
+
       - name: Dependencies and analysis
         run: |
           flutter pub get

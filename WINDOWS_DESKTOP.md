@@ -25,7 +25,7 @@
 flutter pub get
 flutter analyze
 flutter test
-flutter build windows --release --dart-define=APP_VERSION=3.1.0 --dart-define=APP_BUILD=64
+flutter build windows --release --dart-define=APP_VERSION=3.3.0 --dart-define=APP_BUILD=67
 ```
 
 الناتج في `build\windows\x64\runner\Release\`.
