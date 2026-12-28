@@ -8896,6 +8896,21 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
   }
 
   static const _soundPresets = <String, Map<String, dynamic>>{
+    'Original': {
+      'processed': false,
+      'bass': 0.0,
+      'clarity': 0.0,
+      'spatial': false,
+      'eqEnabled': false,
+      'subBass': 0.0,
+      'crossfeed': 0.0,
+      'nightMode': false,
+      'denoise': 0.0,
+      'noiseGate': 0.0,
+      'karaoke': false,
+      'masterGainDb': 0.0,
+      'lookaheadLimiter': false,
+    },
     'Vocal': {'bass': .15, 'clarity': .85, 'spatial': false, 'orbitDepth': .4},
     'Bass + 8D': {
       'bass': .8,
@@ -8918,7 +8933,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
   void _applyPreset(String name) {
     final preset = _soundPresets[name];
     if (preset == null) return;
-    _setDsp({...preset, 'processed': true});
+    _setDsp({...preset, 'processed': preset['processed'] == true});
   }
 
   Widget _cardHeader(

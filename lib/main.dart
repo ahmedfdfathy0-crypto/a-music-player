@@ -269,9 +269,8 @@ class _Artwork extends StatelessWidget {
 /// own), so inner buttons and tiles keep handling every tap. Disabled
 /// whenever the system/user disables animations (battery saver profile).
 class _PressScale extends StatefulWidget {
-  const _PressScale({required this.child, this.scale = 0.96, super.key});
+  const _PressScale({required this.child});
   final Widget child;
-  final double scale;
 
   @override
   State<_PressScale> createState() => _PressScaleState();
@@ -293,7 +292,7 @@ class _PressScaleState extends State<_PressScale> {
       onTapUp: (_) => _set(false),
       onTapCancel: () => _set(false),
       child: AnimatedScale(
-        scale: animate && _pressed ? widget.scale : 1.0,
+        scale: animate && _pressed ? 0.96 : 1.0,
         duration: const Duration(milliseconds: 160),
         curve: Curves.easeOutBack,
         child: widget.child,
@@ -631,6 +630,7 @@ const _arabic = <String, String>{
   'Preserve pitch while changing speed': 'حافظ على النغمة عند تغيير السرعة',
   'Reset sound settings': 'إعادة ضبط الصوت',
   'Live DSP · A/B': 'معالجة مباشرة · A/B',
+  'Original': 'أصلي (نظيف)',
   'Vocal': 'غناء',
   'Bass + 8D': 'باس + 8D',
   'Live room': 'غرفة حية',
