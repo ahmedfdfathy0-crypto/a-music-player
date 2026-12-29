@@ -498,6 +498,8 @@ const _arabic = <String, String>{
   'Horizontal offset': 'الإزاحة الأفقية',
   'Vertical offset': 'الإزاحة الرأسية',
   'Animations': 'الحركات',
+  'More': 'المزيد',
+  'Quick actions': 'إجراءات سريعة',
   'Reduced': 'مخففة',
   'Full': 'كاملة',
   'Reduce motion for a lighter feel': 'تقليل الحركة لتجربة أخف',
