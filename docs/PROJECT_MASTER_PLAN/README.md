@@ -14,6 +14,11 @@ This directory is the permanent engineering reference for A Music's product road
 | [MUSIC_ISLAND_2.0.md](MUSIC_ISLAND_2.0.md) | Music Island 2.0 planned experience |
 | [LIBRARY_REDESIGN.md](LIBRARY_REDESIGN.md) | Library information architecture and performance plan |
 | [ONLINE_MUSIC_PLAN.md](ONLINE_MUSIC_PLAN.md) | Online search/lyrics/provider handling plan |
+| [ONLINE_MUSIC_ARCHITECTURE.md](ONLINE_MUSIC_ARCHITECTURE.md) | Phase 01 Online Music architecture/foundation (current) |
+| [ONLINE_MUSIC_PROVIDER_SPEC.md](ONLINE_MUSIC_PROVIDER_SPEC.md) | Provider contract/capabilities/error rules |
+| [ONLINE_MUSIC_DATA_MODELS.md](ONLINE_MUSIC_DATA_MODELS.md) | Online domain models and identity rules |
+| [ONLINE_MUSIC_PLAYBACK_INTEGRATION.md](ONLINE_MUSIC_PLAYBACK_INTEGRATION.md) | Safe integration with existing playback/MediaSession |
+| [ONLINE_MUSIC_ROADMAP.md](ONLINE_MUSIC_ROADMAP.md) | Phased Online Music roadmap and open decisions |
 | [THEMES_CUSTOMIZATION.md](THEMES_CUSTOMIZATION.md) | Theme/color/customization model |
 | [PERFORMANCE_QUALITY_PLAN.md](PERFORMANCE_QUALITY_PLAN.md) | Performance, stability, accessibility, low-end device criteria |
 | [GITHUB_RELEASE_STRATEGY.md](GITHUB_RELEASE_STRATEGY.md) | Future release process and artifact rules |
