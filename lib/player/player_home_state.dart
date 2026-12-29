@@ -3438,12 +3438,19 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                                 final size = min(constraints.maxWidth, constraints.maxHeight);
                                 return Align(
                                   alignment: AlignmentDirectional.centerStart,
-                                  child: _Artwork(albumId: first.albumId, size: size, art: _albumArt),
+                                  child: ClipRRect(
+                                    borderRadius: BorderRadius.circular(14),
+                                    child: SizedBox(
+                                      width: size,
+                                      height: size,
+                                      child: _Artwork(albumId: first.albumId, size: size, art: _albumArt),
+                                    ),
+                                  ),
                                 );
                               },
                             ),
                           ),
-                          const SizedBox(height: 4),
+                          const SizedBox(height: 6),
                           Text(
                             name,
                             maxLines: 1,
@@ -3454,7 +3461,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                             '${tracks.length} ${_t('tracks')}',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 10, color: Colors.white),
+                            style: const TextStyle(fontSize: 10, color: Colors.white70),
                           ),
                         ],
                       ),
@@ -3474,25 +3481,25 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                         t.albumId > 0 ? 'id:${t.albumId}' : 'name:${t.album}',
                     }.length;
                     return ListTile(
-                      dense: true,
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
                       leading: CircleAvatar(
-                        radius: 15,
+                        radius: 20,
                         backgroundColor: _settings.accent.withValues(alpha: .16),
                         child: Text(
                           name.substring(0, 1).toUpperCase(),
                           style: TextStyle(
-                            fontSize: 12,
+                            fontSize: 14,
                             color: _settings.accent,
                             fontWeight: FontWeight.w800,
                           ),
                         ),
                       ),
-                      title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
                       subtitle: Text(
                         '${entry.value.length} ${_t('tracks')} · $albumCount ${_t('Albums')}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 11),
+                        style: const TextStyle(fontSize: 11, color: Colors.white70),
                       ),
                       onTap: () {
                         Navigator.pop(sheet);
@@ -6680,6 +6687,11 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                       final active = t.id == '${_state['trackId'] ?? ''}';
                       final fav = _favorites.contains(t.id);
                       final rating = _ratingMap()[t.id] ?? 0;
+                      final artist = t.artist.trim().isEmpty ? _t('Unknown artist') : t.artist.trim();
+                      final album = t.album.trim();
+                      final subtitle = album.isEmpty || album.toLowerCase() == artist.toLowerCase()
+                          ? artist
+                          : '$artist • $album';
                       return _PressScale(
                         child: GestureDetector(
                         onSecondaryTap: () => _showTrackActions(t),
@@ -6687,14 +6699,23 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                           onTap: () => _play(t),
                           onLongPress: () => _showTrackActions(t),
                           shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
+                            borderRadius: BorderRadius.circular(14),
+                            side: active ? BorderSide(color: accent.withValues(alpha: .22)) : BorderSide.none,
                           ),
-                          tileColor: active ? accent.withValues(alpha: .12) : null,
-                          leading: _Artwork(
-                            albumId: t.albumId,
-                            size: 42,
-                            active: active,
-                            art: _albumArt,
+                          tileColor: active ? accent.withValues(alpha: .10) : Colors.white.withValues(alpha: .02),
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                          leading: ClipRRect(
+                            borderRadius: BorderRadius.circular(10),
+                            child: SizedBox(
+                              width: 46,
+                              height: 46,
+                              child: _Artwork(
+                                albumId: t.albumId,
+                                size: 46,
+                                active: active,
+                                art: _albumArt,
+                              ),
+                            ),
                           ),
                           title: Row(
                             children: [
@@ -6724,17 +6745,17 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Text(
-                                t.artist,
+                                subtitle,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(color: Colors.white, fontSize: 12),
+                                style: const TextStyle(color: Colors.white70, fontSize: 12),
                               ),
                               if (t.qualityLabel.isNotEmpty)
                                 Text(
                                   t.qualityLabel,
                                   maxLines: 1,
                                   style: TextStyle(
-                                    color: t.isHighQuality ? accent.withValues(alpha: .8) : Colors.white,
+                                    color: t.isHighQuality ? accent.withValues(alpha: .8) : Colors.white54,
                                     fontSize: 11,
                                     fontWeight: t.isHighQuality ? FontWeight.w700 : null,
                                   ),
