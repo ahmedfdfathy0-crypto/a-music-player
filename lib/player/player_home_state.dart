@@ -7041,9 +7041,6 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     void haptic() {
       if (_settings.touchHaptics) HapticFeedback.selectionClick();
     }
-    // Track last press time to prevent accidental double commands
-    DateTime? _lastPress;
-    static const Duration _pressCooldown = Duration(milliseconds: 800);
 
     return Container(
       decoration: mood == null
@@ -7319,29 +7316,13 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                           onPressed: () { haptic(); _control('toggleShuffle'); },
                           icon: Icon(Icons.shuffle_rounded, color: shuffleEnabled ? accent : Colors.white70),
                         ),
-                        Material(
-                          color: Colors.transparent,
-                          splashColor: accent.withValues(alpha: .12),
-                          highlightColor: accent.withValues(alpha: .06),
-                          hoverColor: accent.withValues(alpha: .04),
-                          focusColor: accent.withValues(alpha: .04),
-                          child: InkWell(
-                            borderRadius: BorderRadius.circular(8),
-                            onTap: () {
-                              if (_lastPress == null || DateTime.now().difference(_lastPress!).compareTo(_pressCooldown) > 0) {
-                                _lastPress = DateTime.now();
-                                haptic();
-                                _control('previous');
-                              }
-                            },
-                            child: Icon(
-                              Icons.skip_previous_rounded,
-                              color: Colors.white,
-                              size: 34,
-                            ),
-                          ),
+                        IconButton(
+                          tooltip: _t('Previous'),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () { haptic(); _control('previous'); },
+                          icon: const Icon(Icons.skip_previous_rounded),
+                          iconSize: 34,
                         ),
-                        const SizedBox(width: 12),
                         IconButton(
                           tooltip: _t('Back 10 seconds'),
                           visualDensity: VisualDensity.compact,
@@ -7352,58 +7333,22 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                         _GlowPlayButton(
                           accent: accent,
                           playing: playing,
-                          onPressed: () {
-                            if (_lastPress == null || DateTime.now().difference(_lastPress!).compareTo(_pressCooldown) > 0) {
-                              _lastPress = DateTime.now();
-                              haptic();
-                              _control('togglePlay');
-                            }
-                          }
+                          onPressed: () { haptic(); _control('togglePlay'); },
                           tr: _t,
                         ),
-                        Material(
-                          color: Colors.transparent,
-                          splashColor: accent.withValues(alpha: .12),
-                          highlightColor: accent.withValues(alpha: .06),
-                          hoverColor: accent.withValues(alpha: .04),
-                          focusColor: accent.withValues(alpha: .04),
-                          child: InkWell(
-                            borderRadius: BorderRadius.circular(8),
-                            onTap: () {
-                              if (_lastPress == null || DateTime.now().difference(_lastPress!).compareTo(_pressCooldown) > 0) {
-                                _lastPress = DateTime.now();
-                                haptic();
-                                _seekBy(10000);
-                              }
-                            },
-                            child: Icon(
-                              Icons.forward_10_rounded,
-                              color: Colors.white,
-                              size: 28,
-                            ),
-                          ),
+                        IconButton(
+                          tooltip: _t('Forward 10 seconds'),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => _seekBy(10000),
+                          icon: const Icon(Icons.forward_10_rounded),
+                          iconSize: 28,
                         ),
-                        Material(
-                          color: Colors.transparent,
-                          splashColor: accent.withValues(alpha: .12),
-                          highlightColor: accent.withValues(alpha: .06),
-                          hoverColor: accent.withValues(alpha: .04),
-                          focusColor: accent.withValues(alpha: .04),
-                          child: InkWell(
-                            borderRadius: BorderRadius.circular(8),
-                            onTap: () {
-                              if (_lastPress == null || DateTime.now().difference(_lastPress!).compareTo(_pressCooldown) > 0) {
-                                _lastPress = DateTime.now();
-                                haptic();
-                                _control('next');
-                              }
-                            },
-                            child: Icon(
-                              Icons.skip_next_rounded,
-                              color: Colors.white,
-                              size: 34,
-                            ),
-                          ),
+                        IconButton(
+                          tooltip: _t('Next'),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () { haptic(); _control('next'); },
+                          icon: const Icon(Icons.skip_next_rounded),
+                          iconSize: 34,
                         ),
                         IconButton(
                           tooltip: repeatMode == 1
