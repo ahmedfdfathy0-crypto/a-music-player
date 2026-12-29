@@ -619,6 +619,9 @@ class MainActivity : FlutterActivity() {
                     (args["autoDownloadUpdates"] as? Boolean)?.let {
                         editor.putBoolean("auto_download_updates", it)
                     }
+                    (args["autoInstallUpdates"] as? Boolean)?.let {
+                        editor.putBoolean("auto_install_updates", it)
+                    }
                     editor.apply()
                     result.success(settingsSnapshot(prefs))
                 }
@@ -1252,6 +1255,7 @@ class MainActivity : FlutterActivity() {
         "cueAlbums" to (prefs.getString("cue_albums", "[]") ?: "[]"),
         "skippedUpdate" to (prefs.getString("skipped_update", "") ?: ""),
         "autoDownloadUpdates" to prefs.getBoolean("auto_download_updates", false),
+        "autoInstallUpdates" to prefs.getBoolean("auto_install_updates", false),
         "performanceProfile" to prefs.getInt("performance_profile", 1).coerceIn(0, 2),
         "adaptivePerformance" to prefs.getBoolean("adaptive_performance", true),
         "ignoringBatteryOptimizations" to

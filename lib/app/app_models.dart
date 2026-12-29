@@ -291,7 +291,7 @@ class AppSettings {
     sortMode: (map['sortMode'] as num?)?.toInt() ?? 0,
     language: '${map['language'] ?? 'en'}' == 'ar' ? 'ar' : 'en',
     includeVideos: map['includeVideos'] == true,
-    fontScale: ((map['fontScale'] as num?)?.toDouble() ?? 1.0).clamp(0.85, 1.4),
+    fontScale: ((map['fontScale'] as num?)?.toDouble() ?? 1.0).clamp(0.8, 1.4),
     streams: '${map['streams'] ?? '[]'}',
     headsetAutoPlay: map['headsetAutoPlay'] != false,
     startOnBoot: map['startOnBoot'] == true,
