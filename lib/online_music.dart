@@ -6,6 +6,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'online/presentation/jamendo_search_screen.dart';
+
 const _player = MethodChannel('com.a.musicplayer/player');
 const _panel = Color(0xFF111111);
 const _panelHigh = Color(0xFF181818);
@@ -516,6 +518,17 @@ class _OnlineMusicScreenState extends State<OnlineMusicScreen> {
           style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
         ),
         actions: [
+          IconButton(
+            tooltip: _t('Online Music (Jamendo)'),
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => JamendoSearchScreen(tr: _t, accent: accent),
+                ),
+              );
+            },
+            icon: Icon(Icons.library_music_outlined, color: accent),
+          ),
           IconButton(
             tooltip: _t('Free music browser'),
             onPressed: () => _openBrowser(),

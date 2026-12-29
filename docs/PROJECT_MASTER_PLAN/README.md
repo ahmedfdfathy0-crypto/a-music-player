@@ -23,6 +23,7 @@ This directory is the permanent engineering reference for A Music's product road
 | [ONLINE_MUSIC_PROVIDER_DECISION.md](ONLINE_MUSIC_PROVIDER_DECISION.md) | Phase 02 recommendation/decision matrix (owner approval required) |
 | [ONLINE_MUSIC_PRODUCT_DECISIONS.md](ONLINE_MUSIC_PRODUCT_DECISIONS.md) | Phase 02 product decisions (screen/auth/streaming/scope) |
 | [ONLINE_MUSIC_PHASE02_REPORT.md](ONLINE_MUSIC_PHASE02_REPORT.md) | Phase 02 final research report |
+| [ONLINE_MUSIC_PHASE03_REPORT.md](ONLINE_MUSIC_PHASE03_REPORT.md) | Phase 03 Jamendo foundation implementation report |
 | [THEMES_CUSTOMIZATION.md](THEMES_CUSTOMIZATION.md) | Theme/color/customization model |
 | [PERFORMANCE_QUALITY_PLAN.md](PERFORMANCE_QUALITY_PLAN.md) | Performance, stability, accessibility, low-end device criteria |
 | [GITHUB_RELEASE_STRATEGY.md](GITHUB_RELEASE_STRATEGY.md) | Future release process and artifact rules |
