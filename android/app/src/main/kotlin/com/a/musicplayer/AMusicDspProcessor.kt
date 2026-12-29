@@ -1018,11 +1018,21 @@ class AMusicDspProcessor : BaseAudioProcessor() {
         return sum
     }
 
+    private fun eosPendingFrames(): Int {
+        val lookaheadPending = if (configuration.lookaheadLimiter) minOf(laDelay, laCount) else 0
+        val upmixPending = if (activeUpmix) maxOf(upmixRearDelay, upmixSideDelay) else 0
+        // Resampler has FIR history; flushing zeros can emit tail but may also add
+        // extra samples. Keep conservative: only flush when lookahead/upmix require it.
+        return maxOf(lookaheadPending, upmixPending)
+    }
+
     override fun onQueueEndOfStream() {
-        // Drain lookahead delay line: priming emitted `laDelay` zeros at start,
-        // so the last `min(laDelay, laCount)` real frames remain buffered.
+        // Drain internal delayed state at EOS.
+        // - Lookahead limiter: priming emitted `laDelay` zeros at start, so last
+        //   min(laDelay, laCount) real frames remain buffered.
+        // - Upmix: rear/side delay lines hold delayed samples that must be flushed.
         // Hook is onQueueEndOfStream() (BaseAudioProcessor.queueEndOfStream() is final in Media3 1.11.2).
-        val pending = if (configuration.lookaheadLimiter) minOf(laDelay, laCount) else 0
+        val pending = eosPendingFrames()
         if (pending <= 0) {
             eosDrainPending = false
             return
@@ -1032,24 +1042,39 @@ class AMusicDspProcessor : BaseAudioProcessor() {
             eosDrainPending = true
             return
         }
-        drainLookaheadTail(pending)
+        drainPendingTail(pending)
         eosDrainPending = false
     }
 
-    private fun drainLookaheadTail(pending: Int) {
+    private fun drainPendingTail(pending: Int) {
         val bytesPerSample = if (encoding == C.ENCODING_PCM_FLOAT) 4 else 2
-        val out = replaceOutputBuffer(pending * outputChannelCount * bytesPerSample)
+        // Upmix/resample may expand count; allocate generously.
+        val maxFrames = if (activeResample) {
+            // Worst case: each input frame can produce several output frames.
+            val ratio = if (resM > 0) (resL.toDouble() / resM.toDouble()) else 1.0
+            ((pending.toDouble() * ratio) + 16.0).toInt().coerceAtLeast(pending)
+        } else pending
+        val out = replaceOutputBuffer(maxFrames * outputChannelCount * bytesPerSample)
             .order(ByteOrder.LITTLE_ENDIAN)
         for (i in 0 until pending) {
-            // Push silence into the delay line to emit the next delayed real frame.
-            applyLookaheadLimiter(0f, 0f)
-            val l = frameResult[0]
-            val r = frameResult[1]
+            // Push silence through lookahead to emit delayed real frames (or silence after drain).
+            val l: Float
+            val r: Float
+            if (configuration.lookaheadLimiter) {
+                applyLookaheadLimiter(0f, 0f)
+                l = frameResult[0]
+                r = frameResult[1]
+            } else {
+                // No lookahead delay to drain; flush upmix/resampler tail with silence.
+                l = 0f
+                r = 0f
+            }
             if (activeResample) {
                 pushResampler(l, r)
                 for (j in 0 until resOutCount) writeFrame(out, resOutL[j], resOutR[j])
                 resOutCount = 0
             } else {
+                // writeFrame() applies upmix when active.
                 writeFrame(out, l, r)
             }
         }
@@ -1059,10 +1084,10 @@ class AMusicDspProcessor : BaseAudioProcessor() {
     override fun getOutput(): ByteBuffer {
         val out = super.getOutput()
         if (!out.hasRemaining() && eosDrainPending) {
-            val pending = if (configuration.lookaheadLimiter) minOf(laDelay, laCount) else 0
+            val pending = eosPendingFrames()
             eosDrainPending = false
             if (pending > 0) {
-                drainLookaheadTail(pending)
+                drainPendingTail(pending)
                 return super.getOutput()
             }
         }
