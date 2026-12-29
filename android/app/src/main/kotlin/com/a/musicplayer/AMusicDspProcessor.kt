@@ -274,6 +274,10 @@ class AMusicDspProcessor : BaseAudioProcessor() {
     /** Linear ReplayGain of the current track; 1 = untouched. */
     @Volatile var replayGainLinear = 1f
 
+    // EOS drain: when lookahead has pending tail but output buffer was still
+    // pending at onQueueEndOfStream(), defer drain until getOutput() is drained.
+    private var eosDrainPending = false
+
     fun spectrumSnapshot(): FloatArray = spectrum.copyOf()
 
     private fun feedSpectrum(l: Float, r: Float) {
@@ -507,20 +511,10 @@ class AMusicDspProcessor : BaseAudioProcessor() {
                 bassLowLeft += bassAlpha * (l - bassLowLeft)
                 if (channelCount == 2) bassLowRight += bassAlpha * (r - bassLowRight)
                 bassEnergy = (abs(bassLowLeft) + abs(bassLowRight)).coerceIn(0f, 1f)
-                masterNow += (masterTarget - masterNow) * masterSmooth
                 transitionNow += (transitionGain - transitionNow) * transitionSmooth
-                val gain = transitionNow * replayGainLinear * masterNow
-                l *= gain; r *= gain
-                if (config.lookaheadLimiter) applyLookaheadLimiter(l, r)
-                else {
-                    val peak = max(abs(l), abs(r))
-                    val targetGain = if (peak > 0.88f) 0.88f / peak else 1f
-                    val smoothing = if (targetGain < limiterGain) limiterAttack else limiterRelease
-                    limiterGain += smoothing * (targetGain - limiterGain)
-                    frameResult[0] = softClip(l * limiterGain)
-                    frameResult[1] = if (channelCount == 2) softClip(r * limiterGain) else frameResult[0]
-                }
-                feedSpectrum(frameResult[0], frameResult[1])
+                val preGain = transitionNow * replayGainLinear
+                l *= preGain; r *= preGain
+                applyPost(l, r, config)
                 writeFrame(output, frameResult[0], frameResult[1])
             }
             output.flip()
@@ -539,21 +533,28 @@ class AMusicDspProcessor : BaseAudioProcessor() {
                 leftIn = src.float
                 rightIn = if (channelCount == 2) src.float else leftIn
             }
-            var l = leftIn
-            var r = rightIn
-            if (effectsActive) {
-                processFrame(leftIn, rightIn, config)
-                val mix = advanceWetMix(config.processed)
-                l = leftIn + (frameResult[0] - leftIn) * mix
-                r = rightIn + (frameResult[1] - rightIn) * mix
-            }
-            // The crossfade tick updates every 100 ms; ramp per sample so
-            // the fade is smooth instead of a staircase.
+            // Apply replayGain/transition before protection so they cannot
+            // push the signal above the final limiter ceiling.
             transitionNow += (transitionGain - transitionNow) * transitionSmooth
-            val gain = transitionNow * replayGainLinear
-            if (gain != 1f) {
-                l *= gain
-                r *= gain
+            val preGain = transitionNow * replayGainLinear
+            var l = leftIn * preGain
+            var r = rightIn * preGain
+            if (effectsActive) {
+                processFrame(l, r, config)
+                val mix = advanceWetMix(config.processed)
+                l = l + (frameResult[0] - l) * mix
+                r = r + (frameResult[1] - r) * mix
+                applyPost(l, r, config)
+                l = frameResult[0]; r = frameResult[1]
+            } else {
+                // Creative DSP bypassed (or only resample/upmix/RG/transition active).
+                // Keep bass metering and apply post-fader (master+limiter) so
+                // RG/transition/master can never push past the limiter ceiling.
+                bassLowLeft += bassAlpha * (l - bassLowLeft)
+                if (channelCount == 2) bassLowRight += bassAlpha * (r - bassLowRight)
+                bassEnergy = (abs(bassLowLeft) + abs(bassLowRight)).coerceIn(0f, 1f)
+                applyPost(l, r, config)
+                l = frameResult[0]; r = frameResult[1]
             }
             if (activeResample) {
                 pushResampler(l, r)
@@ -819,25 +820,37 @@ class AMusicDspProcessor : BaseAudioProcessor() {
             else left *= (1f - amount).coerceIn(0f, 1f)
         }
 
-        // Master gain (smoothed), then the limiter.
-        if (masterNow != 1f) {
-            left *= masterNow
-            right *= masterNow
-        }
+        // Store pre-master DSP result; caller applies master+limiter once
+        // after any dry/wet mix so protection covers the final signal.
+        frameResult[0] = left
+        frameResult[1] = if (channelCount == 2) right else left
+    }
 
+    /**
+     * Post-fader stage: smoothed master gain, sample-peak limiter (instant or
+     * lookahead), and spectrum feed. Applied once per output frame on the final
+     * mixed signal so no gain stage (RG/transition/master/dry mix) can bypass it.
+     */
+    private fun applyPost(left: Float, right: Float, config: DspConfiguration) {
+        masterNow += (masterTarget - masterNow) * masterSmooth
+        var l = left
+        var r = right
+        if (masterNow != 1f) {
+            l *= masterNow
+            r *= masterNow
+        }
         if (config.lookaheadLimiter) {
-            applyLookaheadLimiter(left, right)
+            applyLookaheadLimiter(l, r)
         } else {
             // Stereo-linked peak reduction keeps the image centered; tanh
             // supplies a soft clip knee.
-            val peak = max(abs(left), abs(right))
+            val peak = max(abs(l), abs(r))
             val targetGain = if (peak > 0.88f) 0.88f / peak else 1f
             val smoothing = if (targetGain < limiterGain) limiterAttack else limiterRelease
             limiterGain += smoothing * (targetGain - limiterGain)
-            frameResult[0] = softClip(left * limiterGain)
-            frameResult[1] = if (channelCount == 2) softClip(right * limiterGain) else frameResult[0]
+            frameResult[0] = softClip(l * limiterGain)
+            frameResult[1] = if (channelCount == 2) softClip(r * limiterGain) else frameResult[0]
         }
-
         // The spectrum shows what actually leaves the chain (post-limiter).
         feedSpectrum(frameResult[0], frameResult[1])
     }
@@ -1005,6 +1018,57 @@ class AMusicDspProcessor : BaseAudioProcessor() {
         return sum
     }
 
+    override fun onQueueEndOfStream() {
+        // Drain lookahead delay line: priming emitted `laDelay` zeros at start,
+        // so the last `min(laDelay, laCount)` real frames remain buffered.
+        // Hook is onQueueEndOfStream() (BaseAudioProcessor.queueEndOfStream() is final in Media3 1.11.2).
+        val pending = if (configuration.lookaheadLimiter) minOf(laDelay, laCount) else 0
+        if (pending <= 0) {
+            eosDrainPending = false
+            return
+        }
+        if (hasPendingOutput()) {
+            // Do not replace unread output; drain after it is consumed.
+            eosDrainPending = true
+            return
+        }
+        drainLookaheadTail(pending)
+        eosDrainPending = false
+    }
+
+    private fun drainLookaheadTail(pending: Int) {
+        val bytesPerSample = if (encoding == C.ENCODING_PCM_FLOAT) 4 else 2
+        val out = replaceOutputBuffer(pending * outputChannelCount * bytesPerSample)
+            .order(ByteOrder.LITTLE_ENDIAN)
+        for (i in 0 until pending) {
+            // Push silence into the delay line to emit the next delayed real frame.
+            applyLookaheadLimiter(0f, 0f)
+            val l = frameResult[0]
+            val r = frameResult[1]
+            if (activeResample) {
+                pushResampler(l, r)
+                for (j in 0 until resOutCount) writeFrame(out, resOutL[j], resOutR[j])
+                resOutCount = 0
+            } else {
+                writeFrame(out, l, r)
+            }
+        }
+        out.flip()
+    }
+
+    override fun getOutput(): ByteBuffer {
+        val out = super.getOutput()
+        if (!out.hasRemaining() && eosDrainPending) {
+            val pending = if (configuration.lookaheadLimiter) minOf(laDelay, laCount) else 0
+            eosDrainPending = false
+            if (pending > 0) {
+                drainLookaheadTail(pending)
+                return super.getOutput()
+            }
+        }
+        return out
+    }
+
     override fun onFlush() {
         bassLowLeft = 0f
         bassLowRight = 0f
@@ -1060,6 +1124,11 @@ class AMusicDspProcessor : BaseAudioProcessor() {
         upmixSideWrite = 0
         lfeLow = 0f
         activeConfiguration = null
+        eosDrainPending = false
+    }
+
+    override fun onReset() {
+        onFlush()
     }
 
     private class PeakingEq {
