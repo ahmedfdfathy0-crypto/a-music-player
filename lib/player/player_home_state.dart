@@ -2740,6 +2740,10 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     if (choice == '__new__') {
       final name = await _askName(_t('New playlist'));
       if (name == null || !mounted) return;
+      if (list.any((p) => '${p['name']}'.toLowerCase().trim() == name.toLowerCase().trim())) {
+        _reportError(_t('A playlist with this name already exists.'));
+        return;
+      }
       choice = name;
       list.add({'name': name, 'ids': <String>[]});
     }
@@ -3053,6 +3057,92 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                             ),
                           ],
                         ),
+                      ),
+                      IconButton(
+                        tooltip: _t('Add songs'),
+                        onPressed: () async {
+                          final existing = Set<String>.from(ids);
+                          final picked = await showModalBottomSheet<List<String>>(
+                            context: context,
+                            isScrollControlled: true,
+                            backgroundColor: const Color(0xFF0B0B0D),
+                            shape: const RoundedRectangleBorder(
+                              borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+                            ),
+                            builder: (ctx) {
+                              var q = '';
+                              final selected = <String>{};
+                              return StatefulBuilder(builder: (ctx, setPick) {
+                                final filtered = _tracks.where((t) {
+                                  if (existing.contains(t.id)) return false;
+                                  if (q.trim().isEmpty) return true;
+                                  final nq = _normSearch(q);
+                                  return _normSearch(t.title).contains(nq) || _normSearch(t.artist).contains(nq);
+                                }).toList();
+                                return SizedBox(
+                                  height: MediaQuery.of(context).size.height * 0.78,
+                                  child: Column(children: [
+                                    Padding(
+                                      padding: const EdgeInsets.fromLTRB(18, 14, 8, 8),
+                                      child: Row(children: [
+                                        Expanded(child: Text(_t('Add songs'), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700))),
+                                        TextButton(
+                                          onPressed: selected.isEmpty ? null : () => Navigator.pop(ctx, selected.toList()),
+                                          child: Text('${_t('Add')} (${selected.length})'),
+                                        ),
+                                      ]),
+                                    ),
+                                    Padding(
+                                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                                      child: TextField(
+                                        onChanged: (v) => setPick(() => q = v),
+                                        decoration: InputDecoration(
+                                          prefixIcon: const Icon(Icons.search, size: 18),
+                                          hintText: _t('Search tracks, artists, albums'),
+                                          isDense: true,
+                                          filled: true,
+                                          fillColor: _panel,
+                                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                                        ),
+                                      ),
+                                    ),
+                                    Expanded(
+                                      child: filtered.isEmpty
+                                          ? Center(child: Text(_t('No matching tracks.'), style: const TextStyle(color: Colors.white70)))
+                                          : ListView.builder(
+                                              itemCount: filtered.length,
+                                              itemBuilder: (_, i) {
+                                                final t = filtered[i];
+                                                final sel = selected.contains(t.id);
+                                                return CheckboxListTile(
+                                                  value: sel,
+                                                  onChanged: (_) => setPick(() { if (sel) { selected.remove(t.id); } else { selected.add(t.id); } }),
+                                                  dense: true,
+                                                  secondary: _Artwork(albumId: t.albumId, size: 36, art: _albumArt),
+                                                  title: Text(t.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                                                  subtitle: Text(t.artist.trim().isEmpty ? _t('Unknown artist') : t.artist, maxLines: 1, overflow: TextOverflow.ellipsis),
+                                                );
+                                              },
+                                            ),
+                                    ),
+                                  ]),
+                                );
+                              });
+                            },
+                          );
+                          if (picked == null || picked.isEmpty || !mounted) return;
+                          final updated = _playlistList();
+                          final j = updated.indexWhere((p) => p['name'] == name);
+                          if (j < 0) return;
+                          final next = List<String>.from(updated[j]['ids'] as List);
+                          for (final id in picked) {
+                            if (!next.contains(id)) next.add(id);
+                          }
+                          updated[j] = {'name': name, 'ids': next};
+                          _savePlaylists(updated);
+                          setSheet(() {});
+                        },
+                        icon: const Icon(Icons.playlist_add_rounded, size: 20),
                       ),
                       IconButton(
                         tooltip: _t('Export M3U'),
