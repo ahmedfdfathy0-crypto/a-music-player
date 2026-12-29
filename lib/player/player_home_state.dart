@@ -2810,7 +2810,12 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                         onPressed: () async {
                           final name = await _askName(_t('New playlist'));
                           if (name == null || !mounted) return;
-                          final list = _playlistList()..add({'name': name, 'ids': <String>[]});
+                          final list = _playlistList();
+                          if (list.any((p) => '${p['name']}'.toLowerCase().trim() == name.toLowerCase().trim())) {
+                            _reportError(_t('A playlist with this name already exists.'));
+                            return;
+                          }
+                          list.add({'name': name, 'ids': <String>[]});
                           _savePlaylists(list);
                           setSheet(() {});
                         },
@@ -2832,37 +2837,65 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                           ),
                         ),
                       for (final playlist in playlists)
-                        ListTile(
-                          dense: true,
-                          leading: Icon(Icons.queue_music_rounded, color: _settings.accent),
-                          title: Text('${playlist['name']}'),
-                          subtitle: Text(
-                            '${(playlist['ids'] as List).length} ${_t('tracks')}',
-                            style: const TextStyle(fontSize: 11),
-                          ),
-                          onTap: () async {
-                            await _openPlaylistDetail('${playlist['name']}');
-                            if (mounted) setSheet(() {});
-                          },
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              IconButton(
-                                tooltip: _t('Play all'),
-                                icon: const Icon(Icons.play_arrow_rounded, size: 20),
-                                onPressed: () {
-                                  final tracks = _playlistTracks(playlist);
-                                  if (tracks.isEmpty) {
-                                    _reportError(_t('Playlist is empty or its tracks are gone.'));
-                                    return;
-                                  }
-                                  Navigator.pop(sheet);
-                                  _playTracks(tracks, 0);
-                                },
+                        Builder(builder: (_) {
+                          final tracks = _playlistTracks(playlist);
+                          final artId = tracks.isEmpty ? 0 : tracks.first.albumId;
+                          final count = (playlist['ids'] as List).length;
+                          return ListTile(
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                            leading: ClipRRect(
+                              borderRadius: BorderRadius.circular(10),
+                              child: SizedBox(
+                                width: 48,
+                                height: 48,
+                                child: artId > 0
+                                    ? _Artwork(albumId: artId, size: 48, art: _albumArt)
+                                    : Container(
+                                        color: _settings.accent.withValues(alpha: .14),
+                                        child: Icon(Icons.queue_music_rounded, color: _settings.accent),
+                                      ),
                               ),
-                              PopupMenuButton<String>(
-                                icon: const Icon(Icons.more_vert_rounded, size: 18),
-                                onSelected: (action) async {
+                            ),
+                            title: Text('${playlist['name']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+                            subtitle: Text(
+                              '$count ${_t('tracks')}',
+                              style: const TextStyle(fontSize: 11, color: Colors.white70),
+                            ),
+                            onTap: () async {
+                              await _openPlaylistDetail('${playlist['name']}');
+                              if (mounted) setSheet(() {});
+                            },
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                IconButton(
+                                  tooltip: _t('Play all'),
+                                  icon: const Icon(Icons.play_arrow_rounded, size: 20),
+                                  onPressed: () {
+                                    if (tracks.isEmpty) {
+                                      _reportError(_t('Playlist is empty or its tracks are gone.'));
+                                      return;
+                                    }
+                                    Navigator.pop(sheet);
+                                    _playTracks(tracks, 0);
+                                  },
+                                ),
+                                IconButton(
+                                  tooltip: _t('Shuffle'),
+                                  icon: const Icon(Icons.shuffle_rounded, size: 20),
+                                  onPressed: () {
+                                    if (tracks.isEmpty) {
+                                      _reportError(_t('Playlist is empty or its tracks are gone.'));
+                                      return;
+                                    }
+                                    final shuffled = List<Track>.from(tracks)..shuffle();
+                                    Navigator.pop(sheet);
+                                    _playTracks(shuffled, 0);
+                                  },
+                                ),
+                                PopupMenuButton<String>(
+                                  icon: const Icon(Icons.more_vert_rounded, size: 18),
+                                  onSelected: (action) async {
                                   final list = _playlistList();
                                   final i = list.indexWhere((p) => p['name'] == playlist['name']);
                                   if (i < 0) return;
@@ -2872,6 +2905,10 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                                       initial: '${playlist['name']}',
                                     );
                                     if (name == null || !mounted) return;
+                                    if (list.any((p) => p != list[i] && '${p['name']}'.toLowerCase().trim() == name.toLowerCase().trim())) {
+                                      _reportError(_t('A playlist with this name already exists.'));
+                                      return;
+                                    }
                                     list[i] = {'name': name, 'ids': list[i]['ids']};
                                   } else if (action == 'delete') {
                                     final ok = await _confirm(_t('Delete playlist?'));
@@ -2888,7 +2925,8 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                               ),
                             ],
                           ),
-                        ),
+                        );
+                        }),
                       const Divider(height: 18, color: Colors.white12),
                       Padding(
                         padding: const EdgeInsets.fromLTRB(18, 0, 8, 2),
@@ -2988,8 +3026,9 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
           final byId = {for (final t in _tracks) t.id: t};
           final playable = [for (final id in ids) if (byId[id] != null) byId[id]!];
           final missing = ids.length - playable.length;
+          final totalMs = playable.fold<int>(0, (s, t) => s + (t.durationMs > 0 ? t.durationMs : 0));
           return SizedBox(
-            height: MediaQuery.of(context).size.height * 0.7,
+            height: MediaQuery.of(context).size.height * 0.72,
             child: Column(
               children: [
                 Padding(
@@ -3002,14 +3041,15 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                           children: [
                             Text(
                               name,
-                              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                             ),
                             Text(
                               '${ids.length} ${_t('tracks')}'
+                              '${totalMs > 0 ? ' · ${_time(totalMs)}' : ''}'
                               '${missing > 0 ? ' · $missing ${_t('missing')}' : ''}',
-                              style: const TextStyle(fontSize: 11, color: Colors.white),
+                              style: const TextStyle(fontSize: 11, color: Colors.white70),
                             ),
                           ],
                         ),
@@ -3028,6 +3068,16 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                               },
                         icon: const Icon(Icons.ios_share_rounded, size: 18),
                       ),
+                      if (playable.isNotEmpty)
+                        IconButton(
+                          tooltip: _t('Shuffle'),
+                          onPressed: () {
+                            Navigator.pop(sheet);
+                            final shuffled = List<Track>.from(playable)..shuffle();
+                            _playTracks(shuffled, 0);
+                          },
+                          icon: const Icon(Icons.shuffle_rounded, size: 20),
+                        ),
                       if (playable.isNotEmpty)
                         TextButton.icon(
                           onPressed: () {

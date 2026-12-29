@@ -861,6 +861,7 @@ const _arabic = <String, String>{
   'Delete': 'حذف',
   'Add to playlist': 'إضافة إلى قائمة تشغيل',
   'New playlist': 'قائمة تشغيل جديدة',
+  'A playlist with this name already exists.': 'توجد قائمة تشغيل بهذا الاسم بالفعل.',
   'Already in playlist': 'موجودة بالفعل في',
   'Added to': 'أُضيفت إلى',
   'PLAYLISTS': 'قوائم التشغيل',
