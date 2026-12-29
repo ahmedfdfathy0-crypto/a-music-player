@@ -1,0 +1,140 @@
+name: DSP Verification
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dsp-tests:
+    name: Android DSP JVM tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.3'
+          channel: stable
+          cache: true
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Flutter dependencies
+        run: flutter pub get
+
+      - name: Recover Gradle wrapper (official, verified)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -x android/gradlew ] && [ -f android/gradle/wrapper/gradle-wrapper.jar ]; then
+            echo "Gradle wrapper already present."
+            exit 0
+          fi
+          TMP="$(mktemp -d)"
+          DIST_URL="https://services.gradle.org/distributions/gradle-9.5.0-all.zip"
+          DIST_SHA256="a3c4ba4aca8f0075688b9c5b18939fd28e8cb4357c227da5c1d9f38343791439"
+          echo "Downloading official Gradle distribution..."
+          curl -fsSL -o "$TMP/gradle-9.5.0-all.zip" "$DIST_URL"
+          echo "${DIST_SHA256}  $TMP/gradle-9.5.0-all.zip" | sha256sum -c -
+          unzip -q "$TMP/gradle-9.5.0-all.zip" -d "$TMP"
+          "$TMP/gradle-9.5.0/bin/gradle" -p android wrapper --gradle-version 9.5.0 --distribution-type all
+          chmod +x android/gradlew
+          test -f android/gradlew
+          test -f android/gradle/wrapper/gradle-wrapper.jar
+          echo "Gradle wrapper recovered (runtime only, not committed)."
+
+      - name: Run DspSmokeTest
+        shell: bash
+        working-directory: android
+        run: |
+          set -euo pipefail
+          chmod +x ./gradlew
+          ./gradlew :app:testDebugUnitTest --tests "com.a.musicplayer.audio.DspSmokeTest" --stacktrace
+
+      - name: Run DSP test suite
+        shell: bash
+        working-directory: android
+        run: |
+          set -euo pipefail
+          chmod +x ./gradlew
+          ./gradlew :app:testDebugUnitTest --tests "com.a.musicplayer.audio.*" --stacktrace
+
+      - name: Validate test execution and print counts
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          RESULTS_DIR="android/app/build/test-results/testDebugUnitTest"
+          if [ ! -d "$RESULTS_DIR" ]; then
+            echo "ERROR: JUnit results directory not found: $RESULTS_DIR"
+            exit 1
+          fi
+          python3 - <<'PY'
+          import glob, xml.etree.ElementTree as ET, sys
+          files = sorted(glob.glob('android/app/build/test-results/testDebugUnitTest/*.xml'))
+          if not files:
+              print('ERROR: No JUnit XML files found')
+              sys.exit(1)
+          tests = failures = errors = skipped = 0
+          for f in files:
+              try:
+                  root = ET.parse(f).getroot()
+              except Exception as e:
+                  print(f'ERROR: Failed to parse {f}: {e}')
+                  sys.exit(1)
+              suites = [root] if root.tag == 'testsuite' else root.findall('.//testsuite')
+              for s in suites:
+                  def attr(name):
+                      v = s.attrib.get(name)
+                      if v is None:
+                          print(f'ERROR: Missing attribute {name} in {f}')
+                          sys.exit(1)
+                      return int(v)
+                  tests += attr('tests')
+                  failures += attr('failures')
+                  errors += attr('errors')
+                  skipped += attr('skipped')
+          executed = tests - skipped
+          print(f'JUnit XML files: {len(files)}')
+          print(f'Total tests: {tests}')
+          print(f'Executed tests: {executed}')
+          print(f'Skipped tests: {skipped}')
+          print(f'Failures: {failures}')
+          print(f'Errors: {errors}')
+          if tests == 0:
+              print('ERROR: Zero tests discovered')
+              sys.exit(1)
+          if executed == 0:
+              print('ERROR: Zero tests executed (all skipped)')
+              sys.exit(1)
+          if failures > 0 or errors > 0:
+              print('ERROR: Test failures/errors present')
+              sys.exit(1)
+          print('RESULT: PASS')
+          PY
+
+      - name: Upload JUnit reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dsp-junit-results
+          path: |
+            android/app/build/test-results/testDebugUnitTest/
+            android/app/build/reports/tests/testDebugUnitTest/
+          if-no-files-found: warn
