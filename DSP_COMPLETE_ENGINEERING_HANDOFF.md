@@ -100,3 +100,10 @@ Latest successful run: **52582404438** (`3bfa80b`).
 ## K. Final engineering verdict
 - **Verdict:** **B. FUNCTIONALLY VERIFIED, DEVICE VALIDATION PENDING.**
 - **Why:** Real production defects were reproduced/fixed and protected by regressions; 81/81 CI tests pass for latest SHA. Remaining risk is mainly unverified device/listening behavior and incomplete standards-grade audio-quality measurement (true-peak/FR certification).
+
+## Phase 07 addendum (bounded, safe continuation)
+- **Baseline verified:** `dsp-verification` @ `d23d398` (CI 52584232144, 82/82 PASS) before Phase 07 additions.
+- **Added (tests-only, committed):** `DspStabilityAndPropertyTest` (3 tests) — 1s deterministic long-run resample+upmix finite/frame-bounded check, deterministic random-chunk invariant (fixed seed), reset-between-streams identical output.
+- **Local JVM harness:** 85/85 PASS.
+- **CI (Phase 07 code commit):** run 52603300494 for `bbc4ced` (see CI history / GitHub Actions) — verify artifact for final totals.
+- **Not verified:** Android physical device playback/routing/listening/thermal/battery/latency; standards-compliant true-peak (ITU-R BS.1770); full FR/aliasing certification.
