@@ -95,14 +95,23 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          RESULTS_DIR="android/app/build/test-results/testDebugUnitTest"
+          # Flutter android project sets root build dir to ../../build (repo-root/build).
+          RESULTS_DIR="build/app/test-results/testDebugUnitTest"
+          if [ ! -d "$RESULTS_DIR" ] && [ -d "android/app/build/test-results/testDebugUnitTest" ]; then
+            RESULTS_DIR="android/app/build/test-results/testDebugUnitTest"
+          fi
           if [ ! -d "$RESULTS_DIR" ]; then
-            echo "ERROR: JUnit results directory not found: $RESULTS_DIR"
+            echo "ERROR: JUnit results directory not found. Checked:"
+            echo "  - build/app/test-results/testDebugUnitTest"
+            echo "  - android/app/build/test-results/testDebugUnitTest"
             exit 1
           fi
+          export RESULTS_DIR
+          echo "Using RESULTS_DIR=$RESULTS_DIR"
           python3 - <<'PY'
-          import glob, xml.etree.ElementTree as ET, sys
-          files = sorted(glob.glob('android/app/build/test-results/testDebugUnitTest/*.xml'))
+          import glob, os, xml.etree.ElementTree as ET, sys
+          results_dir = os.environ.get('RESULTS_DIR', 'build/app/test-results/testDebugUnitTest')
+          files = sorted(glob.glob(os.path.join(results_dir, '*.xml')))
           if not files:
               print('ERROR: No JUnit XML files found')
               sys.exit(1)
@@ -150,6 +159,8 @@ jobs:
         with:
           name: dsp-junit-results
           path: |
+            build/app/test-results/testDebugUnitTest/
+            build/app/reports/tests/testDebugUnitTest/
             android/app/build/test-results/testDebugUnitTest/
             android/app/build/reports/tests/testDebugUnitTest/
           if-no-files-found: warn
