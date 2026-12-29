@@ -20,3 +20,11 @@
 ## نسخة الكمبيوتر (Windows)
 
 تعمل نفس واجهة Flutter على Windows بمحرك صوت libmpv (media_kit) عبر شيم قنوات في `lib/desktop/`، مع سلسلة فلاتر DSP لمعادل الصوت والباس و8D و96kHz و7.1. خطوات البناء والتشغيل والحالة الحالية في [WINDOWS_DESKTOP.md](WINDOWS_DESKTOP.md).
+
+## Project Master Plan
+
+The official engineering roadmap, UI/UX plan, release/ABI/CI strategy, and security policy are documented in:
+
+- [docs/PROJECT_MASTER_PLAN/README.md](docs/PROJECT_MASTER_PLAN/README.md)
+
+This master plan is documentation/reference only; it does not authorize release publication or DSP changes.

@@ -7217,7 +7217,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                         const SizedBox(width: 8),
                         IconButton(
                           tooltip: favorite ? _t('Remove favorite') : _t('Favorite'),
-                          onPressed: () => _toggleFavorite(current),
+                          onPressed: () { haptic(); _toggleFavorite(current); },
                           icon: Icon(
                             favorite ? Icons.favorite_rounded : Icons.favorite_border_rounded,
                             color: favorite ? accent : Colors.white,
@@ -7313,7 +7313,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                         IconButton(
                           tooltip: shuffleEnabled ? _t('Shuffle on') : _t('Shuffle off'),
                           visualDensity: VisualDensity.compact,
-                          onPressed: () => _control('toggleShuffle'),
+                          onPressed: () { haptic(); _control('toggleShuffle'); },
                           icon: Icon(Icons.shuffle_rounded, color: shuffleEnabled ? accent : Colors.white70),
                         ),
                         IconButton(
@@ -7357,7 +7357,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                                   ? _t('Repeat all')
                                   : _t('Repeat off'),
                           visualDensity: VisualDensity.compact,
-                          onPressed: () => _control('cycleRepeat'),
+                          onPressed: () { haptic(); _control('cycleRepeat'); },
                           icon: Icon(
                             repeatMode == 1 ? Icons.repeat_one_rounded : Icons.repeat_rounded,
                             color: repeatMode == 0 ? Colors.white70 : accent,

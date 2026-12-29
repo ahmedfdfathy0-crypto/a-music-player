@@ -1,0 +1,29 @@
+# Implementation Status
+
+## Legend
+NOT STARTED | IN PROGRESS | IMPLEMENTED | TESTING PENDING | VERIFIED | BLOCKED
+
+## Status Table
+| Phase / Feature | Status | Evidence (commit/SHA/run) | Outstanding work | Test status | Runtime verification |
+|---|---|---|---|---|---|
+| DSP engine (closed) | IMPLEMENTED (scope) | `bbc4ced` DSP CI run 52603300494 (85/85 PASS) | Physical device audio QA | CI PASS (historical) | PENDING |
+| Auto Install Update persistence | IMPLEMENTED (source) | `c9c2738` / `9685b8b` branch history | Device/runtime confirm | NOT EXECUTED | PENDING |
+| Advanced Search persistence | IMPLEMENTED (source) | `22b5503` | Device/runtime confirm | NOT EXECUTED | PENDING |
+| Sound settings restore hardening | IMPLEMENTED (source) | `22b5503` | Device/runtime confirm | NOT EXECUTED | PENDING |
+| Font size 80–140 + custom | IMPLEMENTED (source) | `fa2cd80` | Layout/runtime QA | NOT EXECUTED | PENDING |
+| Lyrics (matching hardening) | IN PROGRESS | `22b5503` / later | Provider decision, runtime proof | NOT EXECUTED | PENDING |
+| Now Playing improvements | IMPLEMENTED (source) | `15a9e15`, `e6c9188` | Device/RTL/font QA | NOT EXECUTED | PENDING |
+| Lock Screen 2.0 (in-app modes + settings) | IMPLEMENTED (source) | `9685b8b` | Device/MediaSession QA | NOT EXECUTED | PENDING |
+| Mini Player improvements | NOT STARTED | — | Design+impl | — | — |
+| Music Island 2.0 | NOT STARTED | — | Design+impl | — | — |
+| Library redesign | NOT STARTED | — | Design+impl | — | — |
+| Online Music improvements | NOT STARTED | — | Search/lyrics lifecycle | — | — |
+| Themes/customization full system | NOT STARTED | — | Model/UI/contrast | — | — |
+| Unified animation/interaction system | IN PROGRESS | `fa2cd80`, `9685b8b` | Global tokens/apply everywhere | NOT EXECUTED | PENDING |
+| Full UI/UX review | NOT STARTED | — | Audit after features | — | — |
+| Performance/stability verification | NOT STARTED | — | Device profiling | — | — |
+| Release pipeline (docs only) | IMPLEMENTED (docs) | this mission | Authorized implementation later | N/A | N/A |
+
+## Notes
+- "VERIFIED" requires actual execution evidence on the stated commit/build.
+- Historical CI is tied to its tested SHA, not automatically to later commits.
