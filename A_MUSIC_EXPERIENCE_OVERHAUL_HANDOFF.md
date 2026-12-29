@@ -128,3 +128,10 @@ Recommended minimal next authorized slice: (a) Advanced Search persistence (mode
 - `lib/player/player_home_state.dart` (includes pre-existing owner 2-line change; inseparable same-file overlap)
 - `lib/main.dart` (includes pre-existing owner 2 Arabic string changes; inseparable same-file overlap)
 - `A_MUSIC_EXPERIENCE_OVERHAUL_HANDOFF.md`
+
+## 24. Continuation (execution directive pass)
+- Baseline SHA: `dd0b3355b619b6f7fd8ee0545d7c7810804bcd1e`
+- Implemented (source): font custom max aligned to 140% + reset-to-default in dialog; added persisted `lockScreenControls` (default true) and `animationMode` (0 full/1 reduced/2 off) to model + Android snapshot/setSettings + Settings UI toggles.
+- Lock screen limitation (explicit): Android Media3 foreground playback notification/session controls lock-screen presentation; safe "true disable" is platform-limited. Preference is persisted and exposed honestly; no destructive notification/service breakage.
+- Not implemented in this pass: full Now Playing/Library/Music Island/Online/animated-theme redesigns, full lyrics removal/repair decision with runtime proof, automated Flutter tests execution (env blocked).
+- Verification: `git diff --check` PASS. Flutter/Gradle/runtime NOT EXECUTED (no SDK/toolchain).

@@ -9124,7 +9124,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               spacing: 6,
               runSpacing: 6,
               children: [
-                for (final v in const [0.8, 0.85, 0.9, 0.95, 1.0, 1.05, 1.1, 1.15, 1.2])
+                for (final v in const [0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4])
                   ChoiceChip(
                     label: Text('${(v * 100).round()}%', style: const TextStyle(fontSize: 11)),
                     selected: (_settings.fontScale - v).abs() < 0.01,
@@ -9140,7 +9140,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                   avatar: const Icon(Icons.tune_rounded, size: 14),
                   visualDensity: VisualDensity.compact,
                   onPressed: () async {
-                    var value = _settings.fontScale.clamp(0.8, 1.3);
+                    var value = _settings.fontScale.clamp(0.8, 1.4);
                     final picked = await showDialog<double>(
                       context: context,
                       builder: (ctx) => StatefulBuilder(
@@ -9154,12 +9154,17 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                               Slider(
                                 value: value,
                                 min: 0.8,
-                                max: 1.3,
-                                divisions: 10,
+                                max: 1.4,
+                                divisions: 12,
                                 label: '${(value * 100).round()}%',
                                 onChanged: (v) => setD(() => value = (v * 20).roundToDouble() / 20),
                               ),
-                              Text(_t('80% to 130%'), style: const TextStyle(fontSize: 11, color: Colors.white70)),
+                              Text('80% - 140%', style: const TextStyle(fontSize: 11, color: Colors.white70)),
+                              const SizedBox(height: 8),
+                              TextButton(
+                                onPressed: () => setD(() => value = 1.0),
+                                child: Text(_t('Reset to Default')),
+                              ),
                             ],
                           ),
                           actions: [
@@ -9170,7 +9175,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                       ),
                     );
                     if (picked != null) {
-                      _updateSettings(_settings.copyWith(fontScale: picked.clamp(0.8, 1.3)));
+                      _updateSettings(_settings.copyWith(fontScale: picked.clamp(0.8, 1.4)));
                     }
                   },
                 ),
@@ -9556,6 +9561,38 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               ),
               value: _settings.hapticBass,
               onChanged: (v) => _updateSettings(_settings.copyWith(hapticBass: v)),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(_t('Lock screen controls'), style: const TextStyle(fontSize: 13)),
+              subtitle: Text(
+                _t('Show supported playback controls through Android media notification and lock screen'),
+                style: const TextStyle(fontSize: 11, color: Colors.white),
+              ),
+              value: _settings.lockScreenControls,
+              onChanged: (v) => _updateSettings(_settings.copyWith(lockScreenControls: v)),
+            ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              title: Text(_t('Animations'), style: const TextStyle(fontSize: 13)),
+              subtitle: Text(
+                _t('Reduce motion for a lighter feel'),
+                style: const TextStyle(fontSize: 11, color: Colors.white),
+              ),
+              trailing: DropdownButton<int>(
+                value: _settings.animationMode.clamp(0, 2),
+                dropdownColor: _panelHigh,
+                underline: const SizedBox.shrink(),
+                items: [
+                  DropdownMenuItem(value: 0, child: Text(_t('Full'), style: const TextStyle(fontSize: 12))),
+                  DropdownMenuItem(value: 1, child: Text(_t('Reduced'), style: const TextStyle(fontSize: 12))),
+                  DropdownMenuItem(value: 2, child: Text(_t('Off'), style: const TextStyle(fontSize: 12))),
+                ],
+                onChanged: (v) {
+                  if (v != null) _updateSettings(_settings.copyWith(animationMode: v));
+                },
+              ),
             ),
             ListTile(
               contentPadding: EdgeInsets.zero,

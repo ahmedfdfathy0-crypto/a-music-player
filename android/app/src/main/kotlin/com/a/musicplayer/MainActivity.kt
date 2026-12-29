@@ -541,6 +541,12 @@ class MainActivity : FlutterActivity() {
                         editor.putBoolean("haptic_bass", it)
                         PlaybackService.instance?.setHapticBass(it)
                     }
+                    (args["lockScreenControls"] as? Boolean)?.let {
+                        editor.putBoolean("lock_screen_controls", it)
+                    }
+                    (args["animationMode"] as? Number)?.let {
+                        editor.putInt("animation_mode", it.toInt().coerceIn(0, 2))
+                    }
                     (args["performanceProfile"] as? Number)?.let {
                         editor.putInt("performance_profile", it.toInt().coerceIn(0, 2))
                     }
@@ -1249,6 +1255,8 @@ class MainActivity : FlutterActivity() {
         "headsetAutoPlay" to prefs.getBoolean("headset_auto_play", true),
         "startOnBoot" to prefs.getBoolean("start_on_boot", false),
         "hapticBass" to prefs.getBoolean("haptic_bass", false),
+        "lockScreenControls" to prefs.getBoolean("lock_screen_controls", true),
+        "animationMode" to prefs.getInt("animation_mode", 0).coerceIn(0, 2),
         "soundProfiles" to (prefs.getString("sound_profiles", "{}") ?: "{}"),
         "moodTheme" to prefs.getBoolean("mood_theme", false),
         "vizStyle" to prefs.getInt("viz_style", 0),

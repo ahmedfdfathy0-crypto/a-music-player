@@ -23,6 +23,8 @@ class AppSettings {
     this.headsetAutoPlay = true,
     this.startOnBoot = false,
     this.hapticBass = false,
+    this.lockScreenControls = true,
+    this.animationMode = 0,
     this.performanceProfile = 1,
     this.adaptivePerformance = true,
     this.ignoringBatteryOptimizations = false,
@@ -71,6 +73,10 @@ class AppSettings {
   final bool headsetAutoPlay;
   final bool startOnBoot;
   final bool hapticBass;
+  /// Show supported playback controls via Android media notification/lock screen.
+  final bool lockScreenControls;
+  /// 0 = full, 1 = reduced, 2 = off.
+  final int animationMode;
 
   /// 0 = battery saver, 1 = balanced, 2 = visual experience.
   final int performanceProfile;
@@ -216,6 +222,8 @@ class AppSettings {
     bool? headsetAutoPlay,
     bool? startOnBoot,
     bool? hapticBass,
+    bool? lockScreenControls,
+    int? animationMode,
     int? performanceProfile,
     bool? adaptivePerformance,
     bool? ignoringBatteryOptimizations,
@@ -263,6 +271,8 @@ class AppSettings {
     headsetAutoPlay: headsetAutoPlay ?? this.headsetAutoPlay,
     startOnBoot: startOnBoot ?? this.startOnBoot,
     hapticBass: hapticBass ?? this.hapticBass,
+    lockScreenControls: lockScreenControls ?? this.lockScreenControls,
+    animationMode: animationMode ?? this.animationMode,
     performanceProfile: performanceProfile ?? this.performanceProfile,
     adaptivePerformance: adaptivePerformance ?? this.adaptivePerformance,
     ignoringBatteryOptimizations:
@@ -313,6 +323,8 @@ class AppSettings {
     headsetAutoPlay: map['headsetAutoPlay'] != false,
     startOnBoot: map['startOnBoot'] == true,
     hapticBass: map['hapticBass'] == true,
+    lockScreenControls: map['lockScreenControls'] != false,
+    animationMode: ((map['animationMode'] as num?)?.toInt() ?? 0).clamp(0, 2),
     performanceProfile: ((map['performanceProfile'] as num?)?.toInt() ?? 1).clamp(0, 2).toInt(),
     adaptivePerformance: map['adaptivePerformance'] != false,
     ignoringBatteryOptimizations: map['ignoringBatteryOptimizations'] == true,
@@ -369,6 +381,8 @@ class AppSettings {
     'headsetAutoPlay': headsetAutoPlay,
     'startOnBoot': startOnBoot,
     'hapticBass': hapticBass,
+    'lockScreenControls': lockScreenControls,
+    'animationMode': animationMode,
     'performanceProfile': performanceProfile,
     'adaptivePerformance': adaptivePerformance,
     'soundProfiles': soundProfiles,
