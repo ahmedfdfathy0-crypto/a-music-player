@@ -128,4 +128,35 @@ class DspUpmixCorrectnessTest {
         assertEquals(0, stats.nanCount)
         assertEquals(0, stats.infCount)
     }
+
+    @Test
+    fun upmix_withResample48kTo96k_eos_drainsTail_noOverDrain() {
+        // Regression: upmix delay is in output-rate frames; drain must convert to input frames
+        // when resampler is active to avoid over-flushing.
+        val inSr = 48000
+        val outSr = 96000
+        val inCh = 2
+        val outCh = 8
+        val inputFrames = 480
+        val upmixRearDelayOutFrames = (outSr * 0.019).toInt().coerceAtLeast(1) // 1824 @96k
+        val expectedNominalOut = inputFrames * 2 // 960
+        val p = AMusicDspProcessor()
+        p.setConfiguration(DspConfiguration(processed = false, upmix71 = true, lookaheadLimiter = false, outputRate = 2))
+        p.replayGainLinear = 1f; p.transitionGain = 1f
+        val fmt = p.configure(AudioProcessor.AudioFormat(inSr, inCh, C.ENCODING_PCM_16BIT))
+        assertEquals(outSr, fmt.sampleRate)
+        assertEquals(outCh, fmt.channelCount)
+        val input = PcmFixtures.impulse(inputFrames, inCh)
+        val out = feedAndDrain(p, input, inCh, outCh)
+        val outFrames = out.remaining() / (2 * outCh)
+        val minExpected = expectedNominalOut + upmixRearDelayOutFrames
+        val maxExpected = minExpected + 256 // small tolerance for resampler phase
+        assertTrue("Expected >= $minExpected frames, got $outFrames", outFrames >= minExpected)
+        assertTrue("Over-drain suspected (too many frames): got $outFrames maxExpected=$maxExpected", outFrames <= maxExpected)
+        assertTrue("Processor should end", p.isEnded)
+        val stats = PcmMeasurements.stats(out, outCh, C.ENCODING_PCM_16BIT)
+        assertEquals(0, stats.nanCount)
+        assertEquals(0, stats.infCount)
+        assertTrue(stats.peakAbs > 0.001f)
+    }
 }

@@ -1019,11 +1019,16 @@ class AMusicDspProcessor : BaseAudioProcessor() {
     }
 
     private fun eosPendingFrames(): Int {
-        val lookaheadPending = if (configuration.lookaheadLimiter) minOf(laDelay, laCount) else 0
-        val upmixPending = if (activeUpmix) maxOf(upmixRearDelay, upmixSideDelay) else 0
-        // Resampler has FIR history; flushing zeros can emit tail but may also add
-        // extra samples. Keep conservative: only flush when lookahead/upmix require it.
-        return maxOf(lookaheadPending, upmixPending)
+        val lookaheadPending = if (configuration.lookaheadLimiter) minOf(laDelay, laCount) else 0 // input-rate frames
+        val upmixPendingOut = if (activeUpmix) maxOf(upmixRearDelay, upmixSideDelay) else 0 // output-rate frames
+        val upmixPendingIn = if (activeResample && upmixPendingOut > 0) {
+            // Convert output-rate delay frames to input-rate frames to feed through resampler.
+            kotlin.math.ceil(upmixPendingOut.toDouble() * resM.toDouble() / resL.toDouble()).toInt()
+        } else {
+            upmixPendingOut
+        }
+        // Lookahead is in input-rate domain; upmix converted to input frames when resampling.
+        return maxOf(lookaheadPending, upmixPendingIn)
     }
 
     override fun onQueueEndOfStream() {
