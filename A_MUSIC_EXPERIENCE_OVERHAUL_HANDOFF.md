@@ -135,3 +135,10 @@ Recommended minimal next authorized slice: (a) Advanced Search persistence (mode
 - Lock screen limitation (explicit): Android Media3 foreground playback notification/session controls lock-screen presentation; safe "true disable" is platform-limited. Preference is persisted and exposed honestly; no destructive notification/service breakage.
 - Not implemented in this pass: full Now Playing/Library/Music Island/Online/animated-theme redesigns, full lyrics removal/repair decision with runtime proof, automated Flutter tests execution (env blocked).
 - Verification: `git diff --check` PASS. Flutter/Gradle/runtime NOT EXECUTED (no SDK/toolchain).
+
+## 25. Now Playing redesign pass
+- Baseline SHA: `fa2cd8076961030653e2c01202e733658b7a496d`
+- Final SHA (this pass): see git log / report.
+- Implemented (source): redesigned `_nowPlayingView` in `lib/player/player_home_state.dart` with responsive artwork (`LayoutBuilder`, clamped 180-320), max-width constrained content, cleaner top bar (Lyrics/Queue visible + overflow menu for secondary actions), album metadata line, 2-line title support, improved spacing/typography, themed slider, grouped "Quick actions" card, animationMode-aware durations (full/reduced/off).
+- Preserved existing controls/actions: play/pause/prev/next/shuffle/repeat/seek ±10s, queue, lyrics, full-screen lyrics, lyrics-on-cover toggle, vinyl mode, random, car mode, island, assistant, cast, smart queue, sleep 15, EQ toggle, favorite, next-up line, spectrum, mix/sleep/AB panels, swipe next/prev.
+- Verification: `dart format --output=none` parse OK for touched Dart files; `git diff --check` PASS. Flutter analyze/test/runtime NOT EXECUTED (SDK unavailable).
