@@ -19,6 +19,10 @@ This directory is the permanent engineering reference for A Music's product road
 | [ONLINE_MUSIC_DATA_MODELS.md](ONLINE_MUSIC_DATA_MODELS.md) | Online domain models and identity rules |
 | [ONLINE_MUSIC_PLAYBACK_INTEGRATION.md](ONLINE_MUSIC_PLAYBACK_INTEGRATION.md) | Safe integration with existing playback/MediaSession |
 | [ONLINE_MUSIC_ROADMAP.md](ONLINE_MUSIC_ROADMAP.md) | Phased Online Music roadmap and open decisions |
+| [ONLINE_MUSIC_PROVIDER_RESEARCH.md](ONLINE_MUSIC_PROVIDER_RESEARCH.md) | Phase 02 provider research/evidence comparison |
+| [ONLINE_MUSIC_PROVIDER_DECISION.md](ONLINE_MUSIC_PROVIDER_DECISION.md) | Phase 02 recommendation/decision matrix (owner approval required) |
+| [ONLINE_MUSIC_PRODUCT_DECISIONS.md](ONLINE_MUSIC_PRODUCT_DECISIONS.md) | Phase 02 product decisions (screen/auth/streaming/scope) |
+| [ONLINE_MUSIC_PHASE02_REPORT.md](ONLINE_MUSIC_PHASE02_REPORT.md) | Phase 02 final research report |
 | [THEMES_CUSTOMIZATION.md](THEMES_CUSTOMIZATION.md) | Theme/color/customization model |
 | [PERFORMANCE_QUALITY_PLAN.md](PERFORMANCE_QUALITY_PLAN.md) | Performance, stability, accessibility, low-end device criteria |
 | [GITHUB_RELEASE_STRATEGY.md](GITHUB_RELEASE_STRATEGY.md) | Future release process and artifact rules |
