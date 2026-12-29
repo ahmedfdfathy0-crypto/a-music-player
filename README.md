@@ -17,10 +17,6 @@
 - **صفحة أونلاين للقرآن الكريم**: بحث القرّاء وتلاواتهم، كل تلاوات عبدالرحمن مسعد، القرآن كامل، مع التشغيل والتنزيل.
 - **متصفح داخلي (WebView)** للمنصات المجانية مثل أنغامي وSoundCloud وBandcamp وJamendo، مع شريط عنوان وأزرار تنقل وقائمة مواقع سريعة واستمرار الصوت في الخلفية قدر ما يسمح به الموقع.
 
-## نسخة الكمبيوتر (Windows)
-
-تعمل نفس واجهة Flutter على Windows بمحرك صوت libmpv (media_kit) عبر شيم قنوات في `lib/desktop/`، مع سلسلة فلاتر DSP لمعادل الصوت والباس و8D و96kHz و7.1. خطوات البناء والتشغيل والحالة الحالية في [WINDOWS_DESKTOP.md](WINDOWS_DESKTOP.md).
-
 ## Project Master Plan
 
 The official engineering roadmap, UI/UX plan, release/ABI/CI strategy, and security policy are documented in:
