@@ -22,6 +22,7 @@ This directory is the permanent engineering reference for A Music's product road
 | [RELEASE_DOCUMENTATION.md](RELEASE_DOCUMENTATION.md) | Release report template |
 | [RELEASE_HISTORY_POLICY.md](RELEASE_HISTORY_POLICY.md) | How historical releases are preserved and documented |
 | [SECURITY_SIGNING_POLICY.md](SECURITY_SIGNING_POLICY.md) | Signing/secrets/security requirements |
+| [GITHUB_WORKFLOW_POLICY.md](GITHUB_WORKFLOW_POLICY.md) | Permanent GitHub source-of-truth, backup, recovery, branch/integration workflow |
 | [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) | Permanent status tracker with evidence |
 
 ## How to Use
@@ -29,6 +30,7 @@ This directory is the permanent engineering reference for A Music's product road
 - **Implementing UI:** read [UI_UX_ROADMAP.md](UI_UX_ROADMAP.md), [ANIMATION_INTERACTION_SYSTEM.md](ANIMATION_INTERACTION_SYSTEM.md), [THEMES_CUSTOMIZATION.md](THEMES_CUSTOMIZATION.md).
 - **Preparing release (future, authorized only):** read [GITHUB_RELEASE_STRATEGY.md](GITHUB_RELEASE_STRATEGY.md), [ANDROID_ABI_DISTRIBUTION.md](ANDROID_ABI_DISTRIBUTION.md), [BUILD_CI_CD_PIPELINE.md](BUILD_CI_CD_PIPELINE.md), [RELEASE_DOCUMENTATION.md](RELEASE_DOCUMENTATION.md), [SECURITY_SIGNING_POLICY.md](SECURITY_SIGNING_POLICY.md).
 - **Updating progress:** update [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) with status, evidence, commit SHA, and verification level.
+- **Repo workflow/backup/recovery/integration:** read [GITHUB_WORKFLOW_POLICY.md](GITHUB_WORKFLOW_POLICY.md) before committing, pushing, merging, or recovering work.
 
 ## Update Rules
 - Record decisions as requirements (MUST), recommendations (SHOULD), or options (MAY).

@@ -23,6 +23,7 @@ NOT STARTED | IN PROGRESS | IMPLEMENTED | TESTING PENDING | VERIFIED | BLOCKED
 | Full UI/UX review | NOT STARTED | — | Audit after features | — | — |
 | Performance/stability verification | NOT STARTED | — | Device profiling | — | — |
 | Release pipeline (docs only) | IMPLEMENTED (docs) | this mission | Authorized implementation later | N/A | N/A |
+| GitHub workflow/source-of-truth/recovery policy | IMPLEMENTED (docs) | this mission (dsp-verification) | Follow policy on all future work; owner-authorized main integration only | N/A | N/A |
 
 ## Notes
 - "VERIFIED" requires actual execution evidence on the stated commit/build.
