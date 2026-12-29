@@ -2649,8 +2649,11 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
       _updateSettings(_settings.copyWith(playlists: jsonEncode(list)));
 
   List<Track> _playlistTracks(Map<String, dynamic> playlist) {
-    final ids = {for (final id in (playlist['ids'] as List)) '$id'};
-    return _tracks.where((t) => ids.contains(t.id)).toList();
+    final byId = {for (final t in _tracks) t.id: t};
+    return [
+      for (final id in (playlist['ids'] as List? ?? const []))
+        if (byId['$id'] != null) byId['$id']!,
+    ];
   }
 
   List<Map<String, dynamic>> _namedQueueList() {
