@@ -498,6 +498,8 @@ const _arabic = <String, String>{
   'Horizontal offset': 'الإزاحة الأفقية',
   'Vertical offset': 'الإزاحة الرأسية',
   'Animations': 'الحركات',
+  'Unknown track': 'مقطع غير معروف',
+  'Open Now Playing': 'فتح شاشة التشغيل الآن',
   'Subtle feedback for player controls': 'استجابة لمسية خفيفة لأزرار التشغيل',
   'Touch haptics': 'اهتزاز اللمس',
   'Appearance applies inside A Music. Android lock-screen controls depend on system MediaSession support.': 'المظهر يُطبَّق داخل A Music. عناصر شاشة القفل في أندرويد تعتمد على دعم MediaSession من النظام.',

@@ -14,7 +14,7 @@ NOT STARTED | IN PROGRESS | IMPLEMENTED | TESTING PENDING | VERIFIED | BLOCKED
 | Lyrics (matching hardening) | IN PROGRESS | `22b5503` / later | Provider decision, runtime proof | NOT EXECUTED | PENDING |
 | Now Playing improvements | IMPLEMENTED (source) | `15a9e15`, `e6c9188` | Device/RTL/font QA | NOT EXECUTED | PENDING |
 | Lock Screen 2.0 (in-app modes + settings) | IMPLEMENTED (source) | `9685b8b` | Device/MediaSession QA | NOT EXECUTED | PENDING |
-| Mini Player improvements | NOT STARTED | — | Design+impl | — | — |
+| Mini Player improvements | IMPLEMENTED (source) | this mission (dsp-verification) | Device/RTL/font QA | NOT EXECUTED | PENDING |
 | Music Island 2.0 | NOT STARTED | — | Design+impl | — | — |
 | Library redesign | NOT STARTED | — | Design+impl | — | — |
 | Online Music improvements | NOT STARTED | — | Search/lyrics lifecycle | — | — |

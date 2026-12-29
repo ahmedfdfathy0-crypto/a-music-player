@@ -10128,70 +10128,154 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     final rawDuration = (_state['durationMs'] as num?)?.toInt() ?? 0;
     final duration = rawDuration > 0 ? rawDuration : t.durationMs;
     final progress = duration > 0 ? (position / duration).clamp(0.0, 1.0) : 0.0;
-    return GestureDetector(
-      onVerticalDragEnd: (details) {
-        if ((details.primaryVelocity ?? 0) < -250) setState(() => _tab = 1);
-      },
-      child: InkWell(
-        onTap: () => setState(() => _tab = 1),
-      child: Container(
-        margin: const EdgeInsets.fromLTRB(12, 4, 12, 7),
-        decoration: BoxDecoration(
-          color: _panel,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: Colors.white10),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            LinearProgressIndicator(value: progress, minHeight: 2, color: accent, backgroundColor: Colors.white10),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-              child: Row(
-                children: [
-                  _Artwork(albumId: t.albumId, size: 38, active: true, art: _albumArt),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          t.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-                        ),
-                        Text(
-                          t.artist,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 11, color: Colors.white),
-                        ),
-                      ],
+    final animOff = _settings.animationMode == 2;
+    final animReduced = _settings.animationMode == 1;
+    final dur = animOff ? Duration.zero : Duration(milliseconds: animReduced ? 140 : 220);
+    final title = t.title.trim().isEmpty ? _t('Unknown track') : t.title;
+    final artist = t.artist.trim().isEmpty ? _t('Unknown artist') : t.artist;
+    void haptic() {
+      if (_settings.touchHaptics) HapticFeedback.selectionClick();
+    }
+
+    return Semantics(
+      button: true,
+      label: _t('Open Now Playing'),
+      child: GestureDetector(
+        onVerticalDragEnd: (details) {
+          if ((details.primaryVelocity ?? 0) < -250) {
+            haptic();
+            setState(() => _tab = 1);
+          }
+        },
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+          child: Material(
+            color: _panelHigh.withValues(alpha: .96),
+            borderRadius: BorderRadius.circular(18),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: () {
+                haptic();
+                setState(() => _tab = 1);
+              },
+              child: Container(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: Colors.white.withValues(alpha: .08)),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: .22),
+                      blurRadius: 14,
+                      offset: const Offset(0, 6),
                     ),
-                  ),
-                  IconButton(
-                    onPressed: () => _control('previous'),
-                    icon: const Icon(Icons.skip_previous_rounded, size: 22),
-                    visualDensity: VisualDensity.compact,
-                  ),
-                  IconButton(
-                    onPressed: () => _control('togglePlay'),
-                    icon: Icon(playing ? Icons.pause_rounded : Icons.play_arrow_rounded),
-                    visualDensity: VisualDensity.compact,
-                  ),
-                  IconButton(
-                    onPressed: () => _control('next'),
-                    icon: const Icon(Icons.skip_next_rounded, size: 22),
-                    visualDensity: VisualDensity.compact,
-                  ),
-                ],
+                  ],
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(10, 10, 10, 8),
+                      child: Row(
+                        children: [
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(12),
+                            child: SizedBox(
+                              width: 48,
+                              height: 48,
+                              child: _Artwork(albumId: t.albumId, size: 48, active: true, art: _albumArt),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                AnimatedSwitcher(
+                                  duration: dur,
+                                  child: Text(
+                                    title,
+                                    key: ValueKey('mt_${t.id}_$title'),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, height: 1.2),
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  artist,
+                                  key: ValueKey('ma_${t.id}_$artist'),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 12, color: Colors.white70, height: 1.2),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          IconButton(
+                            tooltip: _t('Previous'),
+                            onPressed: () { haptic(); _control('previous'); },
+                            icon: const Icon(Icons.skip_previous_rounded),
+                            iconSize: 24,
+                            visualDensity: VisualDensity.compact,
+                            constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+                          ),
+                          const SizedBox(width: 2),
+                          Semantics(
+                            button: true,
+                            label: playing ? _t('Pause') : _t('Play'),
+                            child: AnimatedContainer(
+                              duration: dur,
+                              width: 42,
+                              height: 42,
+                              decoration: BoxDecoration(
+                                color: accent.withValues(alpha: .18),
+                                shape: BoxShape.circle,
+                                border: Border.all(color: accent.withValues(alpha: .28)),
+                              ),
+                              child: IconButton(
+                                tooltip: playing ? _t('Pause') : _t('Play'),
+                                onPressed: () { haptic(); _control('togglePlay'); },
+                                icon: Icon(playing ? Icons.pause_rounded : Icons.play_arrow_rounded),
+                                iconSize: 24,
+                                color: accent,
+                                padding: EdgeInsets.zero,
+                                visualDensity: VisualDensity.compact,
+                                constraints: const BoxConstraints(minWidth: 42, minHeight: 42),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 2),
+                          IconButton(
+                            tooltip: _t('Next'),
+                            onPressed: () { haptic(); _control('next'); },
+                            icon: const Icon(Icons.skip_next_rounded),
+                            iconSize: 24,
+                            visualDensity: VisualDensity.compact,
+                            constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(999),
+                        child: LinearProgressIndicator(
+                          value: duration > 0 ? progress : null,
+                          minHeight: 3,
+                          color: accent,
+                          backgroundColor: Colors.white.withValues(alpha: .10),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
-          ],
+          ),
         ),
-      ),
       ),
     );
   }
