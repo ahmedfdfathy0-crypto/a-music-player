@@ -142,3 +142,9 @@ Recommended minimal next authorized slice: (a) Advanced Search persistence (mode
 - Implemented (source): redesigned `_nowPlayingView` in `lib/player/player_home_state.dart` with responsive artwork (`LayoutBuilder`, clamped 180-320), max-width constrained content, cleaner top bar (Lyrics/Queue visible + overflow menu for secondary actions), album metadata line, 2-line title support, improved spacing/typography, themed slider, grouped "Quick actions" card, animationMode-aware durations (full/reduced/off).
 - Preserved existing controls/actions: play/pause/prev/next/shuffle/repeat/seek ±10s, queue, lyrics, full-screen lyrics, lyrics-on-cover toggle, vinyl mode, random, car mode, island, assistant, cast, smart queue, sleep 15, EQ toggle, favorite, next-up line, spectrum, mix/sleep/AB panels, swipe next/prev.
 - Verification: `dart format --output=none` parse OK for touched Dart files; `git diff --check` PASS. Flutter analyze/test/runtime NOT EXECUTED (SDK unavailable).
+
+## 26. Lock Screen 2.0 pass (source)
+- Baseline: `e6c9188145ebbe9af8645d40b6b9c2945b3825bf`
+- Implemented: `lockScreenStyle` (0 A Music Original / 1 iOS Inspired) + `touchHaptics` persisted in model/Android/UI; settings section "Lock Screen Appearance" added; Now Playing applies style differences (artwork size/radius, metadata alignment/scale) and haptic feedback on main controls; animationMode already wired.
+- Android lock-screen reality: actual OS lock screen is controlled by Android/Media3 MediaSession notification. App cannot replace system lock screen. Existing MediaSession/PlaybackService integration preserved (metadata/actions/artwork path unchanged).
+- Not executed: runtime/device verification, screenshots, automated Flutter tests.

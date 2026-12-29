@@ -544,6 +544,12 @@ class MainActivity : FlutterActivity() {
                     (args["lockScreenControls"] as? Boolean)?.let {
                         editor.putBoolean("lock_screen_controls", it)
                     }
+                    (args["lockScreenStyle"] as? Number)?.let {
+                        editor.putInt("lock_screen_style", it.toInt().coerceIn(0, 1))
+                    }
+                    (args["touchHaptics"] as? Boolean)?.let {
+                        editor.putBoolean("touch_haptics", it)
+                    }
                     (args["animationMode"] as? Number)?.let {
                         editor.putInt("animation_mode", it.toInt().coerceIn(0, 2))
                     }
@@ -1256,6 +1262,8 @@ class MainActivity : FlutterActivity() {
         "startOnBoot" to prefs.getBoolean("start_on_boot", false),
         "hapticBass" to prefs.getBoolean("haptic_bass", false),
         "lockScreenControls" to prefs.getBoolean("lock_screen_controls", true),
+        "lockScreenStyle" to prefs.getInt("lock_screen_style", 0).coerceIn(0, 1),
+        "touchHaptics" to prefs.getBoolean("touch_haptics", true),
         "animationMode" to prefs.getInt("animation_mode", 0).coerceIn(0, 2),
         "soundProfiles" to (prefs.getString("sound_profiles", "{}") ?: "{}"),
         "moodTheme" to prefs.getBoolean("mood_theme", false),

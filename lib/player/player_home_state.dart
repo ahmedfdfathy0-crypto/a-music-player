@@ -7037,6 +7037,10 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     final animReduced = _settings.animationMode == 1;
     final scaleDur = animOff ? Duration.zero : Duration(milliseconds: animReduced ? 180 : 350);
     final artDur = animOff ? Duration.zero : Duration(milliseconds: animReduced ? 260 : 650);
+    final iosStyle = _settings.lockScreenStyle == 1;
+    void haptic() {
+      if (_settings.touchHaptics) HapticFeedback.selectionClick();
+    }
 
     return Container(
       decoration: mood == null
@@ -7050,7 +7054,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
             ),
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final artSize = (constraints.maxWidth * 0.72).clamp(180.0, 320.0);
+          final artSize = ((iosStyle ? constraints.maxWidth * 0.82 : constraints.maxWidth * 0.72)).clamp(180.0, iosStyle ? 360.0 : 320.0);
           final artwork = _Artwork(
             albumId: current.albumId,
             size: artSize,
@@ -7148,7 +7152,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                           width: artSize,
                           decoration: BoxDecoration(
                             color: _panel,
-                            borderRadius: BorderRadius.circular(_vinyl ? artSize / 2 : 28),
+                            borderRadius: BorderRadius.circular(_vinyl ? artSize / 2 : (iosStyle ? 34 : 28)),
                             border: Border.all(color: Colors.white10),
                             boxShadow: [
                               BoxShadow(
@@ -7180,19 +7184,21 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                       children: [
                         Expanded(
                           child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                            crossAxisAlignment: iosStyle ? CrossAxisAlignment.center : CrossAxisAlignment.start,
                             children: [
                               Text(
                                 current.title,
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800, height: 1.15),
+                                textAlign: iosStyle ? TextAlign.center : TextAlign.start,
+                                style: TextStyle(fontSize: iosStyle ? 26 : 24, fontWeight: FontWeight.w800, height: 1.15),
                               ),
                               const SizedBox(height: 6),
                               Text(
                                 current.artist.isNotEmpty ? current.artist : _t('Unknown artist'),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
+                                textAlign: iosStyle ? TextAlign.center : TextAlign.start,
                                 style: const TextStyle(color: Colors.white70, fontSize: 14, fontWeight: FontWeight.w500),
                               ),
                               if (current.album.isNotEmpty) ...[
@@ -7201,6 +7207,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                                   current.album,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
+                                  textAlign: iosStyle ? TextAlign.center : TextAlign.start,
                                   style: const TextStyle(color: Colors.white54, fontSize: 12),
                                 ),
                               ],
@@ -7312,7 +7319,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                         IconButton(
                           tooltip: _t('Previous'),
                           visualDensity: VisualDensity.compact,
-                          onPressed: () => _control('previous'),
+                          onPressed: () { haptic(); _control('previous'); }
                           icon: const Icon(Icons.skip_previous_rounded),
                           iconSize: 34,
                         ),
@@ -7326,7 +7333,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                         _GlowPlayButton(
                           accent: accent,
                           playing: playing,
-                          onPressed: () => _control('togglePlay'),
+                          onPressed: () { haptic(); _control('togglePlay'); }
                           tr: _t,
                         ),
                         IconButton(
@@ -7339,7 +7346,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                         IconButton(
                           tooltip: _t('Next'),
                           visualDensity: VisualDensity.compact,
-                          onPressed: () => _control('next'),
+                          onPressed: () { haptic(); _control('next'); }
                           icon: const Icon(Icons.skip_next_rounded),
                           iconSize: 34,
                         ),
@@ -9596,6 +9603,31 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               value: _settings.hapticBass,
               onChanged: (v) => _updateSettings(_settings.copyWith(hapticBass: v)),
             ),
+            Text(_t('LOCK SCREEN APPEARANCE'), style: const TextStyle(color: Colors.white, fontSize: 11, letterSpacing: 1.4, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                ChoiceChip(
+                  label: Text(_t('A Music Original')),
+                  selected: _settings.lockScreenStyle == 0,
+                  selectedColor: accent.withValues(alpha: .22),
+                  onSelected: (_) => _updateSettings(_settings.copyWith(lockScreenStyle: 0)),
+                ),
+                ChoiceChip(
+                  label: Text(_t('iOS Inspired')),
+                  selected: _settings.lockScreenStyle == 1,
+                  selectedColor: accent.withValues(alpha: .22),
+                  onSelected: (_) => _updateSettings(_settings.copyWith(lockScreenStyle: 1)),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              _t('Appearance applies inside A Music. Android lock-screen controls depend on system MediaSession support.'),
+              style: const TextStyle(fontSize: 11, color: Colors.white54),
+            ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: Text(_t('Lock screen controls'), style: const TextStyle(fontSize: 13)),
@@ -9605,6 +9637,13 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               ),
               value: _settings.lockScreenControls,
               onChanged: (v) => _updateSettings(_settings.copyWith(lockScreenControls: v)),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(_t('Touch haptics'), style: const TextStyle(fontSize: 13)),
+              subtitle: Text(_t('Subtle feedback for player controls'), style: const TextStyle(fontSize: 11, color: Colors.white)),
+              value: _settings.touchHaptics,
+              onChanged: (v) => _updateSettings(_settings.copyWith(touchHaptics: v)),
             ),
             ListTile(
               contentPadding: EdgeInsets.zero,

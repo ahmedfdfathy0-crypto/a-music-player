@@ -24,6 +24,8 @@ class AppSettings {
     this.startOnBoot = false,
     this.hapticBass = false,
     this.lockScreenControls = true,
+    this.lockScreenStyle = 0,
+    this.touchHaptics = true,
     this.animationMode = 0,
     this.performanceProfile = 1,
     this.adaptivePerformance = true,
@@ -75,6 +77,10 @@ class AppSettings {
   final bool hapticBass;
   /// Show supported playback controls via Android media notification/lock screen.
   final bool lockScreenControls;
+  /// 0 = A Music Original, 1 = iOS Inspired.
+  final int lockScreenStyle;
+  /// Touch feedback for player controls.
+  final bool touchHaptics;
   /// 0 = full, 1 = reduced, 2 = off.
   final int animationMode;
 
@@ -223,6 +229,8 @@ class AppSettings {
     bool? startOnBoot,
     bool? hapticBass,
     bool? lockScreenControls,
+    int? lockScreenStyle,
+    bool? touchHaptics,
     int? animationMode,
     int? performanceProfile,
     bool? adaptivePerformance,
@@ -272,6 +280,8 @@ class AppSettings {
     startOnBoot: startOnBoot ?? this.startOnBoot,
     hapticBass: hapticBass ?? this.hapticBass,
     lockScreenControls: lockScreenControls ?? this.lockScreenControls,
+    lockScreenStyle: lockScreenStyle ?? this.lockScreenStyle,
+    touchHaptics: touchHaptics ?? this.touchHaptics,
     animationMode: animationMode ?? this.animationMode,
     performanceProfile: performanceProfile ?? this.performanceProfile,
     adaptivePerformance: adaptivePerformance ?? this.adaptivePerformance,
@@ -324,6 +334,8 @@ class AppSettings {
     startOnBoot: map['startOnBoot'] == true,
     hapticBass: map['hapticBass'] == true,
     lockScreenControls: map['lockScreenControls'] != false,
+    lockScreenStyle: ((map['lockScreenStyle'] as num?)?.toInt() ?? 0).clamp(0, 1),
+    touchHaptics: map['touchHaptics'] != false,
     animationMode: ((map['animationMode'] as num?)?.toInt() ?? 0).clamp(0, 2),
     performanceProfile: ((map['performanceProfile'] as num?)?.toInt() ?? 1).clamp(0, 2).toInt(),
     adaptivePerformance: map['adaptivePerformance'] != false,
@@ -382,6 +394,8 @@ class AppSettings {
     'startOnBoot': startOnBoot,
     'hapticBass': hapticBass,
     'lockScreenControls': lockScreenControls,
+    'lockScreenStyle': lockScreenStyle,
+    'touchHaptics': touchHaptics,
     'animationMode': animationMode,
     'performanceProfile': performanceProfile,
     'adaptivePerformance': adaptivePerformance,
