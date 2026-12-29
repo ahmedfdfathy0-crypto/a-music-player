@@ -53,6 +53,10 @@ class AppSettings {
     this.libraryTools = true,
     this.cueAlbums = '[]',
     this.deviceLayout = 0,
+    this.advDuration = 0,
+    this.advFormat = '',
+    this.advBitrate = 0,
+    this.advYear = 0,
     this.favorites = const <String>{},
   });
 
@@ -152,6 +156,11 @@ class AppSettings {
   final String cueAlbums;
   /// Chosen screen layout: 0 auto by width, 1 phone, 2 tablet.
   final int deviceLayout;
+  // Advanced search filters (0/'' = any). Persisted.
+  final int advDuration;
+  final String advFormat;
+  final int advBitrate;
+  final int advYear;
   final Set<String> favorites;
 
   static const accents = <Color>[
@@ -237,6 +246,10 @@ class AppSettings {
     bool? libraryTools,
     String? cueAlbums,
     int? deviceLayout,
+    int? advDuration,
+    String? advFormat,
+    int? advBitrate,
+    int? advYear,
     Set<String>? favorites,
   }) => AppSettings(
     accentIndex: accentIndex ?? this.accentIndex,
@@ -281,6 +294,10 @@ class AppSettings {
     libraryTools: libraryTools ?? this.libraryTools,
     cueAlbums: cueAlbums ?? this.cueAlbums,
     deviceLayout: deviceLayout ?? this.deviceLayout,
+    advDuration: advDuration ?? this.advDuration,
+    advFormat: advFormat ?? this.advFormat,
+    advBitrate: advBitrate ?? this.advBitrate,
+    advYear: advYear ?? this.advYear,
     favorites: favorites ?? this.favorites,
   );
 
@@ -326,6 +343,15 @@ class AppSettings {
     libraryTools: map['libraryTools'] != false,
     cueAlbums: '${map['cueAlbums'] ?? '[]'}',
     deviceLayout: ((map['deviceLayout'] as num?)?.toInt() ?? 0).clamp(0, 2),
+    advDuration: ((map['advDuration'] as num?)?.toInt() ?? 0).clamp(0, 4),
+    advFormat: (() {
+      final v = '${map['advFormat'] ?? ''}'.trim();
+      if (v.isEmpty) return '';
+      // Allow known format labels; reject oversized/garbage values safely.
+      return v.length <= 16 ? v : '';
+    })(),
+    advBitrate: ((map['advBitrate'] as num?)?.toInt() ?? 0).clamp(0, 4),
+    advYear: ((map['advYear'] as num?)?.toInt() ?? 0).clamp(0, 5),
     favorites: ((map['favorites'] as List?) ?? const [])
         .map((e) => '$e')
         .toSet(),
@@ -370,6 +396,10 @@ class AppSettings {
     'libraryTools': libraryTools,
     'cueAlbums': cueAlbums,
     'deviceLayout': deviceLayout,
+    'advDuration': advDuration,
+    'advFormat': advFormat,
+    'advBitrate': advBitrate,
+    'advYear': advYear,
     'favorites': favorites.toList(),
   };
 }

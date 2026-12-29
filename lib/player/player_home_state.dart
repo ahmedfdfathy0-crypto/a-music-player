@@ -160,6 +160,11 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    final s = _settings;
+    _advDuration = s.advDuration;
+    _advFormat = s.advFormat;
+    _advBitrate = s.advBitrate;
+    _advYear = s.advYear;
     _loadLibrary();
     if (_isDesktop) _restoreDesktopLayout();
     _refreshState();
@@ -989,11 +994,15 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
   }
 
   Future<void> _refreshDsp() async {
+    // Don't overwrite optimistic/in-flight user changes.
+    if (_dspSending || _dspPending != null) return;
     try {
       final values = await _dspChannel.invokeMapMethod<String, dynamic>(
         'getDspState',
       );
-      if (mounted && values != null) setState(() => _dsp = values);
+      if (mounted && values != null && !_dspSending && _dspPending == null) {
+        setState(() => _dsp = values);
+      }
     } catch (_) {}
   }
 
@@ -2211,11 +2220,44 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
   // -- playlists, saved queues, browsing and recap -------------------------
 
   void _onSettingsChanged() {
+    _loadAdvFiltersFromSettings();
     final source = _settings.tagOverrides;
     if (source == _lastTagOverrideSource) return;
     _lastTagOverrideSource = source;
     if (!mounted || _rawTracks.isEmpty) return;
     setState(() => _tracks = _applyTagOverrides(_rawTracks));
+  }
+
+  void _loadAdvFiltersFromSettings() {
+    final s = _settings;
+    if (_advDuration == s.advDuration &&
+        _advFormat == s.advFormat &&
+        _advBitrate == s.advBitrate &&
+        _advYear == s.advYear) {
+      return;
+    }
+    if (!mounted) {
+      _advDuration = s.advDuration;
+      _advFormat = s.advFormat;
+      _advBitrate = s.advBitrate;
+      _advYear = s.advYear;
+      return;
+    }
+    setState(() {
+      _advDuration = s.advDuration;
+      _advFormat = s.advFormat;
+      _advBitrate = s.advBitrate;
+      _advYear = s.advYear;
+    });
+  }
+
+  void _saveAdvFilters() {
+    _updateSettings(_settings.copyWith(
+      advDuration: _advDuration,
+      advFormat: _advFormat,
+      advBitrate: _advBitrate,
+      advYear: _advYear,
+    ));
   }
 
   Map<String, Map<String, String>> _tagOverrideMap() {
@@ -4211,6 +4253,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
       _advBitrate = bitrate;
       _advYear = year;
     });
+    _saveAdvFilters();
   }
 
   static const _sortNames = ['Title', 'Artist', 'Album', 'Longest', 'Newest', 'Rating', 'Most played', 'Recent first'];
@@ -6602,6 +6645,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                               _advBitrate = 0;
                               _advYear = 0;
                             });
+                            _saveAdvFilters();
                           },
                           child: Text(_t('Clear filters')),
                         )
@@ -8606,9 +8650,9 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
             ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
-              title: Text(_t('True-peak limiter')),
+              title: Text(_t('Lookahead limiter')),
               subtitle: Text(
-                _t('Lookahead limiting catches peaks before they clip'),
+                _t('Lookahead sample-peak limiting catches peaks before they clip'),
                 style: const TextStyle(fontSize: 11, color: Colors.white),
               ),
               value: lookaheadLimiter,
@@ -9074,23 +9118,61 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               ],
             ),
             const SizedBox(height: 6),
-            Row(
+            Text(_t('TEXT SIZE'), style: const TextStyle(color: Colors.white, fontSize: 11, letterSpacing: 1.4, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
               children: [
-                Text(_t('TEXT SIZE'), style: const TextStyle(color: Colors.white, fontSize: 11, letterSpacing: 1.4, fontWeight: FontWeight.w700)),
-                const Spacer(),
-                SegmentedButton<double>(
-                  segments: const [
-                    ButtonSegment(value: .9, label: Text('90%')),
-                    ButtonSegment(value: 1.0, label: Text('100%')),
-                    ButtonSegment(value: 1.15, label: Text('115%')),
-                  ],
-                  selected: {(_settings.fontScale * 20).round() / 20},
-                  style: SegmentedButton.styleFrom(
+                for (final v in const [0.8, 0.85, 0.9, 0.95, 1.0, 1.05, 1.1, 1.15, 1.2])
+                  ChoiceChip(
+                    label: Text('${(v * 100).round()}%', style: const TextStyle(fontSize: 11)),
+                    selected: (_settings.fontScale - v).abs() < 0.01,
+                    selectedColor: accent.withValues(alpha: .22),
                     visualDensity: VisualDensity.compact,
-                    selectedBackgroundColor: accent.withValues(alpha: .22),
+                    onSelected: (_) => _updateSettings(_settings.copyWith(fontScale: v)),
                   ),
-                  onSelectionChanged: (v) =>
-                      _updateSettings(_settings.copyWith(fontScale: v.first)),
+                ActionChip(
+                  label: Text(
+                    '${_t('Custom')} ${( _settings.fontScale * 100).round()}%',
+                    style: const TextStyle(fontSize: 11),
+                  ),
+                  avatar: const Icon(Icons.tune_rounded, size: 14),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () async {
+                    var value = _settings.fontScale.clamp(0.8, 1.3);
+                    final picked = await showDialog<double>(
+                      context: context,
+                      builder: (ctx) => StatefulBuilder(
+                        builder: (ctx, setD) => AlertDialog(
+                          backgroundColor: _panel,
+                          title: Text(_t('Custom text size')),
+                          content: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text('${(value * 100).round()}%', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
+                              Slider(
+                                value: value,
+                                min: 0.8,
+                                max: 1.3,
+                                divisions: 10,
+                                label: '${(value * 100).round()}%',
+                                onChanged: (v) => setD(() => value = (v * 20).roundToDouble() / 20),
+                              ),
+                              Text(_t('80% to 130%'), style: const TextStyle(fontSize: 11, color: Colors.white70)),
+                            ],
+                          ),
+                          actions: [
+                            TextButton(onPressed: () => Navigator.pop(ctx), child: Text(_t('Cancel'))),
+                            FilledButton(onPressed: () => Navigator.pop(ctx, value), child: Text(_t('Apply'))),
+                          ],
+                        ),
+                      ),
+                    );
+                    if (picked != null) {
+                      _updateSettings(_settings.copyWith(fontScale: picked.clamp(0.8, 1.3)));
+                    }
+                  },
                 ),
               ],
             ),

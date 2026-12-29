@@ -392,7 +392,13 @@ class MainActivity : FlutterActivity() {
         MethodChannel(messenger, dspChannelName).setMethodCallHandler { call, result ->
             val service = PlaybackService.instance
             when (call.method) {
-                "getDspState" -> result.success(service?.dspState() ?: defaultDspState())
+                "getDspState" -> {
+                    if (service == null) {
+                        result.error("PLAYER_NOT_READY", "Audio service is starting.", null)
+                    } else {
+                        result.success(service.dspState())
+                    }
+                }
                 "setDsp" -> {
                     if (service == null) {
                         result.error("PLAYER_NOT_READY", "Audio service is starting.", null)
@@ -585,6 +591,18 @@ class MainActivity : FlutterActivity() {
                     }
                     (args["deviceLayout"] as? Number)?.let {
                         editor.putInt("device_layout", it.toInt().coerceIn(0, 2))
+                    }
+                    (args["advDuration"] as? Number)?.let {
+                        editor.putInt("adv_duration", it.toInt().coerceIn(0, 4))
+                    }
+                    (args["advFormat"] as? String)?.let {
+                        editor.putString("adv_format", it.take(16))
+                    }
+                    (args["advBitrate"] as? Number)?.let {
+                        editor.putInt("adv_bitrate", it.toInt().coerceIn(0, 4))
+                    }
+                    (args["advYear"] as? Number)?.let {
+                        editor.putInt("adv_year", it.toInt().coerceIn(0, 4))
                     }
                     (args["playlists"] as? String)?.let {
                         editor.putString("playlists", it)
@@ -1244,6 +1262,10 @@ class MainActivity : FlutterActivity() {
         "outputDspMemory" to (prefs.getString("output_dsp_memory", "{}") ?: "{}"),
         "ratings" to (prefs.getString("ratings", "{}") ?: "{}"),
         "deviceLayout" to prefs.getInt("device_layout", 0),
+        "advDuration" to prefs.getInt("adv_duration", 0).coerceIn(0, 4),
+        "advFormat" to (prefs.getString("adv_format", "") ?: "").take(16),
+        "advBitrate" to prefs.getInt("adv_bitrate", 0).coerceIn(0, 4),
+        "advYear" to prefs.getInt("adv_year", 0).coerceIn(0, 4),
         "playlists" to (prefs.getString("playlists", "[]") ?: "[]"),
         "namedQueues" to (prefs.getString("named_queues", "[]") ?: "[]"),
         "audiobookMode" to prefs.getBoolean("audiobook_mode", false),
@@ -1701,18 +1723,21 @@ class MainActivity : FlutterActivity() {
 
     /** Picks the row whose title/artist/duration best match the local track. */
     private fun bestMatch(rows: JSONArray, title: String, artist: String, durationMs: Long): JSONObject? {
-        val t = title.lowercase()
-        val a = artist.lowercase()
+        val t = title.lowercase().trim()
+        val a = artist.lowercase().trim()
         var best: JSONObject? = null
         var bestScore = Double.MAX_VALUE
         for (i in 0 until rows.length()) {
             val row = rows.getJSONObject(i)
             if (lyricsFrom(row) == null) continue
-            val name = row.optString("trackName").lowercase()
-            val rowArtist = row.optString("artistName").lowercase()
+            val name = row.optString("trackName").lowercase().trim()
+            val rowArtist = row.optString("artistName").lowercase().trim()
             var score = 0.0
-            if (!name.contains(t) && !t.contains(name)) score += 4
-            if (a.isNotBlank() && !rowArtist.contains(a) && !a.contains(rowArtist)) score += 2
+            val titleMatch = name == t || name.contains(t) || t.contains(name)
+            if (!titleMatch) score += 4
+            val artistKnown = a.isNotBlank() && rowArtist.isNotBlank()
+            val artistMatch = !artistKnown || rowArtist == a || rowArtist.contains(a) || a.contains(rowArtist)
+            if (artistKnown && !artistMatch) score += 2
             val rowDuration = (row.optDouble("duration", 0.0) * 1000).toLong()
             if (durationMs > 0 && rowDuration > 0) {
                 score += kotlin.math.abs(rowDuration - durationMs) / 10_000.0
@@ -1722,7 +1747,9 @@ class MainActivity : FlutterActivity() {
                 best = row
             }
         }
-        return best
+        // Reject clearly wrong matches (e.g. title mismatch with no strong evidence).
+        if (best == null) return null
+        return if (bestScore < 4.0) best else null
     }
 
     private fun lyricsFrom(json: JSONObject): String? {
@@ -1838,6 +1865,7 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun fromLyricsOvh(title: String, artist: String): String? {
+        if (title.isBlank() || artist.isBlank()) return null
         return try {
             val url = "https://api.lyrics.ovh/v1/" +
                 java.net.URLEncoder.encode(artist, "UTF-8") + "/" +
