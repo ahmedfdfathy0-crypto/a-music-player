@@ -16,7 +16,7 @@ NOT STARTED | IN PROGRESS | IMPLEMENTED | TESTING PENDING | VERIFIED | BLOCKED
 | Lock Screen 2.0 (in-app modes + settings) | IMPLEMENTED (source) | `9685b8b` | Device/MediaSession QA | NOT EXECUTED | PENDING |
 | Mini Player improvements | IMPLEMENTED (source), STATIC CHECKED | `d0e2fba` + this mission | Device/RTL/font QA; Flutter analyze/widget tests in SDK env | NOT EXECUTED (Flutter SDK unavailable) | PENDING |
 | Music Island 2.0 | IMPLEMENTED (source) | this mission (dsp-verification) | Device/RTL/gesture QA | NOT EXECUTED | PENDING |
-| Library redesign | NOT STARTED | — | Design+impl | — | — |
+| Library redesign | IMPLEMENTED (source), STATIC CHECKED | this mission (dsp-verification) | Localized empty states, Arabic-aware search normalization (diacritics/alef/yaa/taa marbuta/whitespace fold), clearer empty-state UI/actions; existing songs/albums/artists/playlists/favorites/recent/browse/sort/playback integration preserved. Device/RTL/large-library QA pending. | STATIC: dart format parse + git diff --check PASS; Flutter analyze/widget tests NOT EXECUTED (Flutter SDK unavailable) | PENDING |
 | Online Music improvements | NOT STARTED | — | Search/lyrics lifecycle | — | — |
 | Themes/customization full system | NOT STARTED | — | Model/UI/contrast | — | — |
 | Unified animation/interaction system | IN PROGRESS | `fa2cd80`, `9685b8b` | Global tokens/apply everywhere | NOT EXECUTED | PENDING |

@@ -4092,17 +4092,30 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     return true;
   }
 
+  String _normSearch(String input) {
+    var x = input.toLowerCase().trim();
+    x = x.replaceAll(RegExp(r'\s+'), ' ');
+    // Safe Arabic fold for search matching.
+    x = x
+        .replaceAll(RegExp('[\u064B-\u065F\u0670\u0640]'), '')
+        .replaceAll(RegExp('[إأآٱ]'), 'ا')
+        .replaceAll('ى', 'ي')
+        .replaceAll('ة', 'ه');
+    return x;
+  }
+
   List<Track> get _visible {
-    final q = _search.text.trim().toLowerCase();
+    final q = _normSearch(_search.text);
     final list = _tracks.where((t) {
       if (_filter == 1 && !_favorites.contains(t.id)) return false;
       if (_filter == 2 && !_recentIds.contains(t.id)) return false;
       if (_filter == 3 && (_playCounts[t.id] ?? 0) == 0) return false;
       if (!_matchesAdvanced(t)) return false;
       if (q.isEmpty) return true;
-      return t.title.toLowerCase().contains(q) ||
-          t.artist.toLowerCase().contains(q) ||
-          t.album.toLowerCase().contains(q);
+      final title = _normSearch(t.title);
+      final artist = _normSearch(t.artist);
+      final album = _normSearch(t.album);
+      return title.contains(q) || artist.contains(q) || album.contains(q);
     }).toList();
     if (_filter == 2) {
       final order = {for (var i = 0; i < _recent.length; i++) '${_recent[i]['id']}': i};
@@ -6621,22 +6634,23 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               : list.isEmpty
               ? _empty(
                   _tracks.isEmpty
-                      ? 'No music found on this device. Add audio files and refresh.'
+                      ? _t('No music found on this device. Add audio files and refresh.')
                       : _filter == 1
-                      ? 'No favorites yet. Tap the heart on a track.'
+                      ? _t('No favorites yet. Tap the heart on a track.')
                       : _filter == 2
-                      ? 'Nothing played yet.'
+                      ? _t('Nothing played yet.')
                       : _filter == 3
-                      ? 'No play counts yet.'
-                      : 'No matching tracks.',
-                  Icons.music_off_outlined,
+                      ? _t('No play counts yet.')
+                      : _t('No matching tracks.'),
+                  _tracks.isEmpty ? Icons.library_music_outlined : Icons.music_off_outlined,
                   action: _tracks.isEmpty
-                      ? TextButton(
+                      ? FilledButton.icon(
                           onPressed: () => _loadLibrary(force: true),
-                          child: Text(_t('Rescan library')),
+                          icon: const Icon(Icons.refresh_rounded, size: 18),
+                          label: Text(_t('Rescan library')),
                         )
                       : (_search.text.isNotEmpty || _filter != 0 || _advActive > 0)
-                      ? TextButton(
+                      ? TextButton.icon(
                           onPressed: () {
                             _search.clear();
                             setState(() {
@@ -6648,7 +6662,8 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                             });
                             _saveAdvFilters();
                           },
-                          child: Text(_t('Clear filters')),
+                          icon: const Icon(Icons.filter_alt_off_rounded, size: 18),
+                          label: Text(_t('Clear filters')),
                         )
                       : null,
                 )
@@ -10482,15 +10497,24 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 46, color: Colors.white),
-          const SizedBox(height: 15),
+          Container(
+            width: 72,
+            height: 72,
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: .06),
+              shape: BoxShape.circle,
+              border: Border.all(color: Colors.white.withValues(alpha: .08)),
+            ),
+            child: Icon(icon, size: 34, color: Colors.white70),
+          ),
+          const SizedBox(height: 16),
           Text(
             message,
             textAlign: TextAlign.center,
-            style: const TextStyle(color: Colors.white, height: 1.45),
+            style: const TextStyle(color: Colors.white70, height: 1.5, fontSize: 14),
           ),
           if (action != null) ...[
-            const SizedBox(height: 14),
+            const SizedBox(height: 16),
             action,
           ],
         ],
