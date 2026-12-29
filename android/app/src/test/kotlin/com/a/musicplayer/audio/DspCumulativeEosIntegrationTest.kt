@@ -92,4 +92,15 @@ class DspCumulativeEosIntegrationTest {
         assertEquals(0, r.nan); assertEquals(0, r.inf)
         assertTrue(r.peak > 0.001f)
     }
+
+    @Test
+    fun lookaheadResampleUpmix_96kTo48k_finalImpulse_preserved() {
+        val inFrames = 960
+        val cfg = DspConfiguration(processed = false, lookaheadLimiter = true, outputRate = 1, upmix71 = true)
+        val r = run(cfg, 96000, 2, PcmFixtures.impulseAt(inFrames, 2, inFrames - 1, 0.9f))
+        // 96k->48k nominal 480 plus lookahead/upmix delays in output domain.
+        assertTrue("frames ${r.frames}", r.frames >= 480)
+        assertTrue("final impulse lost peak=${r.peak}", r.peak > 0.01f)
+        assertEquals(0, r.nan); assertEquals(0, r.inf)
+    }
 }
