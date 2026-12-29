@@ -1,7 +1,7 @@
 # A Music — Experience Overhaul Handoff (Bounded Session)
 
 ## 1. Executive summary
-Bounded, evidence-based session. The repository was audited for the owner-reported issues. One confirmed P1 persistence defect was fixed in authorized scope (Android settings snapshot/save missing `autoInstallUpdates`). One small authorized model adjustment was made (`fontScale` min clamp 0.85 -> 0.80). Most requested UI/UX features (Now Playing redesign, Library reorg, Music Island UI, lyrics overhaul/removal, advanced search filter persistence, sound UI persistence behavior, lock-screen toggle UI, animated themes, online overhaul) are implemented primarily inside **protected files** (`lib/main.dart`, `lib/player/player_home_state.dart`) and/or require Flutter runtime/device verification not available in this environment. No DSP/signing/release/build changes were made.
+Continuation session after explicit owner authorization to edit `lib/player/player_home_state.dart` and `lib/main.dart` (while preserving existing owner changes). Implemented high-priority source fixes: Advanced Search persistence (model + Android + Flutter state hydration/save), Sound settings race/default-overwrite hardening (MainActivity getDspState no-default-when-service-null + Flutter refresh guard), Font size UI (80% min, presets, custom 80-130%), and small lyrics matching hardening (confidence threshold / blank-artist guard). No DSP/signing/release/build changes. Flutter/Android runtime verification unavailable in this environment.
 
 ## 2. Baseline
 - Branch: `dsp-verification`
@@ -106,3 +106,25 @@ Recommended minimal next authorized slice: (a) Advanced Search persistence (mode
 
 ## 22. Final verdict
 **C — PARTIAL COMPLETION — AUTHORIZATION REQUIRED.** Confirmed authorized fix applied for Auto Install Update persistence; fontScale model minimum relaxed. Remaining reported UX/persistence/UI issues are blocked by protected-file restriction and missing Flutter/Android runtime.
+
+## 23. Continuation session (explicit owner authorization)
+- Authorization: user explicitly authorized edits to `lib/main.dart` and `lib/player/player_home_state.dart` (and necessary related files), with preservation of existing owner changes.
+- Actual initial SHA (this continuation): `04f1f9a038b923fd842c52eea1d07088336205b0`
+- Pre-existing owner changes (in protected files, pre-session): 2 Arabic string edits in `lib/main.dart` (limiter wording) + 2-line change in `lib/player/player_home_state.dart` (owner local edit). These remained in working tree and are inseparable from same-file edits; documented per authorization instruction.
+
+### Implemented in continuation
+- **Advanced Search persistence (HIGH PRIORITY, source-fixed):** Added `advDuration/advFormat/advBitrate/advYear` to `AppSettings` (fromMap/toMap/copyWith/defaults/validation), persisted in Android `MainActivity` (`adv_duration/adv_format/adv_bitrate/adv_year`), hydrated in `player_home_state.dart` on init and on settings changes, saved on Apply and on explicit Clear filters. Invalid values clamped/safely defaulted.
+- **Sound settings race hardening (HIGH PRIORITY, source-fixed):** `MainActivity.getDspState` now returns `PLAYER_NOT_READY` when service is null (instead of default DSP state that could overwrite real saved state). `player_home_state._refreshDsp()` now skips/guards when DSP send is in-flight to avoid stale refresh overwriting optimistic user changes. Native DSP save/load in `PlaybackService` was already present (no DSP algorithm change).
+- **Font size UI (completed for requested scope):** `player_home_state.dart` settings UI now exposes 80/85/90/95/100/105/110/115/120% presets plus Custom dialog (slider 80%-130%, 5% steps), persisted via existing `fontScale` setting. Model clamp already relaxed to 0.8-1.4.
+- **Lyrics (small source hardening, not full repair):** `MainActivity.bestMatch()` now trims/normalizes, requires confidence threshold (`score < 4.0`) to reject clear title mismatches; `fromLyricsOvh()` skips blank artist/title. Decision: **PARTIALLY SUPPORTED (source-hardened)** — public providers (lrclib/lyrics.ovh), no runtime/network verification, no licensing certification in this session.
+
+### Not completed (blocked/limited)
+- Music Island 2.0 full redesign, optional lock-screen toggle, Now Playing redesign, Library reorg, animated themes/color-system overhaul, Online overhaul, full lyrics repair/removal cleanup, animation preference system: not implemented in this session (large UI/runtime scope; no Flutter/Android runtime verification).
+- Runtime/device acceptance: NOT EXECUTED.
+
+### Files changed in continuation (authorized)
+- `lib/app/app_models.dart`
+- `android/app/src/main/kotlin/com/a/musicplayer/MainActivity.kt`
+- `lib/player/player_home_state.dart` (includes pre-existing owner 2-line change; inseparable same-file overlap)
+- `lib/main.dart` (includes pre-existing owner 2 Arabic string changes; inseparable same-file overlap)
+- `A_MUSIC_EXPERIENCE_OVERHAUL_HANDOFF.md`
