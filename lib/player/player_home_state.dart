@@ -1481,6 +1481,9 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
   }
 
   Future<void> _openSmartList(String name, List<Track> tracks) async {
+    final totalMs = tracks.fold<int>(0, (s, t) => s + (t.durationMs > 0 ? t.durationMs : 0));
+    final artId = tracks.isEmpty ? 0 : tracks.first.albumId;
+    final accent = _settings.accent;
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -1489,62 +1492,119 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       builder: (sheetContext) => SizedBox(
-        height: MediaQuery.of(context).size.height * 0.7,
+        height: MediaQuery.of(context).size.height * 0.78,
         child: Column(
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(18, 14, 8, 6),
+              padding: const EdgeInsets.fromLTRB(18, 14, 10, 8),
               child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(
-                    child: Text(
-                      '$name · ${tracks.length}',
-                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(14),
+                    child: SizedBox(
+                      width: 72,
+                      height: 72,
+                      child: _Artwork(albumId: artId, size: 72, art: _albumArt),
                     ),
                   ),
-                  if (tracks.isNotEmpty)
-                    TextButton.icon(
-                      onPressed: () {
-                        Navigator.pop(sheetContext);
-                        _playTracks(tracks, 0);
-                      },
-                      icon: const Icon(Icons.play_arrow_rounded, size: 18),
-                      label: Text(_t('Play all')),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          name,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, height: 1.2),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          '${tracks.length} ${_t('tracks')}${totalMs > 0 ? ' · ${_time(totalMs)}' : ''}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 12, color: Colors.white70),
+                        ),
+                        const SizedBox(height: 8),
+                        if (tracks.isNotEmpty)
+                          Row(
+                            children: [
+                              FilledButton.icon(
+                                onPressed: () {
+                                  Navigator.pop(sheetContext);
+                                  _playTracks(tracks, 0);
+                                },
+                                icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                                label: Text(_t('Play all')),
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: accent,
+                                  foregroundColor: Colors.black,
+                                  visualDensity: VisualDensity.compact,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              OutlinedButton.icon(
+                                onPressed: () {
+                                  Navigator.pop(sheetContext);
+                                  final shuffled = List<Track>.from(tracks)..shuffle();
+                                  _playTracks(shuffled, 0);
+                                },
+                                icon: const Icon(Icons.shuffle_rounded, size: 18),
+                                label: Text(_t('Shuffle')),
+                                style: OutlinedButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                ),
+                              ),
+                            ],
+                          ),
+                      ],
                     ),
+                  ),
                 ],
               ),
             ),
+            const Divider(height: 1),
             Expanded(
               child: tracks.isEmpty
                   ? Center(
                       child: Text(
                         _t('Nothing here yet.'),
-                        style: const TextStyle(color: Colors.white),
+                        style: const TextStyle(color: Colors.white70),
                       ),
                     )
                   : ListView.builder(
                       itemCount: tracks.length,
                       itemBuilder: (_, i) {
                         final t = tracks[i];
+                        final active = t.id == '${_state['trackId'] ?? ''}';
                         return ListTile(
-                          dense: true,
-                          leading: _Artwork(albumId: t.albumId, size: 36, art: _albumArt),
+                          leading: ClipRRect(
+                            borderRadius: BorderRadius.circular(8),
+                            child: SizedBox(
+                              width: 42,
+                              height: 42,
+                              child: _Artwork(albumId: t.albumId, size: 42, art: _albumArt),
+                            ),
+                          ),
                           title: Text(
                             t.title,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 13),
+                            style: TextStyle(fontSize: 14, fontWeight: active ? FontWeight.w700 : FontWeight.w500, color: active ? accent : Colors.white),
                           ),
                           subtitle: Text(
-                            t.artist,
+                            t.artist.trim().isEmpty ? _t('Unknown artist') : t.artist,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 11),
+                            style: const TextStyle(fontSize: 12, color: Colors.white70),
                           ),
+                          trailing: Text(_time(t.durationMs), style: const TextStyle(fontSize: 11, color: Colors.white54)),
                           onTap: () {
                             Navigator.pop(sheetContext);
                             _playTracks(tracks, i);
                           },
+                          onLongPress: () => _showTrackActions(t),
                         );
                       },
                     ),
