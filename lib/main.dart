@@ -498,6 +498,8 @@ const _arabic = <String, String>{
   'Horizontal offset': 'الإزاحة الأفقية',
   'Vertical offset': 'الإزاحة الرأسية',
   'Animations': 'الحركات',
+  'Collapse': 'طي',
+  'Music Island': 'جزيرة الموسيقى',
   'Unknown track': 'مقطع غير معروف',
   'Open Now Playing': 'فتح شاشة التشغيل الآن',
   'Subtle feedback for player controls': 'استجابة لمسية خفيفة لأزرار التشغيل',

@@ -70,6 +70,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
   IslandSettings _islandSettings = const IslandSettings();
   bool _islandStudioOpen = false;
   bool _islandPressed = false;
+  bool _islandExpanded = false;
   bool _welcomeShown = false;
   bool _focusMode = false;
   bool _lyricsOnArt = false;
@@ -10069,53 +10070,242 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
 
   Widget _island(Track t, bool playing) {
     final accent = _settings.accent;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-      child: GestureDetector(
-        onTapDown: (_) => setState(() => _islandPressed = true),
-        onTapCancel: () => setState(() => _islandPressed = false),
-        onTap: () => setState(() {
-          _islandPressed = false;
-          _tab = 1;
-        }),
-        child: AnimatedScale(
-          scale: _islandPressed ? 0.96 : 1,
-          duration: const Duration(milliseconds: 200),
-          curve: Curves.easeOut,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 420),
-            curve: Curves.easeOutCubic,
-          padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
-          decoration: BoxDecoration(
-            color: Colors.black,
-            borderRadius: BorderRadius.circular(26),
-            border: Border.all(color: accent.withValues(alpha: .55), width: 1.2),
-            boxShadow: [
-              BoxShadow(color: accent.withValues(alpha: .18), blurRadius: 14, spreadRadius: 1),
-            ],
+    final animOff = _settings.animationMode == 2;
+    final animReduced = _settings.animationMode == 1;
+    final dur = animOff ? Duration.zero : Duration(milliseconds: animReduced ? 180 : 320);
+    final rawDuration = (_state['durationMs'] as num?)?.toInt() ?? 0;
+    final duration = rawDuration > 0 ? rawDuration : t.durationMs;
+    final position = (_state['positionMs'] as num?)?.toInt() ?? 0;
+    final progress = duration > 0 ? (position / duration).clamp(0.0, 1.0) : 0.0;
+    final title = t.title.trim().isEmpty ? _t('Unknown track') : t.title;
+    final artist = t.artist.trim().isEmpty ? _t('Unknown artist') : t.artist;
+    final favorite = _favorites.contains(t.id);
+    void haptic() {
+      if (_settings.touchHaptics) HapticFeedback.selectionClick();
+    }
+
+    Widget compact() {
+      return Row(
+        key: const ValueKey('island_compact'),
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: SizedBox(
+              width: 42,
+              height: 42,
+              child: _Artwork(albumId: t.albumId, size: 42, active: true, art: _albumArt),
+            ),
           ),
-          child: Row(
-            children: [
-              _Artwork(albumId: t.albumId, size: 30, active: true, art: _albumArt),
-              const SizedBox(width: 9),
-              Expanded(
-                child: Text(
-                  t.title,
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
                 ),
-              ),
-              _MiniBars(playing: playing, color: accent),
+                const SizedBox(height: 2),
+                Text(
+                  artist,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 11, color: Colors.white70),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          _MiniBars(playing: playing, color: accent),
+          const SizedBox(width: 4),
+          IconButton(
+            tooltip: playing ? _t('Pause') : _t('Play'),
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 38, minHeight: 38),
+            visualDensity: VisualDensity.compact,
+            onPressed: () { haptic(); _control('togglePlay'); },
+            icon: Icon(playing ? Icons.pause_rounded : Icons.play_arrow_rounded, size: 24, color: accent),
+          ),
+        ],
+      );
+    }
+
+    Widget expanded() {
+      return Column(
+        key: const ValueKey('island_expanded'),
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Text(_t('MUSIC ISLAND'), style: const TextStyle(color: Colors.white70, fontSize: 10, fontWeight: FontWeight.w700, letterSpacing: 1.6)),
+              const Spacer(),
               IconButton(
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                tooltip: _t('Queue'),
+                onPressed: () { haptic(); _openQueue(); },
+                icon: const Icon(Icons.queue_music_rounded, size: 20),
                 visualDensity: VisualDensity.compact,
-                onPressed: () => _control('togglePlay'),
-                icon: Icon(playing ? Icons.pause_rounded : Icons.play_arrow_rounded, size: 20, color: accent),
+                constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+              ),
+              IconButton(
+                tooltip: _t('Collapse'),
+                onPressed: () { haptic(); setState(() => _islandExpanded = false); },
+                icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 22),
+                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
               ),
             ],
           ),
+          const SizedBox(height: 8),
+          InkWell(
+            onTap: () { haptic(); setState(() { _islandExpanded = false; _tab = 1; }); },
+            borderRadius: BorderRadius.circular(16),
+            child: Row(
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(16),
+                  child: SizedBox(
+                    width: 72,
+                    height: 72,
+                    child: _Artwork(albumId: t.albumId, size: 72, active: true, art: _albumArt),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(title, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, height: 1.2)),
+                      const SizedBox(height: 4),
+                      Text(artist, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Colors.white70)),
+                      if (t.album.trim().isNotEmpty) ...[
+                        const SizedBox(height: 2),
+                        Text(t.album, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11, color: Colors.white54)),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(999),
+            child: LinearProgressIndicator(
+              value: duration > 0 ? progress : null,
+              minHeight: 4,
+              color: accent,
+              backgroundColor: Colors.white.withValues(alpha: .10),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Text(_time(position), style: const TextStyle(fontSize: 11, color: Colors.white70)),
+              const Spacer(),
+              Text(_time(duration), style: const TextStyle(fontSize: 11, color: Colors.white70)),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: [
+              IconButton(
+                tooltip: favorite ? _t('Remove favorite') : _t('Favorite'),
+                onPressed: () { haptic(); _toggleFavorite(t); },
+                icon: Icon(favorite ? Icons.favorite_rounded : Icons.favorite_border_rounded, color: favorite ? accent : Colors.white70),
+              ),
+              IconButton(
+                tooltip: _t('Previous'),
+                onPressed: () { haptic(); _control('previous'); },
+                icon: const Icon(Icons.skip_previous_rounded, size: 30),
+              ),
+              Container(
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(
+                  color: accent.withValues(alpha: .18),
+                  shape: BoxShape.circle,
+                  border: Border.all(color: accent.withValues(alpha: .28)),
+                ),
+                child: IconButton(
+                  tooltip: playing ? _t('Pause') : _t('Play'),
+                  onPressed: () { haptic(); _control('togglePlay'); },
+                  icon: Icon(playing ? Icons.pause_rounded : Icons.play_arrow_rounded, color: accent),
+                  iconSize: 28,
+                ),
+              ),
+              IconButton(
+                tooltip: _t('Next'),
+                onPressed: () { haptic(); _control('next'); },
+                icon: const Icon(Icons.skip_next_rounded, size: 30),
+              ),
+              IconButton(
+                tooltip: _t('Now playing'),
+                onPressed: () { haptic(); setState(() { _islandExpanded = false; _tab = 1; }); },
+                icon: const Icon(Icons.open_in_full_rounded, size: 20),
+              ),
+            ],
+          ),
+        ],
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+      child: Semantics(
+        container: true,
+        label: _t('Music Island'),
+        child: GestureDetector(
+          onTapDown: (_) => setState(() => _islandPressed = true),
+          onTapCancel: () => setState(() => _islandPressed = false),
+          onTap: () {
+            setState(() {
+              _islandPressed = false;
+              if (_islandExpanded) {
+                _islandExpanded = false;
+              } else {
+                _islandExpanded = true;
+              }
+            });
+            haptic();
+          },
+          onVerticalDragEnd: (details) {
+            final v = details.primaryVelocity ?? 0;
+            if (v < -250 && !_islandExpanded) {
+              haptic();
+              setState(() => _islandExpanded = true);
+            } else if (v > 250 && _islandExpanded) {
+              haptic();
+              setState(() => _islandExpanded = false);
+            }
+          },
+          child: AnimatedScale(
+            scale: _islandPressed ? 0.985 : 1,
+            duration: animOff ? Duration.zero : const Duration(milliseconds: 140),
+            curve: Curves.easeOut,
+            child: AnimatedContainer(
+              duration: dur,
+              curve: Curves.easeOutCubic,
+              padding: EdgeInsets.fromLTRB(12, _islandExpanded ? 10 : 8, 12, _islandExpanded ? 12 : 8),
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: .92),
+                borderRadius: BorderRadius.circular(_islandExpanded ? 28 : 24),
+                border: Border.all(color: accent.withValues(alpha: .45), width: 1.1),
+                boxShadow: [
+                  BoxShadow(color: accent.withValues(alpha: .16), blurRadius: 18, spreadRadius: 1),
+                  BoxShadow(color: Colors.black.withValues(alpha: .28), blurRadius: 16, offset: const Offset(0, 8)),
+                ],
+              ),
+              child: AnimatedSwitcher(
+                duration: dur,
+                switchInCurve: Curves.easeOutCubic,
+                switchOutCurve: Curves.easeOutCubic,
+                child: _islandExpanded ? expanded() : compact(),
+              ),
+            ),
           ),
         ),
       ),
