@@ -73,7 +73,9 @@ class DspResamplerCorrectnessTest {
     fun resample48kTo96k_nominalFrameCount() {
         val inFrames = 480
         val stats = process(resampleConfig(), 48000, PcmFixtures.sine(inFrames, 2, 48000, 1000.0, 0.5f))
-        assertEquals("Expected nominal 2x frame count", 960, stats.frameCount)
+        // Nominal 960 plus resampler FIR group-delay flush (32-tap/2 = 16 input frames => 32 output frames).
+        // Old nominal-only expectation hid end-of-stream FIR tail truncation (Phase 04).
+        assertEquals("Expected 2x frame count + FIR group-delay flush", 992, stats.frameCount)
         assertEquals(0, stats.nanCount)
         assertEquals(0, stats.infCount)
     }
@@ -83,7 +85,8 @@ class DspResamplerCorrectnessTest {
         val cfg = DspConfiguration(processed = false, outputRate = 1, lookaheadLimiter = false, upmix71 = false)
         val inFrames = 441
         val stats = process(cfg, 44100, PcmFixtures.sine(inFrames, 2, 44100, 1000.0, 0.5f))
-        assertEquals("Expected nominal 44100->48000 frame count", 480, stats.frameCount)
+        // Nominal 480 plus FIR group-delay flush (16 input frames * 160/147 = 18 output frames).
+        assertEquals("Expected nominal 44100->48000 frame count + FIR flush", 498, stats.frameCount)
         assertEquals(0, stats.nanCount)
         assertEquals(0, stats.infCount)
     }
@@ -93,7 +96,8 @@ class DspResamplerCorrectnessTest {
         val cfg = DspConfiguration(processed = false, outputRate = 1, lookaheadLimiter = false, upmix71 = false)
         val inFrames = 960
         val stats = process(cfg, 96000, PcmFixtures.sine(inFrames, 2, 96000, 1000.0, 0.5f))
-        assertEquals(480, stats.frameCount)
+        // Nominal 480 plus FIR group-delay flush (16 input frames / 2 = 8 output frames).
+        assertEquals("Expected 96k->48k frame count + FIR flush", 488, stats.frameCount)
         assertEquals(0, stats.nanCount)
         assertEquals(0, stats.infCount)
     }
@@ -116,11 +120,15 @@ class DspResamplerCorrectnessTest {
     @Test
     fun resample48kTo96k_impulseNearEnd_producesFiniteTail() {
         val inFrames = 480
-        val input = PcmFixtures.impulse(inFrames, 2, inFrames - 2)
+        // Regression: this case was previously misconstructed (position was passed as encoding).
+        // It must place a real impulse near the end and preserve finite non-silent output.
+        val input = PcmFixtures.impulseAt(inFrames, 2, frameIndex = inFrames - 2, amplitude = 0.9f)
         val stats = process(resampleConfig(), 48000, input, 2, null)
-        assertEquals(960, stats.frameCount)
+        // Nominal 960 plus FIR group-delay flush (16 input frames => 32 output frames).
+        assertEquals(992, stats.frameCount)
         assertEquals(0, stats.nanCount)
         assertEquals(0, stats.infCount)
-        assertTrue("Impulse near end should not be lost to silence", stats.peakAbs > 0.001f)
+        // Phase 04 defect D-FIR-EOS-001: without resampler EOS tail flush, this was near-silent (~0.00018).
+        assertTrue("Impulse near end should be preserved after FIR tail flush, peak=${stats.peakAbs}", stats.peakAbs > 0.5f)
     }
 }

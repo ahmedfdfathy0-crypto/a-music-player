@@ -46,6 +46,16 @@ object PcmFixtures {
     fun impulse(frames: Int, channels: Int, encoding: Int = PCM16, amplitude: Float = 0.9f): ByteBuffer =
         buffer(frames, channels, encoding) { frame, _ -> if (frame == 0) amplitude else 0f }
 
+    fun impulseAt(
+        frames: Int,
+        channels: Int,
+        frameIndex: Int,
+        amplitude: Float = 0.9f,
+        encoding: Int = PCM16,
+    ): ByteBuffer = buffer(frames, channels, encoding) { frame, _ ->
+        if (frame == frameIndex) amplitude else 0f
+    }
+
     fun dc(frames: Int, channels: Int, value: Float, encoding: Int = PCM16): ByteBuffer =
         buffer(frames, channels, encoding) { _, _ -> value }
 

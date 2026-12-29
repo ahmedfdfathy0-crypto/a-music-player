@@ -1027,8 +1027,14 @@ class AMusicDspProcessor : BaseAudioProcessor() {
         } else {
             upmixPendingOut
         }
-        // Lookahead is in input-rate domain; upmix converted to input frames when resampling.
-        return maxOf(lookaheadPending, upmixPendingIn)
+        // Resampler FIR group delay: flush half-taps so the last input sample's
+        // symmetric response center (and right half) is emitted. Without this,
+        // end-of-stream truncates valid final audio. (See Phase 04 FIR tail audit.)
+        val resamplerPending = if (activeResample && resInCount > 0) (resTaps / 2) else 0 // input-rate frames
+        // Lookahead is pre-resampler/upmix in the signal flow (applyPost before resample/upmix),
+        // so its delayed content emerges only after lookaheadPending drain frames and then the
+        // post-lookahead chain (resampler FIR tail / upmix delay) still needs flushing.
+        return lookaheadPending + maxOf(upmixPendingIn, resamplerPending)
     }
 
     override fun onQueueEndOfStream() {

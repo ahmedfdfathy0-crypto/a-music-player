@@ -109,4 +109,70 @@ object PcmMeasurements {
         }
         return -1
     }
+
+    fun perChannelFirstNonSilent(samples: FloatArray, channels: Int, threshold: Float = 0.0001f): IntArray {
+        val frames = if (channels == 0) 0 else samples.size / channels
+        return IntArray(channels) { ch ->
+            var found = -1
+            for (f in 0 until frames) {
+                if (abs(samples[f * channels + ch]) > threshold) { found = f; break }
+            }
+            found
+        }
+    }
+
+    fun perChannelLastNonSilent(samples: FloatArray, channels: Int, threshold: Float = 0.0001f): IntArray {
+        val frames = if (channels == 0) 0 else samples.size / channels
+        return IntArray(channels) { ch ->
+            var found = -1
+            for (f in frames - 1 downTo 0) {
+                if (abs(samples[f * channels + ch]) > threshold) { found = f; break }
+            }
+            found
+        }
+    }
+
+    fun maxAbsDifference(a: FloatArray, b: FloatArray): Float {
+        val n = min(a.size, b.size)
+        var m = 0f
+        for (i in 0 until n) {
+            val d = abs(a[i] - b[i])
+            if (d > m) m = d
+        }
+        // length mismatch counts as difference at missing tail
+        if (a.size != b.size) {
+            val longer = if (a.size > b.size) a else b
+            for (i in n until longer.size) {
+                val d = abs(longer[i])
+                if (d > m) m = d
+            }
+        }
+        return m
+    }
+
+    fun rmsDifference(a: FloatArray, b: FloatArray): Float {
+        val n = max(a.size, b.size)
+        if (n == 0) return 0f
+        var sum = 0.0
+        for (i in 0 until n) {
+            val av = if (i < a.size) a[i] else 0f
+            val bv = if (i < b.size) b[i] else 0f
+            val d = (av - bv).toDouble()
+            sum += d * d
+        }
+        return sqrt(sum / n).toFloat()
+    }
+
+    fun tailEnergy(samples: FloatArray, channels: Int, fromFrame: Int): Float {
+        val frames = if (channels == 0) 0 else samples.size / channels
+        if (fromFrame >= frames) return 0f
+        var sum = 0.0
+        for (f in max(0, fromFrame) until frames) {
+            for (c in 0 until channels) {
+                val v = samples[f * channels + c].toDouble()
+                sum += v * v
+            }
+        }
+        return sqrt(sum).toFloat()
+    }
 }
