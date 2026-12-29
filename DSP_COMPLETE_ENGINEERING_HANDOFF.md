@@ -105,5 +105,5 @@ Latest successful run: **52582404438** (`3bfa80b`).
 - **Baseline verified:** `dsp-verification` @ `d23d398` (CI 52584232144, 82/82 PASS) before Phase 07 additions.
 - **Added (tests-only, committed):** `DspStabilityAndPropertyTest` (3 tests) — 1s deterministic long-run resample+upmix finite/frame-bounded check, deterministic random-chunk invariant (fixed seed), reset-between-streams identical output.
 - **Local JVM harness:** 85/85 PASS.
-- **CI (Phase 07 code commit):** run 52603300494 for `bbc4ced` (see CI history / GitHub Actions) — verify artifact for final totals.
+- **CI (Phase 07 code commit):** run 52603300494 for `bbc4ced` (`dsp-verification`, workflow_dispatch, DSP Verification) — **SUCCESS**. JUnit artifact: 20 XML, **85 tests / 85 executed / 85 passed / 0 failures / 0 errors / 0 skipped**.
 - **Not verified:** Android physical device playback/routing/listening/thermal/battery/latency; standards-compliant true-peak (ITU-R BS.1770); full FR/aliasing certification.
