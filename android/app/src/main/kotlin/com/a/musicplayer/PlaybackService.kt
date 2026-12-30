@@ -493,7 +493,10 @@ class PlaybackService : MediaLibraryService() {
             )
             .build()
         player.setWakeMode(C.WAKE_MODE_LOCAL)
-        player.pauseAtEndOfMediaItems = !gapless
+        // Never pause at end of a media item: auto-advance is handled by ExoPlayer
+        // (and repeat mode). "Gapless" is kept as a user setting for compatibility,
+        // but it must not block next-track transitions.
+        player.pauseAtEndOfMediaItems = false
         if (crossfadeMs > 0) mainHandler.post(crossfadeTick)
         silenceProcessor.setEnabled(preferences.getBoolean("skip_silence", false))
         applySpectrumGate()
@@ -881,7 +884,9 @@ class PlaybackService : MediaLibraryService() {
 
     fun setGapless(enabled: Boolean) {
         gapless = enabled
-        if (::player.isInitialized) player.pauseAtEndOfMediaItems = !enabled
+        // Keep preference for compatibility/UI, but do not pause at end of each
+        // media item (that breaks automatic next-track playback).
+        if (::player.isInitialized) player.pauseAtEndOfMediaItems = false
         preferences.edit().putBoolean("gapless", enabled).apply()
     }
 

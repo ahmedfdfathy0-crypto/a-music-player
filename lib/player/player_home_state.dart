@@ -8610,7 +8610,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               contentPadding: EdgeInsets.zero,
               title: Text(_t('Gapless playback')),
               subtitle: Text(
-                _t('Off pauses at the end of every track'),
+                _t('Smooth transition between tracks'),
                 style: const TextStyle(fontSize: 11, color: Colors.white),
               ),
               value: gapless,

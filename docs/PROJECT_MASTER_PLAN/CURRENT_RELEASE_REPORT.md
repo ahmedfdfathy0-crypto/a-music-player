@@ -1,5 +1,16 @@
 # Current Release Report — v3.3.2 (2026-12-30)
 
+## 2026-12-30 — v3.3.3 maintenance hotfix (auto-next track) — PENDING PUBLISH VERIFICATION
+
+- Status: **IN PROGRESS / NOT YET VERIFIED PUBLISHED** (this section updated before CI/release confirmation).
+- Branch: `hotfix/auto-next-track` (based on `dsp-verification`).
+- Baseline: `v3.3.2` / `3.3.2+69`, tag `v3.3.2` -> `9cd994aea1e6de5780add4077023ffcbc324d52e`.
+- Target version: `3.3.3+70` (pubspec bumped; authorized by owner for this hotfix).
+- Root cause: `PlaybackService` set `player.pauseAtEndOfMediaItems = !gapless`; with gapless off, Media3 paused at end of each media item and did not auto-advance.
+- Fix: always `pauseAtEndOfMediaItems=false`; keep gapless pref for compatibility; updated subtitle; added guard script check.
+- Verification (local/static): `bash scripts/check_playback_guards.sh` PASS; `git diff --check` PASS. Flutter/Android/device tests NOT EXECUTED locally.
+- CI/release: PENDING. Do not treat as published until tag/release/assets/SHA256 are confirmed.
+
 ## Status
 - Task: release preparation/build/validation/publish for approved `dsp-verification` changes
 - Verdict: **A — RELEASE SUCCESSFULLY BUILT AND PUBLISHED** (CI build/publish verified; local device/runtime validation not executed)

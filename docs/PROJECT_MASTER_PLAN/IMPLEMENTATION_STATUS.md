@@ -39,6 +39,14 @@ NOT STARTED | IN PROGRESS | IMPLEMENTED | TESTING PENDING | VERIFIED | BLOCKED
 - Local Flutter/Android SDK/device runtime: NOT EXECUTED.
 - No signing/identity/package/release-config/DSP/Local Library/Online playback-scope changes. Protected files untouched.
 
+
+## 2026-12-30 — Playback Hotfix 3.3.3 (auto-next track, V4 paused)
+
+- V4 implementation paused by owner instruction for urgent playback hotfix. V4 docs preserved.
+- Root cause (source): `PlaybackService.pauseAtEndOfMediaItems` was set to `!gapless`; when gapless was off, ExoPlayer paused at end of each media item, blocking auto-next.
+- Fix: force `pauseAtEndOfMediaItems=false`, keep gapless pref/UI but remove "pause at end of track" semantics; added playback guard check.
+- Verification: `bash scripts/check_playback_guards.sh` PASS; `git diff --check` PASS; no local Flutter/Android SDK/device tests.
+- Release: pending CI/publish verification (do not mark published until confirmed).
 ## 2026-12-30 — V4 Phase 00 Audit/Roadmap (dsp-verification)
 
 - Audit/planning only. No app source/version/build/release changes.
