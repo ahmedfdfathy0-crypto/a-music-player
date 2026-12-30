@@ -6840,7 +6840,15 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
           child: _loading
               ? _librarySkeleton()
               : _error != null
-              ? _empty(_error!, Icons.error_outline)
+              ? _empty(
+                  _error!,
+                  Icons.error_outline,
+                  action: TextButton.icon(
+                    onPressed: () => _loadLibrary(force: true),
+                    icon: const Icon(Icons.refresh_rounded, size: 18),
+                    label: Text(_t('Retry')),
+                  ),
+                )
               : list.isEmpty
               ? _empty(
                   _tracks.isEmpty

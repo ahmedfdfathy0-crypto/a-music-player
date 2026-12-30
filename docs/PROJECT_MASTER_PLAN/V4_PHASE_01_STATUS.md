@@ -14,6 +14,8 @@ Fix confirmed player/library UX defects, stabilize state flows, unify loading/em
 - Song actions bottom-sheet clipping fixed (scrollable, bounded height).
 - Delete flow hardened for API 30+ system delete result; delete confirmation semantics preserved.
 - Added static guards: `scripts/check_playback_guards.sh` extended; `scripts/check_delete_guards.sh` added.
+- CI recovery: APK workflow now installs Linux GTK/X11/Xi deps for widget tests, runs delete guard, and no longer marks widget tests `continue-on-error` (source-level fix; remote CI result pending next run).
+- Small UX stabilization: library error state now offers explicit Retry action (localized).
 
 ## Not completed (remaining Phase 01)
 - Full audit/fix pass for loading/empty/error states across all library/player screens.

@@ -591,6 +591,7 @@ const _arabic = <String, String>{
   'Album': 'الألبوم',
   'Longest': 'الأطول',
   'No music found on this device. Add audio files and refresh.': 'لا توجد موسيقى على الجهاز. أضف ملفات صوتية ثم حدّث.',
+  'Retry': 'إعادة المحاولة',
   'No favorites yet. Tap the heart on a track.': 'لا مفضلات بعد. اضغط القلب على أي مقطع.',
   'Nothing played yet.': 'لم يتم تشغيل شيء بعد.',
   'No play counts yet.': 'لا توجد إحصاءات تشغيل بعد.',

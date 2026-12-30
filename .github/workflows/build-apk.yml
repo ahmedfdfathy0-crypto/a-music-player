@@ -57,11 +57,18 @@ jobs:
       - name: Playback regression guards
         run: bash scripts/check_playback_guards.sh
 
+      - name: Delete regression guards
+        run: bash scripts/check_delete_guards.sh
+
       - name: Release rules guard
         run: bash scripts/check_release_rules.sh
 
+      - name: Install Linux test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libx11-dev libxi-dev
+
       - name: Widget tests
-        continue-on-error: true
         run: flutter test --no-pub
 
       - name: Build APKs
