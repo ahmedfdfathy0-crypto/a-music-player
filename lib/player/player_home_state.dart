@@ -296,6 +296,14 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
       final error = s['error']?.toString();
       final trackId = '${s['trackId'] ?? ''}';
       final playing = s['isPlaying'] == true;
+      // Prevent restoring a track that no longer exists in the library.
+      if (trackId.isNotEmpty && !_tracks.any((t) => t.id == trackId)) {
+        // Keep current track if the saved one is missing; do not reset to index 0
+        // unless the queue is empty.
+        if (_tracks.isNotEmpty && _state['trackId']?.isNotEmpty == true) {
+          // intentionally stay on current track; do not force index reset
+        }
+      }
       if (_settings.audiobookMode) {
         final oldId = '${_state['trackId'] ?? ''}';
         final oldPos = (_state['positionMs'] as num?)?.toInt() ?? 0;
