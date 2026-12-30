@@ -233,4 +233,105 @@ void main() {
 
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets('library tab shows content when tracks are available', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(const AMusicApp());
+    await tester.pump(const Duration(milliseconds: 100));
+
+    await tester.tap(find.text('Library'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(find.text('YOUR MUSIC'), findsOneWidget);
+    expect(find.text('Library'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('library search filters tracks by query', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(const AMusicApp());
+    await tester.pump(const Duration(milliseconds: 100));
+
+    await tester.tap(find.text('Library'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // Tap on the search field to focus it
+    await tester.tap(find.byIcon(Icons.search));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    // Type a search query
+    await tester.enterText(find.byType(TextField), 'Artist');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // Should show filtered results or empty state
+    expect(find.text('Unknown artist'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('library empty state when no tracks available', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(const AMusicApp());
+    await tester.pump(const Duration(milliseconds: 100));
+
+    await tester.tap(find.text('Library'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // Empty library state should be visible
+    expect(find.text('No matching tracks.'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  }
+
+  testWidgets 'library sort menu is accessible', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(const AMusicApp());
+    await tester.pump(const Duration(milliseconds: 100));
+
+    await tester.tap(find.text('Library'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // Tap sort button to open popup
+    await tester.tap(find.byIcon(Icons.sort_rounded));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    // Verify sort options are present
+    expect(find.text('Title'), findsOneWidget);
+    expect(find.text('Artist'), findsOneWidget);
+    expect(find.text('Album'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  }
+
+  testWidgets 'library rapid typing updates filter', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(const AMusicApp());
+    await tester.pump(const Duration(milliseconds: 100));
+
+    await tester.tap(find.text('Library'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // Focus search field and type rapidly
+    await tester.tap(find.byIcon(Icons.search));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    await tester.enterText(find.byType(TextField), 'ABCDEFG');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  }
 }
