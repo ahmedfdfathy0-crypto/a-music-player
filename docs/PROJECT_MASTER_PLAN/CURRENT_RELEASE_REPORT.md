@@ -1,11 +1,14 @@
 # Current Release Report — v3.3.2 (2026-12-30)
 
-## 2026-12-30 — v3.3.4 maintenance release (post-v3.3.3 bugfixes) — PENDING
+## 2026-12-30 — v3.3.4 maintenance release (post-v3.3.3 bugfixes) — PUBLISHED (CI-VERIFIED)
 
-- Status: **IN PROGRESS / NOT YET VERIFIED PUBLISHED**.
-- Source baseline: `dsp-verification` HEAD with post-v3.3.3 bugfixes (silent auto-next transition, song menu scroll, delete API30+ result handling).
-- Version bump: `3.3.4+71` (authorized by owner request to build/publish latest v3 update).
-- CI/release verification: PENDING.
+- Status: **PUBLISHED** (CI-verified; no device playback/audio verification).
+- Source commit/tag: `91f20e661ee82ad6e3b51debbe9b068d1ec10dbb` (`v3.3.4`).
+- Version: `3.3.4+71`.
+- Workflow: Build APKs run `52731938039` — **success** (https://github.com/ahmedfdfathy0-crypto/a-music-player/actions/runs/52731938039).
+- Release: https://github.com/ahmedfdfathy0-crypto/a-music-player/releases/tag/v3.3.4 (published 2026-12-30T10:46:43Z, not draft/prerelease).
+- Assets: `app-arm64-v8a-release.apk` (30722794), `app-armeabi-v7a-release.apk` (28015158), `app-release.apk` (72050780), `app-x86_64-release.apk` (31958542).
+- Verification limits: no real-device audible playback/delete verification; widget tests step is continue-on-error in workflow (known cnativeapi env issue).
 
 ## 2026-12-30 — v3.3.3 post-release bugfixes (source only, NO new release)
 
