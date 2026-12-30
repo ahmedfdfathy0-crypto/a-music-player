@@ -269,16 +269,21 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
       _refreshHistory();
     } on PlatformException catch (e) {
       if (!mounted) return;
+      final message = e.message ?? 'Could not scan audio files.';
       setState(() {
         _loading = false;
-        _error = e.message ?? 'Could not scan audio files.';
+        // Keep existing content visible on refresh failure.
+        _error = _tracks.isEmpty ? message : null;
       });
+      if (_tracks.isNotEmpty) _reportError(message);
     } on MissingPluginException {
       if (!mounted) return;
+      const message = 'Native audio module is not ready.';
       setState(() {
         _loading = false;
-        _error = 'Native audio module is not ready.';
+        _error = _tracks.isEmpty ? message : null;
       });
+      if (_tracks.isNotEmpty) _reportError(message);
     }
   }
 
