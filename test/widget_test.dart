@@ -334,4 +334,47 @@ void main() {
 
     await tester.pumpWidget(const SizedBox.shrink());
   }
+
+  testWidgets 'library favorite toggle is accessible', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(const AMusicApp());
+    await tester.pump(const Duration(milliseconds: 100));
+
+    await tester.tap(find.text('Library'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // Tap favorite icon/button to toggle
+    await tester.tap(find.byIcon(Icons.favorite_border));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    // Favorite state should be updated
+    expect(find.byIcon(Icons.favorite), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  }
+
+  testWidgets 'library add to playlist menu is accessible', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(const AMusicApp());
+    await tester.pump(const Duration(milliseconds: 100));
+
+    await tester.tap(find.text('Library'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // Open track actions menu
+    await tester.tap(find.byIcon(Icons.more_vert));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    // Verify playlist options are present
+    expect(find.text('Add to playlist'), findsOneWidget);
+    expect(find.text('Play next'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  }
 }
