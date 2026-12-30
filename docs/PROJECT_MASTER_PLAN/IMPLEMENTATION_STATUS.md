@@ -65,6 +65,15 @@ NOT STARTED | IN PROGRESS | IMPLEMENTED | TESTING PENDING | VERIFIED | BLOCKED
 - Created V4 audit/roadmap/risk/test docs; updated README/status.
 - Frozen/protected confirmed: DSP, playback architecture, Local Library, signing/appId/version/release config, Online Music feature expansion.
 
+
+## 2026-12-30 — V4 Phase 01 Started (Core Player Foundation / Critical UX)
+
+- Phase 01 started after Stage 1 bugfix gate passed (no Phase 02 work started).
+- Completed this slice (source/static): silent auto-next transition fix, song menu scroll/clipping fix, delete API30+ result hardening, delete/playback guard scripts.
+- Remaining: full loading/empty/error-state unification, deeper state-flow stabilization, Flutter/Android tests, device QA, accessibility pass.
+- Checks: playback guards PASS; release rules PASS; delete guards PASS; git diff --check PASS.
+- Project Shield: BLOCKED (required package not available in workspace).
+- No version/signing/appId/DSP/playback-architecture/release changes.
 ## Notes
 - "VERIFIED" requires actual execution evidence on the stated commit/build.
 - Historical CI is tied to its tested SHA, not automatically to later commits.
