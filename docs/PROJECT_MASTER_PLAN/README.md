@@ -30,6 +30,7 @@ This directory is the permanent engineering reference for A Music's product road
 | [ANDROID_ABI_DISTRIBUTION.md](ANDROID_ABI_DISTRIBUTION.md) | ABI target policy and verification requirements |
 | [BUILD_CI_CD_PIPELINE.md](BUILD_CI_CD_PIPELINE.md) | Future CI/CD pipeline design (not activated by this doc) |
 | [RELEASE_DOCUMENTATION.md](RELEASE_DOCUMENTATION.md) | Release report template |
+| [CURRENT_RELEASE_REPORT.md](CURRENT_RELEASE_REPORT.md) | Current release/build/publish attempt report (2026-12-30) |
 | [RELEASE_HISTORY_POLICY.md](RELEASE_HISTORY_POLICY.md) | How historical releases are preserved and documented |
 | [SECURITY_SIGNING_POLICY.md](SECURITY_SIGNING_POLICY.md) | Signing/secrets/security requirements |
 | [GITHUB_WORKFLOW_POLICY.md](GITHUB_WORKFLOW_POLICY.md) | Permanent GitHub source-of-truth, backup, recovery, branch/integration workflow |
