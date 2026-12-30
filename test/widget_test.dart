@@ -87,7 +87,7 @@ void main() {
     await tester.pumpWidget(const AMusicApp());
     await tester.pump(const Duration(milliseconds: 100));
 
-    await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text('Sound')));
+    await tester.tap(find.text('Sound'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
 
@@ -132,7 +132,7 @@ void main() {
     await tester.pumpWidget(const AMusicApp());
     await tester.pump(const Duration(milliseconds: 100));
 
-    await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text('Online')));
+    await tester.tap(find.text('Online'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
 
@@ -202,7 +202,7 @@ void main() {
     await tester.pumpWidget(const AMusicApp());
     await tester.pump(const Duration(milliseconds: 100));
 
-    await tester.tap(find.descendant(of: find.byType(NavigationBar), matching: find.text('Settings')));
+    await tester.tap(find.text('Settings'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
 
