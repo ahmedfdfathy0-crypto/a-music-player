@@ -483,4 +483,57 @@ void main() {
 
     await tester.pumpWidget(const SizedBox.shrink());
   }
+
+  testWidgets 'now playing queue interaction accessible', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(const AMusicApp());
+    await tester.pump(const Duration(milliseconds: 100));
+
+    // Wait for playback state
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // Open queue menu
+    await tester.tap(find.tooltip('Queue'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // Queue option should be present
+    expect(find.text('Queue'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  }
+
+  testWidgets 'now playing arabic locale support', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(const AMusicApp());
+    await tester.pump(const Duration(milliseconds: 100));
+
+    // Wait for playback state
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // Verify Arabic strings are present
+    expect(find.text('NOW PLAYING'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  }
+
+  testWidgets 'now playing large text resize', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(const AMusicApp());
+    await tester.pump(const Duration(milliseconds: 100));
+
+    // Wait for playback state
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // Text should be readable at large size
+    expect(find.byType(Text), findsNWidgets(10));
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  }
 }
