@@ -30,14 +30,14 @@ NOT STARTED | IN PROGRESS | IMPLEMENTED | TESTING PENDING | VERIFIED | BLOCKED
 | Release pipeline (docs only) | IMPLEMENTED (docs) | this mission | Authorized implementation later | N/A | N/A |
 | GitHub workflow/source-of-truth/recovery policy | IMPLEMENTED (docs) | this mission (dsp-verification) | Follow policy on all future work; owner-authorized main integration only | N/A | N/A |
 
-## 2026-12-30 — Current Release Attempt (dsp-verification)
+## 2026-12-30 — v3.3.2 Release (dsp-verification)
 
-- Current release/build/publish task executed for approved `dsp-verification` state.
-- Repo sync verified: `f6ec5e7dd5d568b6fd9c81c24aad87620e5b577d` on `dsp-verification`, local == `origin/dsp-verification`.
-- CI evidence (real): DSP Verification run 52641367525 (SHA `0c4d75c...`) **SUCCESS**. Build APKs run 52641367592 (SHA `0c4d75c...`) **FAILED** on `flutter analyze` (3 issues in `lib/online/presentation/jamendo_search_screen.dart`); fixed by `f6ec5e7`. Build APKs run 52642071438 (SHA `f6ec5e7...`) **job SUCCESS**, APK artifact `a-music-apks` uploaded.
-- Local Flutter/Android SDK unavailable: local build/tests NOT EXECUTED.
-- Publishing BLOCKED: `v3.3.1` (3.3.1+68) already published on GitHub; no owner-approved version/tag increment for new code. No release created/published.
-- No signing/identity/version/DSP/playback/Local Library changes. Protected files untouched.
+- Owner approved version bump: `3.3.2+69` (pubspec). Final release source SHA: `9cd994aea1e6de5780add4077023ffcbc324d52e` (tag `v3.3.2`).
+- CI evidence (real): DSP Verification 52641367525 (`0c4d75c`) **SUCCESS**. Build APKs 52641367592 (`0c4d75c`) **FAILED** (flutter analyze; fixed). Build APKs 52642071438 (`f6ec5e7`) **SUCCESS**. Build APKs 52645260562 (`9cd994a`) **SUCCESS**. Tag build/publish 52647668364 (`v3.3.2` / `9cd994a`) **SUCCESS**, GitHub Release published.
+- GitHub Release: https://github.com/ahmedfdfathy0-crypto/a-music-player/releases/tag/v3.3.2 (published, 4 APK assets uploaded).
+- Widget test CI failure cause: missing GTK/X11/Xi dev packages for `cnativeapi` hook on Linux runner (`continue-on-error` in workflow); not app runtime regression evidence.
+- Local Flutter/Android SDK/device runtime: NOT EXECUTED.
+- No signing/identity/package/release-config/DSP/Local Library/Online playback-scope changes. Protected files untouched.
 
 ## Notes
 - "VERIFIED" requires actual execution evidence on the stated commit/build.

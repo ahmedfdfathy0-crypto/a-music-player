@@ -1,75 +1,80 @@
-# Current Release Report (2026-12-30)
+# Current Release Report — v3.3.2 (2026-12-30)
 
 ## Status
-- Task: release preparation/build/validation/publish attempt for currently approved `dsp-verification` changes
-- Verdict: **B — BUILT AND VALIDATED, PUBLICATION BLOCKED** (version/release decision required; local build environment unavailable)
+- Task: release preparation/build/validation/publish for approved `dsp-verification` changes
+- Verdict: **A — RELEASE SUCCESSFULLY BUILT AND PUBLISHED** (CI build/publish verified; local device/runtime validation not executed)
 
 ## A. Repository State
 - Repository: `ahmedfdfathy0-crypto/a-music-player`
 - Branch: `dsp-verification`
-- Starting SHA (this task): `0c4d75c2539c9856d68871b73c975aeb5c45443b`
-- Final SHA: `f6ec5e7dd5d568b6fd9c81c24aad87620e5b577d` (includes analyze fix commit for CI build)
-- Remote sync: `origin/dsp-verification` == local HEAD (verified after push)
-- Working tree: only protected untracked owner files remain: `ENGINEERING_REPORT.md`, `test/lock_screen_interaction_test.dart`
+- Starting SHA (release task): `0c4d75c2539c9856d68871b73c975aeb5c45443b`
+- Final source/release SHA: `9cd994aea1e6de5780add4077023ffcbc324d52e`
+- Final documentation SHA: `1f912268654fd1529476e256ff20efefdc816582` (pre-release docs) + final docs commit recorded below in Final Report
+- Remote sync: `origin/dsp-verification` == local HEAD at each push
+- Working tree (end): only protected untracked owner files remain: `ENGINEERING_REPORT.md`, `test/lock_screen_interaction_test.dart`
 - Protected files: untouched/not staged/not committed.
 
-## B. Code Review / Changes Included
-- No unrelated refactors. No DSP changes. No signing/identity/version changes.
-- Approved existing branch changes already synchronized before this task (DSP fixes, UI/library fixes, Online Music Phase 03 foundation/docs) were preserved.
-- Release-task code change (minimal, CI-blocker fix):
-  - `lib/online/presentation/jamendo_search_screen.dart` — removed unused import, added project-standard material deprecation ignore, resolved analyze lint (`prefer_initializing_formals`) introduced in Phase 03.
+## B. Approved Changes / Preservation
+- Preserved approved `dsp-verification` work (DSP fixes, UI/library polish, Online Music Phase 03 foundation/docs).
+- Minimal CI blocker fix: `lib/online/presentation/jamendo_search_screen.dart` (unused import removed, project-standard material deprecation ignore, lint fix). Commit `f6ec5e7dd5d568b6fd9c81c24aad87620e5b577d`.
+- Owner-approved version bump only: `pubspec.yaml` `3.3.1+68` -> `3.3.2+69`. Commit `9cd994aea1e6de5780add4077023ffcbc324d52e`.
+- No DSP changes. No signing/keystore/identity/package/release-config changes. No Local Library behavior changes. No Online Music playback enablement / Phase 04. No V4 work. No push/merge to `main`.
 
-## C. Build / CI Evidence
-Local build not executed: Flutter SDK and Android SDK not installed in this environment (`flutter` missing, `ANDROID_HOME` unset, no `gradlew` wrapper in repo). Java present (`java`/`jarsigner`), `gh` authenticated.
+## C. Build & CI Evidence
+Local build not executed: Flutter SDK and Android SDK unavailable in workspace; no `android/gradlew`. CI used.
 
-GitHub Actions (real CI):
-1. **DSP Verification** (success) — run `52641367525`, branch `dsp-verification`, SHA `0c4d75c2539c9856d68871b73c975aeb5c45443b`
-   URL: https://github.com/ahmedfdfathy0-crypto/a-music-player/actions/runs/52641367525
-   Result: DSP smoke + DSP suite passed; JUnit artifact uploaded (`dsp-junit-results`).
-2. **Build APKs** (failed, analyze) — run `52641367592`, SHA `0c4d75c...`
-   URL: https://github.com/ahmedfdfathy0-crypto/a-music-player/actions/runs/52641367592
-   Root cause: `flutter analyze --no-pub` exit code 1 due to 3 issues in `lib/online/presentation/jamendo_search_screen.dart` (deprecated material import info, unused import warning, prefer_initializing_formals info). Fixed in `f6ec5e7`.
-3. **Build APKs** (job success, artifact produced) — run `52642071438`, SHA `f6ec5e7dd5d568b6fd9c81c24aad87620e5b577d`
-   URL: https://github.com/ahmedfdfathy0-crypto/a-music-player/actions/runs/52642071438
-   Steps passed: signing config check, dependencies+analyze, playback regression guards, release rules guard, widget tests (continue-on-error), Build APKs, upload artifact.
-   Artifact: `a-music-apks` (artifact ID `18194114994`, size 88781689 bytes, SHA256 digest `fa69033d5585bb1cf09ac28831610e5c0cfa17f011e129c44a4e0476cac75809`, expires 2027-03-30).
-   Note: workflow "Publish GitHub release" step skipped (not a tag). Widget-tests step is continue-on-error by workflow design; job completed successfully.
+1. **DSP Verification** (success) — run 52641367525, SHA `0c4d75c2539c9856d68871b73c975aeb5c45443b`
+   - https://github.com/ahmedfdfathy0-crypto/a-music-player/actions/runs/52641367525
+   - DSP smoke + DSP suite passed; JUnit artifact uploaded.
+2. **Build APKs** (failed, analyze) — run 52641367592, SHA `0c4d75c...`
+   - https://github.com/ahmedfdfathy0-crypto/a-music-player/actions/runs/52641367592
+   - Root cause: `flutter analyze --no-pub` exit code 1 (3 issues in `lib/online/presentation/jamendo_search_screen.dart`). Fixed in `f6ec5e7`.
+3. **Build APKs** (job success, artifact) — run 52642071438, SHA `f6ec5e7...`
+   - https://github.com/ahmedfdfathy0-crypto/a-music-player/actions/runs/52642071438
+4. **Build APKs** (job success, artifact; version bump commit) — run 52645260562, SHA `9cd994a...`
+   - https://github.com/ahmedfdfathy0-crypto/a-music-player/actions/runs/52645260562
+5. **Build APKs (tag release publish)** (job success, release published) — run 52647668364, tag `v3.3.2`, SHA `9cd994aea1e6de5780add4077023ffcbc324d52e`
+   - https://github.com/ahmedfdfathy0-crypto/a-music-player/actions/runs/52647668364
+   - Steps passed including Build APKs and Publish GitHub release.
 
-## D. Artifact / Version Identity (from source config)
-- Pubspec version: `3.3.1+68`
-- Android applicationId/namespace: `com.a.musicplayer` (unchanged)
-- Existing release tag already published: `v3.3.1` (targetCommitish `main`, published 2026-12-28T22:41:17Z, release URL https://github.com/ahmedfdfathy0-crypto/a-music-player/releases/tag/v3.3.1)
-- Existing v3.3.1 assets (already published): `app-release.apk`, `app-arm64-v8a-release.apk`, `app-armeabi-v7a-release.apk`, `app-x86_64-release.apk` (SHA256 digests recorded in GitHub release asset metadata).
+Widget test step failure (investigated): `flutter test --no-pub` failed in CI with `cnativeapi` hook build error (`pkg-config --cflags gtk+-3.0 x11 xi failed; install GTK/X11/Xi dev packages`) on Ubuntu runner. Cause is CI Linux desktop native-hook dependency/environment, not app runtime logic. Workflow marks widget tests `continue-on-error: true`; APK build/release steps succeeded.
 
-CI-built APKs for `f6ec5e7` were not downloaded/extracted locally (no local Android SDK/signing verification tooling; artifact is CI evidence only). Do not treat CI artifact as published release.
+## D. Final Release Artifacts (published)
+GitHub Release: https://github.com/ahmedfdfathy0-crypto/a-music-player/releases/tag/v3.3.2
+- Tag: `v3.3.2` (points to `9cd994aea1e6de5780add4077023ffcbc324d52e`)
+- Published: true (not draft), 2026-12-30T00:48:17Z
+- Version: `3.3.2+69`
+- Package ID: `com.a.musicplayer`
 
-## E. Testing
-- PASS: `git diff --check` / `git diff --cached --check` (before commits). CI: flutter analyze (after fix), playback regression guards, release rules guard, DSP JVM tests (for 0c4d75c), APK build.
-- FAIL (fixed): CI flutter analyze on run 52641367592 (3 issues in Jamendo search screen) — fixed by `f6ec5e7`.
-- NOT EXECUTED locally: `flutter analyze`, `flutter test`, Android Gradle build, device/emulator install/launch, runtime playback verification (Flutter/Android SDK unavailable).
-- BLOCKED: local APK signing verification (`apksigner` unavailable) and local artifact checksum extraction (artifact not downloaded).
+| Asset | Size (bytes) | SHA-256 |
+|---|---:|---|
+| `app-arm64-v8a-release.apk` | 30722794 | `af26d0d19edd98d09f17d933cb0d1e78bd222fc58610469fc6b9f9dd0e849629` |
+| `app-armeabi-v7a-release.apk` | 28015158 | `3812a3dd6f318e6bf26abd7d011a9598370bac8a238d5e0e1b096460f571cb3c` |
+| `app-release.apk` | 72050780 | `e70e2176635e26f40fa0fbc83a91902c84761ed17519e8274c06d9a50ad94e44` |
+| `app-x86_64-release.apk` | 31958542 | `7bc65e8b68a6b49ce5229a4873693818ef0ee73ec8457b4a58f137e11ede376f` |
 
-## F. Signing and Identity
-- Signing identity/config: unchanged; no keystore/password changes; no secrets exposed.
-- CI workflow uses existing GitHub secrets for signing when configured (not inspected/modified).
+## E. Signing / Identity
+- Signing identity preserved (no keystore/password/config changes). CI used existing secrets-backed signing workflow path.
 - Package ID preserved: `com.a.musicplayer`.
-- Version not changed (owner approval required).
+- Version bumped only by owner approval: `3.3.2+69`.
+- Local apksigner verification: NOT EXECUTED (apksigner unavailable in workspace).
 
-## G. GitHub Release / Publishing
-- No new GitHub Release created/published.
-- Existing v3.3.1 release remains published/unchanged.
-- Reason blocked: current source version is still `3.3.1+68` and `v3.3.1` is already published from an older commit; creating/publishing a new release requires owner-approved version/tag decision. Also cannot publish without explicit new release target/version.
+## F. Tests / Validation
+- PASS: git diff checks; CI analyze (after fix); CI playback regression guards; CI release rules guard; CI APK builds; CI DSP verification (0c4d75c, DSP unchanged by later Flutter/docs commits).
+- FAIL (environment/known, non-blocking by workflow): CI widget tests step due missing GTK/X11/Xi for `cnativeapi` hook on Linux runner.
+- NOT EXECUTED: local Flutter/Android tests/builds; device/emulator install/launch/runtime playback smoke.
 
-## H. Online Music Freeze
-- Preserved. No Phase 04 work, no Jamendo playback enablement, no new providers/downloads.
+## G. Publication Verification
+- Release URL: https://github.com/ahmedfdfathy0-crypto/a-music-player/releases/tag/v3.3.2
+- Published status: published (isDraft=false).
+- Assets: 4 APKs uploaded, state=uploaded, checksums recorded.
+- Tag/commit: `v3.3.2` -> `9cd994aea1e6de5780add4077023ffcbc324d52e`.
 
-## I. Remaining Owner Actions
-1. Decide release version/tag for current `dsp-verification` changes (must not reuse published `v3.3.1` for different code). Approve version bump if required.
-2. Decide release target/flow: merge/publish from `main` per project convention or create an approved release workflow/tag for `dsp-verification`/approved commit.
-3. After version decision, trigger/build release artifacts and publish GitHub Release with correct notes/assets/checksums.
-4. Optionally run device install/launch/playback smoke on generated APK.
+## H. Remaining Limitations
+- No device runtime smoke on released APK.
+- Widget test CI environment issue remains (GTK/X11/Xi missing for native hook on runner) though workflow allows continue-on-error.
+- Online Music playback remains disabled/foundation-only pending owner confirmation.
 
-## J. Final Verdict
-**B — BUILT AND VALIDATED, PUBLICATION BLOCKED**
-
-Evidence: CI build succeeded and produced APK artifact for `f6ec5e7`; DSP verification CI passed for `0c4d75c`; repo synced. Publishing blocked by already-published `v3.3.1` version/tag and missing owner-approved version increment/release target decision. No secrets exposed; no identity/signing/version changes made.
+## I. Final Verdict
+**A — RELEASE SUCCESSFULLY BUILT AND PUBLISHED**
+Build/publish verified via GitHub Actions and GitHub Release API. Local device/runtime validation was not executed.
