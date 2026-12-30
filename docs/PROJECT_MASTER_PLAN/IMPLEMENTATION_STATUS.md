@@ -39,6 +39,14 @@ NOT STARTED | IN PROGRESS | IMPLEMENTED | TESTING PENDING | VERIFIED | BLOCKED
 - Local Flutter/Android SDK/device runtime: NOT EXECUTED.
 - No signing/identity/package/release-config/DSP/Local Library/Online playback-scope changes. Protected files untouched.
 
+## 2026-12-30 — V4 Phase 00 Audit/Roadmap (dsp-verification)
+
+- Audit/planning only. No app source/version/build/release changes.
+- Baseline verified: `v3.3.2` tag -> `9cd994aea1e6de5780add4077023ffcbc324d52e`; branch `dsp-verification` HEAD `9487f999ad41e4a277d33e745e38fbe554004d06` at phase start.
+- Companion spec found in owner uploads and copied as-is to `docs/PROJECT_MASTER_PLAN/A_MUSIC_COMPANION_SPEC.md`.
+- Created V4 audit/roadmap/risk/test docs; updated README/status.
+- Frozen/protected confirmed: DSP, playback architecture, Local Library, signing/appId/version/release config, Online Music feature expansion.
+
 ## Notes
 - "VERIFIED" requires actual execution evidence on the stated commit/build.
 - Historical CI is tied to its tested SHA, not automatically to later commits.

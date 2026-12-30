@@ -7,6 +7,13 @@ This directory is the permanent engineering reference for A Music's product road
 | Document | Purpose |
 |---|---|
 | [MASTER_PLAN.md](MASTER_PLAN.md) | Overall product direction, principles, dependencies, and sequence |
+| [V4_COMPLETE_PROJECT_AUDIT.md](V4_COMPLETE_PROJECT_AUDIT.md) | V4 Phase 00 complete audit (evidence-based) |
+| [V4_CORE_PLAYER_AUDIT.md](V4_CORE_PLAYER_AUDIT.md) | V4 core player feature audit |
+| [V4_COMPANION_INTEGRATION_PLAN.md](V4_COMPANION_INTEGRATION_PLAN.md) | V4 Companion integration architecture/plan |
+| [V4_MASTER_ROADMAP.md](V4_MASTER_ROADMAP.md) | V4 phased roadmap and acceptance criteria |
+| [V4_RISK_REGISTER.md](V4_RISK_REGISTER.md) | V4 risks and mitigations |
+| [V4_TEST_STRATEGY.md](V4_TEST_STRATEGY.md) | V4 verification/test strategy |
+| [A_MUSIC_COMPANION_SPEC.md](A_MUSIC_COMPANION_SPEC.md) | Authoritative Companion spec v1.1 (copied as provided) |
 | [UI_UX_ROADMAP.md](UI_UX_ROADMAP.md) | Phase-by-phase UI/UX roadmap and acceptance criteria |
 | [LOCK_SCREEN_DESIGN.md](LOCK_SCREEN_DESIGN.md) | Lock Screen 2.0 design, Android integration boundaries, settings |
 | [ANIMATION_INTERACTION_SYSTEM.md](ANIMATION_INTERACTION_SYSTEM.md) | Motion/touch/haptic system and reduced-motion rules |

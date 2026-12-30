@@ -1,0 +1,79 @@
+# V4 Core Player Audit (Phase 00)
+
+## Scope
+Audit-only. No source changes. Evidence is static (code/docs/CI) unless marked runtime-verified.
+
+## A. Main Application Experience
+
+| Feature | Status | Evidence | Notes |
+|---|---|---|---|
+| Home/main shell | Existing | `lib/main.dart`, `lib/player/player_home_state.dart` | Large stateful shell; refactor risk high. |
+| Navigation/tabs | Existing | `_tab` and tab UI in `player_home_state.dart` | Needs UX audit for clarity/RTL. |
+| Theme/accent/pure black | Existing | `AppSettings` theme fields, settings UI | Visual consistency audit needed. |
+| Responsive/tablet mode | Existing/Partial | `deviceLayout` setting + desktop/tablet code paths | Real device QA needed. |
+| Settings access/persistence | Existing | `SettingsController`, `settingsChannel`, `AppSettings` | Native bridge dependency. |
+| Loading/empty/error states | Partial | online/library/playlists have some states | Needs consistent audit across all screens. |
+| Startup/state restoration | Existing/Needs verification | settings restore, playback state refresh | Device/runtime proof pending. |
+
+## B. Music Player
+
+| Feature | Status | Evidence | Notes |
+|---|---|---|---|
+| Play/pause/next/previous/seek | Existing | `playQueue`, control commands in player state/native | Core path; protect. |
+| Queue/now-playing state | Existing | queue methods, `getQueue`, state refresh | Needs regression tests. |
+| Repeat/shuffle | Existing | playback controls/settings/state | Verify UI/state sync. |
+| Mini player | Existing | player_home_state mini player section | Source-polished; QA pending. |
+| Full Now Playing | Existing | now playing UI/lyrics/island integration | Source-polished; QA pending. |
+| Background playback/notification/lock screen | Existing | `PlaybackService.kt`, `AMusicNotification.kt`, lock settings | OEM/device QA required. |
+| Audio focus/headset/bluetooth | Existing/Needs verification | service/audio focus handling in native code (names present) | Runtime device proof required. |
+| Sleep timer | Existing | `_sleepTimerPanel`, timer controls | UX/edge-case verification needed. |
+| Crossfade/gapless | Existing/Partial | `crossfadeMs`, `gapless` settings | Real playback behavior needs device QA. |
+| Speed/pitch | Existing | `speed`, preserve pitch keys | Device QA needed. |
+| Queue persistence/named queues | Existing | `namedQueues`, queue restore paths | Migration/edge cases need tests. |
+
+## C. Local Music Library
+
+| Feature | Status | Evidence | Notes |
+|---|---|---|---|
+| MediaStore scan/permissions | Existing | MainActivity/native scan paths, Android permissions | Runtime permission flow QA needed. |
+| Search/filter/sort | Existing | `_normSearch`, advanced filters, sort modes | Recently normalized; add tests. |
+| Songs/albums/artists/genres/folders | Existing | library tabs/collections in player state | UI consistency still partial. |
+| Playlists/favorites | Existing | `playlists`, `favorites` in settings; playlist UI | Recently fixed playlist track order. |
+| Recently played/most played/forgotten/long tracks | Existing | smart playlists/stats (`_smartPlaylists`, play counts) | Needs UX validation. |
+| Duplicates/missing metadata | Existing/Partial | duplicate detection, metadata fields | Needs deeper QA. |
+| Library refresh | Existing | load library/refresh calls | Large-library performance unknown. |
+
+## D. Music Information
+
+| Feature | Status | Evidence | Notes |
+|---|---|---|---|
+| Title/artist/album/artwork/duration | Existing | track model/maps/UI | Core fields. |
+| File info/metadata edit | Existing/Partial | tag overrides/cue/metadata code paths | Confirm scope per screen. |
+| Lyrics display/fetch/offset/auto-download | Partial | lyrics methods/settings (`autoLyrics`, `lyricsOffsetMs`) | Provider/runtime reliability unproven. |
+| Lyrics sync | Partial/Needs verification | lyrics screen/offset support exists | No runtime proof. |
+
+## E. Settings & Personalization
+
+| Feature | Status | Evidence | Notes |
+|---|---|---|---|
+| Language (AR/EN) | Existing | `language` setting, localized strings in UI | Coverage audit needed. |
+| Theme/accent/font scale | Existing | `AppSettings` + UI | Contrast/RTL/font QA pending. |
+| Playback/settings categories | Existing | DSP/playback/library/update settings | Large surface; simplify carefully. |
+| Privacy/safety | Partial | local-first design; online gated | Companion/floating future needs explicit controls. |
+
+## F. Stability & Performance (static)
+
+| Area | Status | Evidence | Risk |
+|---|---|---|---|
+| Large UI/state files | Confirmed risk | `main.dart` ~166k, `player_home_state.dart` large | Regression/maintainability risk. |
+| Native bridge complexity | Confirmed risk | `MainActivity.kt` ~96k, `PlaybackService.kt` ~70k | Change risk; keep minimal. |
+| Timer/listener lifecycle | Needs verification | progress/lyrics/update timers in state | Leak/perf checks needed. |
+| Image/artwork loading | Needs verification | artwork/cache logic present | Memory/jank risk on low-end devices. |
+| CI widget tests | Known issue | `cnativeapi` GTK/X11/Xi hook in Linux CI; `continue-on-error` | Masks real widget failures. |
+
+## Priority core opportunities (for V4)
+- P0: protect playback/library/persistence; add regression coverage around queue/playlists/state restore.
+- P1: Now Playing/mini-player polish consistency, library/playlist UX completion, settings IA cleanup.
+- P1: Lyrics reliability/clear states (without new provider assumptions).
+- P2: queue/history/last-position/sleep-timer UX consolidation and accessibility pass.
+- P3: deeper personalization and advanced features only after stability and tests.
