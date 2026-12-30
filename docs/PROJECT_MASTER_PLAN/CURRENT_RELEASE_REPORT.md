@@ -1,5 +1,12 @@
 # Current Release Report — v3.3.2 (2026-12-30)
 
+## 2026-12-30 — v3.3.4 maintenance release (post-v3.3.3 bugfixes) — PENDING
+
+- Status: **IN PROGRESS / NOT YET VERIFIED PUBLISHED**.
+- Source baseline: `dsp-verification` HEAD with post-v3.3.3 bugfixes (silent auto-next transition, song menu scroll, delete API30+ result handling).
+- Version bump: `3.3.4+71` (authorized by owner request to build/publish latest v3 update).
+- CI/release verification: PENDING.
+
 ## 2026-12-30 — v3.3.3 post-release bugfixes (source only, NO new release)
 
 - Status: source fixes committed/pushed to `dsp-verification`; **no new version/tag/release/APK**.
