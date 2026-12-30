@@ -82,9 +82,12 @@ void main() {
   });
 
   testWidgets('sound tab exposes bass and 8D controls together', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(const AMusicApp());
     await tester.pump(const Duration(milliseconds: 100));
 
+    await tester.ensureVisible(find.text('Sound'));
     await tester.tap(find.text('Sound'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
@@ -108,6 +111,8 @@ void main() {
   });
 
   testWidgets('online screen hosts the browser card with site shortcuts', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
     final calls = <MethodCall>[];
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -128,6 +133,7 @@ void main() {
     await tester.pumpWidget(const AMusicApp());
     await tester.pump(const Duration(milliseconds: 100));
 
+    await tester.ensureVisible(find.text('Online'));
     await tester.tap(find.text('Online'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
@@ -193,9 +199,12 @@ void main() {
   });
 
   testWidgets('settings tab exposes theme customization', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(const AMusicApp());
     await tester.pump(const Duration(milliseconds: 100));
 
+    await tester.ensureVisible(find.text('Settings'));
     await tester.tap(find.text('Settings'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
