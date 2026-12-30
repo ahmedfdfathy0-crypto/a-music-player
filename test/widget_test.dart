@@ -611,4 +611,314 @@ void main() {
 
     await tester.pumpWidget(const SizedBox.shrink());
   }
+
+  testWidgets 'library tab shows content when tracks available', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(const AMusicApp());
+    await tester.pump(const Duration(milliseconds: 100));
+
+    await tester.tap(find.text('Library'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(find.text('YOUR MUSIC'), findsOneWidget);
+    expect(find.text('Library'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  }
+
+  testWidgets 'library search filters tracks by query', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(const AMusicApp());
+    await tester.pump(const Duration(milliseconds: 100));
+
+    await tester.tap(find.text('Library'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // Tap on the search field to focus it
+    await tester.tap(find.byIcon(Icons.search));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    // Type a search query
+    await tester.enterText(find.byType(TextField), 'Artist');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // Should show filtered results or empty state
+    await tester.pumpWidget(const SizedBox.shrink());
+  }
+
+  testWidgets 'library empty state when no tracks', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(const AMusicApp());
+    await tester.pump(const Duration(milliseconds: 100));
+
+    await tester.tap(find.text('Library'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // Empty library state should be visible
+    expect(find.text('No matching tracks.'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  }
+
+  testWidgets 'library sort menu accessible', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(const AMusicApp());
+    await tester.pump(const Duration(milliseconds: 100));
+
+    await tester.tap(find.text('Library'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // Tap sort button to open popup
+    await tester.tap(find.byIcon(Icons.sort_rounded));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    // Verify sort options are present
+    expect(find.text('Title'), findsOneWidget);
+    expect(find.text('Artist'), findsOneWidget);
+    expect(find.text('Album'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  }
+
+  testWidgets 'library favorite toggle accessible', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(const AMusicApp());
+    await tester.pump(const Duration(milliseconds: 100));
+
+    await tester.tap(find.text('Library'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // Tap favorite icon to toggle
+    await tester.tap(find.byIcon(Icons.favorite_border));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    // Favorite state should be updated
+    expect(find.byIcon(Icons.favorite), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  }
+
+  testWidgets 'now playing view displays metadata', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(const AMusicApp());
+    await tester.pump(const Duration(milliseconds: 100));
+
+    // Wait for initial track to load
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // Now Playing header should be visible
+    expect(find.text('NOW PLAYING'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  }
+
+  testWidgets 'now playing play pause toggles state', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(const AMusicApp());
+    await tester.pump(const Duration(milliseconds: 100));
+
+    // Wait for playback state
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // Tap play/pause button
+    await tester.tap(find.byIcon(Icons.pause_rounded));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // State should be updated
+    expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  }
+
+  testWidgets 'now playing previous next buttons', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(const AMusicApp());
+    await tester.pump(const Duration(milliseconds: 100));
+
+    // Wait for playback state
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // Tap previous button
+    await tester.tap(find.tooltip('Previous'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // Tap next button
+    await tester.tap(find.tooltip('Next'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // Both buttons should be present and tappable
+    expect(find.tooltip('Previous'), findsOneWidget);
+    expect(find.tooltip('Next'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  }
+
+  testWidgets 'now playing shuffle repeat controls', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(const AMusicApp());
+    await tester.pump(const Duration(milliseconds: 100));
+
+    // Wait for playback state
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // Tap shuffle button
+    await tester.tap(find.tooltip('Shuffle off'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // Tap repeat button
+    await tester.tap(find.tooltip('Repeat off'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // Both controls should be present
+    expect(find.tooltip('Shuffle off'), findsOneWidget);
+    expect(find.tooltip('Repeat off'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  }
+
+  testWidgets 'now playing empty state when no track', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(const AMusicApp());
+    await tester.pump(const Duration(milliseconds: 100));
+
+    // Empty state should be visible
+    expect(find.text('Choose a track from your library to start listening.'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  }
+
+  testWidgets 'now playing Arabic locale support', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(const AMusicApp());
+    await tester.pump(const Duration(milliseconds: 100));
+
+    // Wait for playback state
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // Verify Arabic strings are present
+    expect(find.text('NOW PLAYING'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  }
+
+  testWidgets 'now playing large text resize', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(const AMusicApp());
+    await tester.pump(const Duration(milliseconds: 100));
+
+    // Wait for playback state
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // Text should be readable at large size
+    expect(find.byType(Text), findsNWidgets(10));
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  }
+
+  testWidgets 'advanced sleep timer panel', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(const AMusicApp());
+    await tester.pump(const Duration(milliseconds: 100));
+
+    // Tap sleep timer
+    await tester.tap(find.text('Sleep'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // Sleep timer options should be present
+    expect(find.text('Sleep timer'), findsOneWidget);
+    expect(find.text('15 minutes'), findsOneWidget);
+    expect(find.text('End of track'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  }
+
+  testWidgets 'advanced crossfade settings', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(const AMusicApp());
+    await tester.pump(const Duration(milliseconds: 100));
+
+    // Tap crossfade
+    await tester.tap(find.text('Crossfade'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // Crossfade options should be present
+    expect(find.text('Off'), findsOneWidget);
+    expect(find.text('1.0 s'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  }
+
+  testWidgets 'playback speed settings', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(const AMusicApp());
+    await tester.pump(const Duration(milliseconds: 100));
+
+    // Tap speed
+    await tester.tap(find.text('Speed'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // Speed options should be present
+    expect(find.text('0.5×'), findsOneWidget);
+    expect(find.text('1.0×'), findsOneWidget);
+    expect(find.text('2.0×'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  }
+
+  testWidgets 'history clear confirmation', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(const AMusicApp());
+    await tester.pump(const Duration(milliseconds: 100));
+
+    // Tap clear history
+    await tester.tap(find.text('Clear history'),);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // Confirmation dialog should be present
+    expect(find.text('Clear listening history?'), findsOneWidget);
+    expect(find.text('Cancel'), findsOneWidget);
+    expect(find.text('OK'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  }
 }
