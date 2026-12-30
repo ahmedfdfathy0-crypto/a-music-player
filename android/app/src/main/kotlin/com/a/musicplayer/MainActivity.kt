@@ -943,7 +943,18 @@ class MainActivity : FlutterActivity() {
             result?.success(rows)
         } else if (requestCode == deleteRequestCode) {
             if (resultCode == RESULT_OK) {
-                finishPendingDelete()
+                // Android 11+ (API 30+): MediaStore.createDeleteRequest() already deleted
+                // the file when the user approved. A second delete can return 0 rows and
+                // falsely report cancellation/failure.
+                if (Build.VERSION.SDK_INT >= 30) {
+                    val result = pendingDeleteResult
+                    clearPendingDelete()
+                    result?.success(true)
+                } else {
+                    // API 29: RecoverableSecurityException grants write access; we must
+                    // perform the actual deletion now.
+                    finishPendingDelete()
+                }
             } else {
                 val result = pendingDeleteResult
                 clearPendingDelete()
@@ -1042,8 +1053,14 @@ class MainActivity : FlutterActivity() {
                             Manifest.permission.WRITE_EXTERNAL_STORAGE,
                         ) == PackageManager.PERMISSION_GRANTED
                     ) {
+                        // Permission already granted; retry the actual delete.
                         clearPendingDelete()
-                        result.error("DELETE_FAILED", error.message, null)
+                        try {
+                            val retried = contentResolver.delete(uri, null, null)
+                            result.success(retried > 0)
+                        } catch (retryError: Exception) {
+                            result.error("DELETE_FAILED", retryError.message, null)
+                        }
                     } else {
                         requestPermissions(
                             arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE),

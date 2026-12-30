@@ -7745,10 +7745,16 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
       context: context,
       backgroundColor: _panel,
       showDragHandle: true,
+      isScrollControlled: true,
       builder: (sheet) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(context).height * 0.85,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
             ListTile(
               leading: _Artwork(albumId: track.albumId, size: 42, art: _albumArt),
               title: Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -7896,6 +7902,8 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
             ),
             const SizedBox(height: 8),
           ],
+        ),
+          ),
         ),
       ),
     );

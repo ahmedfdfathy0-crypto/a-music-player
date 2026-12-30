@@ -1,5 +1,13 @@
 # Current Release Report — v3.3.2 (2026-12-30)
 
+## 2026-12-30 — v3.3.3 post-release bugfixes (source only, NO new release)
+
+- Status: source fixes committed/pushed to `dsp-verification`; **no new version/tag/release/APK**.
+- Baseline remains published `v3.3.3` (`3.3.3+70`, tag `v3.3.3` -> `a8f304ee04060fa7fb7200d9f20345b178c76767`).
+- Fixes: auto-next silent transition (crossfade transitionGain reset/fade-in suppression, sleep pause-at-end sync; DSP untouched), song menu bottom-sheet scroll/clipping, delete API30+ false-failure handling.
+- Project Shield: BLOCKED (package unavailable).
+- Verification: playback guards PASS; release rules PASS; git diff --check PASS; Flutter/Android/device tests NOT EXECUTED.
+
 ## 2026-12-30 — v3.3.3 maintenance hotfix (auto-next track) — PENDING PUBLISH VERIFICATION
 
 - Status: **IN PROGRESS / NOT YET VERIFIED PUBLISHED** (this section updated before CI/release confirmation).

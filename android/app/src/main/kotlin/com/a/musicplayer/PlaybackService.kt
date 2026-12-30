@@ -185,16 +185,26 @@ class PlaybackService : MediaLibraryService() {
     @Volatile private var sleepAfterTracks = 0
     @Volatile private var sleepAtAlbumEnd = false
     private var sleepAlbumKey: String? = null
+    // Prevents the crossfade fade-in from silencing a track that just started
+    // after an automatic/manual media transition. Cleared once playback passes
+    // the fade-in window.
+    @Volatile private var suppressFadeInForMediaId: String? = null
     private val sleepTick = object : Runnable {
         override fun run() {
             if (!::player.isInitialized) return
             if (sleepEndsAtTrackEnd) {
                 val duration = player.duration
                 val remaining = if (duration > 0) duration - player.currentPosition else -1L
-                if (remaining in 0..FADE_MS) {
-                    player.volume = (remaining.toFloat() / FADE_MS.toFloat()).coerceIn(0f, 1f)
+                when {
+                    duration > 0 && remaining <= 0L -> {
+                        expireSleepTimer()
+                    }
+                    remaining in 0..FADE_MS -> {
+                        player.volume = (remaining.toFloat() / FADE_MS.toFloat()).coerceIn(0f, 1f)
+                        mainHandler.postDelayed(this, 250L)
+                    }
+                    else -> mainHandler.postDelayed(this, 250L)
                 }
-                mainHandler.postDelayed(this, 250L)
                 return
             }
             if (sleepAfterTracks > 0 || sleepAtAlbumEnd) {
@@ -203,10 +213,16 @@ class PlaybackService : MediaLibraryService() {
                 val duration = player.duration
                 val remaining = if (duration > 0) duration - player.currentPosition else -1L
                 val lastOne = sleepAfterTracks == 1 || (sleepAtAlbumEnd && nextItemStartsNewAlbum())
-                if (lastOne && remaining in 0..FADE_MS) {
-                    player.volume = (remaining.toFloat() / FADE_MS.toFloat()).coerceIn(0f, 1f)
+                when {
+                    lastOne && duration > 0 && remaining <= 0L -> {
+                        expireSleepTimer()
+                    }
+                    lastOne && remaining in 0..FADE_MS -> {
+                        player.volume = (remaining.toFloat() / FADE_MS.toFloat()).coerceIn(0f, 1f)
+                        mainHandler.postDelayed(this, 250L)
+                    }
+                    else -> mainHandler.postDelayed(this, 250L)
                 }
-                mainHandler.postDelayed(this, 250L)
                 return
             }
             if (sleepDeadlineMs <= 0L) return
@@ -232,12 +248,18 @@ class PlaybackService : MediaLibraryService() {
                 if (fade > 0 && player.isPlaying) {
                     val position = player.currentPosition
                     val duration = player.duration
+                    val currentId = player.currentMediaItem?.mediaId
+                    val suppressFadeIn = suppressFadeInForMediaId != null &&
+                        suppressFadeInForMediaId == currentId
                     val gain = when {
-                        position < fade -> position.toFloat() / fade
+                        position < fade && !suppressFadeIn -> position.toFloat() / fade
                         duration > 0 && duration - position < fade -> (duration - position).toFloat() / fade
                         else -> 1f
                     }
                     dspProcessor.transitionGain = gain.coerceIn(0f, 1f)
+                    if (suppressFadeIn && position >= fade) {
+                        suppressFadeInForMediaId = null
+                    }
                 } else {
                     dspProcessor.transitionGain = 1f
                 }
@@ -516,6 +538,15 @@ class PlaybackService : MediaLibraryService() {
                 recordHistory(mediaItem)
                 applyReplayGain(mediaItem)
                 AWidgetProvider.refreshAll(this@PlaybackService)
+                // Auto/manual transitions must start audible. Crossfade fade-out at the
+                // end of the previous track may have driven transitionGain toward 0.
+                // Reset gain and suppress the start-of-track fade-in for this item.
+                suppressFadeInForMediaId = mediaItem?.mediaId
+                dspProcessor.transitionGain = 1f
+                // Restore volume unless a timed sleep fade is actively controlling it.
+                if (sleepDeadlineMs <= 0L) {
+                    player.volume = 1f
+                }
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
                     if (sleepEndsAtTrackEnd) expireSleepTimer()
                     if (sleepAfterTracks > 0) {
@@ -526,6 +557,8 @@ class PlaybackService : MediaLibraryService() {
                         expireSleepTimer()
                     }
                 }
+                // Sleep "after N tracks"/album boundary may now target the current track.
+                syncPauseAtEndForSleep()
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -885,8 +918,9 @@ class PlaybackService : MediaLibraryService() {
     fun setGapless(enabled: Boolean) {
         gapless = enabled
         // Keep preference for compatibility/UI, but do not pause at end of each
-        // media item (that breaks automatic next-track playback).
-        if (::player.isInitialized) player.pauseAtEndOfMediaItems = false
+        // media item for normal playback (that breaks automatic next-track playback).
+        // Sleep-timer "end of track / last track" may temporarily require pausing.
+        syncPauseAtEndForSleep()
         preferences.edit().putBoolean("gapless", enabled).apply()
     }
 
@@ -1106,6 +1140,7 @@ class PlaybackService : MediaLibraryService() {
             sleepAfterTracks = 0
             sleepAtAlbumEnd = false
             sleepAlbumKey = null
+            syncPauseAtEndForSleep()
             return
         }
         sleepMinutes = minutes
@@ -1115,6 +1150,7 @@ class PlaybackService : MediaLibraryService() {
         sleepAlbumKey = if (endOfAlbum && ::player.isInitialized) albumKey(player.currentMediaItem) else null
         sleepDeadlineMs = if (endOfTrack || tracks > 0 || endOfAlbum) 0L
             else SystemClock.elapsedRealtime() + minutes * 60_000L
+        syncPauseAtEndForSleep()
         mainHandler.post(sleepTick)
     }
 
@@ -1130,6 +1166,19 @@ class PlaybackService : MediaLibraryService() {
         return albumKey(player.getMediaItemAt(index)) != albumKey(player.currentMediaItem)
     }
 
+    /**
+     * Sleep-timer "end of track / last track / album boundary" means stop at
+     * the end of the current media item. Normal playback must keep
+     * pauseAtEndOfMediaItems=false so auto-next works (v3.3.3 fix).
+     */
+    private fun syncPauseAtEndForSleep() {
+        if (!::player.isInitialized) return
+        val shouldPause = sleepEndsAtTrackEnd ||
+            sleepAfterTracks == 1 ||
+            (sleepAtAlbumEnd && nextItemStartsNewAlbum())
+        player.pauseAtEndOfMediaItems = shouldPause
+    }
+
     private fun expireSleepTimer() {
         mainHandler.removeCallbacks(sleepTick)
         sleepDeadlineMs = 0L
@@ -1141,7 +1190,12 @@ class PlaybackService : MediaLibraryService() {
         if (::player.isInitialized) {
             player.pause()
             player.volume = 1f
+            syncPauseAtEndForSleep()
         }
+        // Restore gain so the next manual play is audible even if a crossfade
+        // fade-out had driven transitionGain toward 0.
+        dspProcessor.transitionGain = 1f
+        suppressFadeInForMediaId = null
     }
 
     fun sleepRemainingMs(): Long = when {

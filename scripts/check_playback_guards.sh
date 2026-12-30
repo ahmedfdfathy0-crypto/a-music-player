@@ -25,13 +25,16 @@ check "togglePlay handles ENDED" "Player\\.STATE_ENDED" "$SERVICE"
 check "togglePlay handles IDLE" "Player\\.STATE_IDLE" "$SERVICE"
 # Auto-next must not be blocked by pausing at the end of every media item.
 # pauseAtEndOfMediaItems=true pauses after each track (PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM),
-# which breaks automatic queue advance. Keep it false and let ExoPlayer handle transitions.
+# which breaks automatic queue advance. Keep it false for normal playback and let ExoPlayer handle transitions.
+# (Sleep-timer stop-at-end-of-track may set it conditionally via syncPauseAtEndForSleep.)
 if grep -qE 'pauseAtEndOfMediaItems\s*=\s*(!gapless|true)' "$SERVICE"; then
   echo "FAIL: pauseAtEndOfMediaItems must not pause after every track (breaks auto-next)"
   fail=1
 else
   echo "ok:   pauseAtEndOfMediaItems does not block auto-next"
 fi
+check "transition resets transitionGain for audible auto-next" "dspProcessor.transitionGain = 1f" "$SERVICE"
+check "crossfade fade-in suppressed for transitioned item" "suppressFadeInForMediaId" "$SERVICE"
 check "manifest declares the media playback service" 'foregroundServiceType="mediaPlayback"' "$MANIFEST"
 check "manifest keeps the task alive (stopWithTask=false)" 'android:stopWithTask="false"' "$MANIFEST"
 check "manifest declares the MediaSessionService action" 'androidx\.media3\.session\.MediaSessionService' "$MANIFEST"

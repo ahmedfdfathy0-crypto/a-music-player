@@ -40,6 +40,16 @@ NOT STARTED | IN PROGRESS | IMPLEMENTED | TESTING PENDING | VERIFIED | BLOCKED
 - No signing/identity/package/release-config/DSP/Local Library/Online playback-scope changes. Protected files untouched.
 
 
+
+## 2026-12-30 — V3.3.3 post-release bugfixes (Stage 1, source pushed)
+
+- Baseline preserved: `v3.3.3` / `3.3.3+70` (no version bump, no release/tag/build).
+- Fixed (source): auto-next silent playback after transition (crossfade transitionGain reset + fade-in suppression for transitioned item; sleep pause-at-end sync; no DSP changes).
+- Fixed (source): song menu bottom-sheet clipping (`_showTrackActions` scrollable with max height).
+- Fixed (source): Android delete result handling (API 30+ createDeleteRequest success treated as success; API 29 consent flow preserved; <29 permission-granted retry).
+- Project Shield: BLOCKED — required package not available in workspace.
+- Checks: playback guards PASS, release rules PASS, git diff --check PASS. Flutter/Gradle/device tests NOT EXECUTED.
+
 ## 2026-12-30 — Playback Hotfix 3.3.3 (auto-next track, V4 paused)
 
 - V4 implementation paused by owner instruction for urgent playback hotfix. V4 docs preserved.
