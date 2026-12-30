@@ -14,7 +14,7 @@ Fix confirmed player/library UX defects, stabilize state flows, unify loading/em
 - Song actions bottom-sheet clipping fixed (scrollable, bounded height).
 - Delete flow hardened for API 30+ system delete result; delete confirmation semantics preserved.
 - Added static guards: `scripts/check_playback_guards.sh` extended; `scripts/check_delete_guards.sh` added.
-- CI recovery: APK workflow now installs Linux GTK/X11/Xi deps for widget tests, runs delete guard, and no longer marks widget tests `continue-on-error` (source-level fix; remote CI result pending next run).
+- CI recovery: APK workflow installs Linux GTK/X11/Xi deps for widget tests and runs delete guard. Widget tests are blocking (no continue-on-error). Remote CI showed tests now execute (GTK env fixed) but 4 pre-existing failures remain: `desktop_player_test.dart: removing an entry before the current one shifts the index with it`, `widget_test.dart: sound tab exposes bass and 8D controls together`, `widget_test.dart: online screen hosts the browser card with site shortcuts`, `widget_test.dart: settings tab exposes theme customization` (51 passed, 4 failed on run 52740113124). Not caused by this mission's code changes; require Flutter-capable local debugging.
 - Small UX stabilization: library error state now offers explicit Retry action (localized).
 
 ## Not completed (remaining Phase 01)
