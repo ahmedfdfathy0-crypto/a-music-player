@@ -536,4 +536,79 @@ void main() {
 
     await tester.pumpWidget(const SizedBox.shrink());
   }
+
+  testWidgets 'sleep timer panel accessible', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(const AMusicApp());
+    await tester.pump(const Duration(milliseconds: 100));
+
+    // Tap sleep timer
+    await tester.tap(find.text('Sleep'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // Sleep timer options should be present
+    expect(find.text('Sleep timer'), findsOneWidget);
+    expect(find.text('15 minutes'), findsOneWidget);
+    expect(find.text('End of track'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  }
+
+  testWidgets 'crossfade settings accessible', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(const AMusicApp());
+    await tester.pump(const Duration(milliseconds: 100));
+
+    // Tap crossfade
+    await tester.tap(find.text('Crossfade'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // Crossfade options should be present
+    expect(find.text('Off'), findsOneWidget);
+    expect(find.text('1.0 s'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  }
+
+  testWidgets 'playback speed settings accessible', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(const AMusicApp());
+    await tester.pump(const Duration(milliseconds: 100));
+
+    // Tap speed
+    await tester.tap(find.text('Speed'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // Speed options should be present
+    expect(find.text('0.5×'), findsOneWidget);
+    expect(find.text('1.0×'), findsOneWidget);
+    expect(find.text('2.0×'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  }
+
+  testWidgets 'history clear confirmation accessible', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(const AMusicApp());
+    await tester.pump(const Duration(milliseconds: 100));
+
+    // Tap clear history
+    await tester.tap(find.text('Clear history'),);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // Confirmation dialog should be present
+    expect(find.text('Clear listening history?'), findsOneWidget);
+    expect(find.text('Cancel'), findsOneWidget);
+    expect(find.text('OK'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  }
 }
