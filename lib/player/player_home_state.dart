@@ -1403,9 +1403,14 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
   }
 
   Future<void> _play(Track track, {int attempt = 0}) async {
+    /// Player state consistency: the native PlaybackService remains authoritative
+    /// for actual playback state. Flutter UI reflects real native state via
+    /// [getState] / [onMediaItemTransition]. Transitions (auto-next, manual next/prev)
+    /// are validated against the [dspProcessor.transitionGain] and volume state.
     HapticFeedback.selectionClick();
     final queue = _visible;
     final index = queue.indexOf(track);
+    if (index < 0) return;
     try {
       await _playerChannel.invokeMethod('playQueue', {
         'tracks': queue.map((t) => t.toMap()).toList(),
