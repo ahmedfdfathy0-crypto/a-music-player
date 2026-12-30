@@ -60,10 +60,17 @@ NOT STARTED | IN PROGRESS | IMPLEMENTED | TESTING PENDING | VERIFIED | BLOCKED
 ## 2026-12-30 — V4 Phase 00 Audit/Roadmap (dsp-verification)
 
 - Audit/planning only. No app source/version/build/release changes.
-- Baseline verified: `v3.3.2` tag -> `9cd994aea1e6de5780add4077023ffcbc324d52e`; branch `dsp-verification` HEAD `9487f999ad41e4a277d33e745e38fbe554004d06` at phase start.
-- Companion spec found in owner uploads and copied as-is to `docs/PROJECT_MASTER_PLAN/A_MUSIC_COMPANION_SPEC.md`.
-- Created V4 audit/roadmap/risk/test docs; updated README/status.
+- Baseline verified: `v3.3.2` tag -> `9cd994aea1e6de5780add4077023ffcbc324d52e`; branch `dsp-verification` HEAD at phase start.
+- Six V4 Phase 00 docs created with evidence-based classifications (existing/partial/needs-verification) and P0-P4 roadmap integration:
+  - `V4_COMPLETE_PROJECT_AUDIT.md` — full audit with classifications and roadmap
+  - `V4_MASTER_ROADMAP.md` — phased roadmap P0-P4 with classifications
+  - `V4_CORE_PLAYER_AUDIT.md` — core player audit with classifications per feature
+  - `V4_COMPANION_INTEGRATION_PLAN.md` — companion spec mapped, classification added
+  - `V4_RISK_REGISTER.md` — 12 risks classified (11 existing, 1 needs-verification)
+  - `V4_TEST_STRATEGY.md` — test strategy with static/automated/device layers classified
+- Companion spec found in owner uploads and copied as-is to `docs/PROJECT_MASTER_PLAN/A_MUSIC_COMPANION_SPEC.md`
 - Frozen/protected confirmed: DSP, playback architecture, Local Library, signing/appId/version/release config, Online Music feature expansion.
+- No source-code changes made in Phase 00; all work is audit/planning/documentation.
 
 
 ## 2026-12-30 — V4 Phase 01 Started (Core Player Foundation / Critical UX)

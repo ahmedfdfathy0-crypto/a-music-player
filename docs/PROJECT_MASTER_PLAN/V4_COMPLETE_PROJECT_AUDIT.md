@@ -74,7 +74,7 @@
 - Playback architecture (Media3/MediaSession/PlaybackService/MainActivity/player channel) — no second player/service/session.
 - Local Library behavior/persistence/identity.
 - Signing identity/keystore/secrets/appId/namespace/release config.
-- Version unchanged in Phase 00 (`3.3.2+69` remains).
+- Version unchanged in Phase 00 (`3.3.2+69` remains). No source-code changes made in this phase.
 - Online Music development frozen (foundation preserved).
 - No APK/AAB, no GitHub Release, no main merge.
 

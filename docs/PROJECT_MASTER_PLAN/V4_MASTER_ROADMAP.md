@@ -33,6 +33,18 @@ Deliver A Music Generation 4 as a stable, polished Android music player with a f
 | 11 Accessibility, Security & Localization | P1/P2 | AR/EN, screen reader, touch targets, font scale, privacy/security hardening | all feature phases | Accessibility checklist pass; no secrets/unsafe pack execution. |
 | 12 Full Integration, Regression & V4 Stabilization | P0 | End-to-end QA, regression fixes, release readiness docs (no release unless authorized) | all | Test matrix completed; blocking defects closed/documented; owner go/no-go package. |
 
+## P0–P4 Phased Roadmap with Classifications
+
+| Phase | Priority | Classification | Objective | Exit Criteria |
+|---|---:|---|---|---|
+| 00 | P0 | existing | Audit & roadmap production with evidence-based classifications | Docs created, repo verified, no source/version changes; all six Phase 00 docs complete. |
+| 01 | P0/P1 | partial | Core player foundation & critical UX fixes | Targeted fixes; no playback/DSP regressions; docs updated with classifications; git diff --check PASS. |
+| 02 | P1 | partial | Local library improvements | Library behaviors verified; no ID/persistence breakage; tests added for touched flows. |
+| 03 | P1 | partial | Now Playing & playback experience polish | No queue/state desync; RTL/font/accessibility pass; playback tests pass. |
+| 04 | P2 | needs-verification | Advanced player features | Feature flags consistent; device QA checklist completed; runtime validation. |
+| 05 | P0/P2 | needs-verification | Companion architecture skeleton | Feature disabled by default; no playback impact; unit tests for state/validation. |
+| 06-12 | P2/P3/P4 | defective (planned, not started) | In-app/floating companion, accessibility | Companion on/off works; no jank/crash; accessibility checklist; companion tests NOT EXECUTED. |
+
 ## Recommended sequence (actual)
 1. Phase 01 (P0/P1) before Companion code.
 2. Phase 02/03 in parallel only where files do not conflict.
