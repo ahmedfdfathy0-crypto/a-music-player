@@ -1,8 +1,10 @@
 import 'dart:async';
 
+// Flutter 3.50 deprecates the bundled Material library in favor of the external
+// material_ui package; this project deliberately stays on Flutter's bundled API.
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 
-import '../data/jamendo_config.dart';
 import '../data/jamendo_provider.dart';
 import '../domain/online_entities.dart';
 import '../domain/online_errors.dart';
@@ -12,12 +14,12 @@ class JamendoSearchScreen extends StatefulWidget {
     super.key,
     required this.tr,
     required this.accent,
-    JamendoProvider? provider,
-  }) : _provider = provider;
+    this.provider,
+  });
 
   final String Function(String) tr;
   final Color accent;
-  final JamendoProvider? _provider;
+  final JamendoProvider? provider;
 
   @override
   State<JamendoSearchScreen> createState() => _JamendoSearchScreenState();
@@ -35,14 +37,14 @@ class _JamendoSearchScreenState extends State<JamendoSearchScreen> {
   @override
   void initState() {
     super.initState();
-    _provider = widget._provider ?? JamendoProvider();
+    _provider = widget.provider ?? JamendoProvider();
   }
 
   @override
   void dispose() {
     _debounce?.cancel();
     _controller.dispose();
-    if (widget._provider == null) _provider.dispose();
+    if (widget.provider == null) _provider.dispose();
     super.dispose();
   }
 
