@@ -377,4 +377,110 @@ void main() {
 
     await tester.pumpWidget(const SizedBox.shrink());
   }
+
+  testWidgets('now playing view displays track metadata', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(const AMusicApp());
+    await tester.pump(const Duration(milliseconds: 100));
+
+    // Wait for initial track to load
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // Now Playing header should be visible
+    expect(find.text('NOW PLAYING'), findsOneWidget);
+
+    // Track title should be displayed
+    expect(find.text('Track'), findsOneWidget); // placeholder - actual title from mock
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('now playing play pause toggles state', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(const AMusicApp());
+    await tester.pump(const Duration(milliseconds: 100));
+
+    // Wait for playback state
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // Tap play/pause button
+    await tester.tap(find.byIcon(Icons.pause_rounded));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // State should be updated
+    expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  }
+
+  testWidgets 'now playing previous next buttons accessible', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(const AMusicApp());
+    await tester.pump(const Duration(milliseconds: 100));
+
+    // Wait for playback state
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // Tap previous button
+    await tester.tap(find.tooltip('Previous'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // Tap next button
+    await tester.tap(find.tooltip('Next'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // Both buttons should be present and tappable
+    expect(find.tooltip('Previous'), findsOneWidget);
+    expect(find.tooltip('Next'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  }
+
+  testWidgets 'now playing shuffle repeat controls', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(const AMusicApp());
+    await tester.pump(const Duration(milliseconds: 100));
+
+    // Wait for playback state
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // Tap shuffle button
+    await tester.tap(find.tooltip('Shuffle off'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // Tap repeat button
+    await tester.tap(find.tooltip('Repeat off'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // Both controls should be present
+    expect(find.tooltip('Shuffle off'), findsOneWidget);
+    expect(find.tooltip('Repeat off'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  }
+
+  testWidgets 'now playing empty state when no track', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(const AMusicApp());
+    await tester.pump(const Duration(milliseconds: 100));
+
+    // Empty state should be visible
+    expect(find.text('Choose a track from your library to start listening.'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  }
 }
