@@ -20,9 +20,10 @@ void main() {
   test('removing an entry before the current one shifts the index with it',
       () async {
     final player = newPlayer();
-    for (final id in ['a', 'b', 'c', 'd']) {
-      await player.handle(MethodCall('playNext', {'track': track(id)}));
-    }
+    await player.handle(MethodCall('playQueue', {
+      'tracks': [for (final id in ['a', 'b', 'c', 'd']) track(id)],
+      'index': 0,
+    }));
 
     // Move the current track A from 0 to 2: queue [b, c, a, d], index 2.
     await player.handle(const MethodCall('moveInQueue', {'from': 0, 'to': 2}));
