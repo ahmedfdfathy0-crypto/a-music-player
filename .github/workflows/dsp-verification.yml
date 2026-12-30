@@ -2,6 +2,8 @@ name: DSP Verification
 
 on:
   workflow_dispatch:
+  push:
+    branches: [dsp-verification]
 
 permissions:
   contents: read
