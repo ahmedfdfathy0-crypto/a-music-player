@@ -1,7 +1,7 @@
-/// Domain entities for the A Music Companion feature (Phase 05 skeleton).
-///
-/// This is intentionally small and local-only. It does not own playback
-/// state and does not introduce network/AI behavior.
+// Domain entities for the A Music Companion feature (Phase 05 skeleton).
+//
+// This is intentionally small and local-only. It does not own playback
+// state and does not introduce network/AI behavior.
 
 enum CompanionEvent {
   idle,
