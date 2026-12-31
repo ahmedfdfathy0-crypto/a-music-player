@@ -22,3 +22,14 @@
 - Test counts are actual counts from CI logs (`All tests passed!` line).
 - 177 includes nexus welcome policy tests and FOOBAR app settings persistence test present in those commits.
 - No tests were weakened/disabled/skipped.
+
+
+## CI Evidence (post-diagnostics)
+
+| Run ID | Commit | Branch | Analyzer | Guards | Tests | Conclusion |
+|---:|---|---|---|---|---:|---|
+| 53024692442 | 1ebd17fe09f0ba8513ed798bed2c02e2c364cc08 | v4-development | PASS (ran in 12.7s) | PASS | 181 passed, 0 failed, 0 skipped | success |
+| 53025651653 | 5b91fd069f43ef4220935804da8fbaf9fc136a03 | v4-development | PASS (ran in 10.7s) | PASS | 183 passed, 0 failed, 0 skipped | success |
+
+- Source: GitHub Actions V4 Verification workflow logs (`gh run view --log`).
+- Scope: Flutter analyze + playback/delete/release guards + flutter test. No device audio tests.
