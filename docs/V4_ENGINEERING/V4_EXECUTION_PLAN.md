@@ -10,6 +10,7 @@
 8. [x] Phase 02 (library search/sort/filter slice): extracted `normalizeSearchQuery`, `trackMatchesSearchQuery`, `compareTracksForSortMode`, and `trackPassesLibraryFilter` from `_visible`; focused tests added (`test/player/normalize_search_query_test.dart`, `test/player/library_search_sort_test.dart`).
 9. [ ] Phase 05: clean companion domain/controller skeleton + tests (no fake integration).
 10. [ ] Phase 06+: only after real implementation + CI evidence.
+12. [x] Phase 03 slice: extracted Now Playing duration resolution (`resolveNowPlayingDuration`) and position clamping (`clampNowPlayingPosition`) from `_nowPlayingView`; focused tests added (`test/player/now_playing_state_test.dart`).
 11. [ ] Continue by roadmap dependency order; record blockers/device-not-executed.
 
 ## Immediate next action
