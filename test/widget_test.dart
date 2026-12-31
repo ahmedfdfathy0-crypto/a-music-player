@@ -288,7 +288,7 @@ void main() {
     // Empty library state should be visible when no tracks exist
     expect(find.text('No music found on this device. Add audio files and refresh.'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
-  }
+  });
 
   testWidgets('library sort menu is accessible', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1200, 900));
@@ -311,7 +311,7 @@ void main() {
     expect(find.text('Album'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
-  }
+  });
 
   testWidgets('library rapid typing updates filter', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1200, 900));
@@ -333,7 +333,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
 
     await tester.pumpWidget(const SizedBox.shrink());
-  }
+  });
 
   testWidgets('library favorite toggle is accessible', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1200, 900));
@@ -354,7 +354,7 @@ void main() {
     expect(find.byIcon(Icons.favorite), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
-  }
+  });
 
   testWidgets('library add to playlist menu is accessible', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1200, 900));
@@ -376,7 +376,7 @@ void main() {
     expect(find.text('Play next'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
-  }
+  });
 
   testWidgets('now playing view displays track metadata', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1200, 900));
@@ -416,7 +416,7 @@ void main() {
     expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
-  }
+  });
 
   testWidgets('now playing previous next buttons accessible', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1200, 900));
@@ -443,7 +443,7 @@ void main() {
     expect(find.byTooltip('Next'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
-  }
+  });
 
   testWidgets('now playing shuffle repeat controls', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1200, 900));
@@ -470,7 +470,7 @@ void main() {
     expect(find.byTooltip('Repeat off'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
-  }
+  });
 
   testWidgets('now playing empty state when no track', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1200, 900));
@@ -482,7 +482,7 @@ void main() {
     expect(find.text('Choose a track from your library to start listening.'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
-  }
+  });
 
   testWidgets('now playing queue interaction accessible', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1200, 900));
@@ -503,7 +503,7 @@ void main() {
     expect(find.text('Queue'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
-  }
+  });
 
   testWidgets('now playing arabic locale support', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1200, 900));
@@ -519,7 +519,7 @@ void main() {
     expect(find.text('NOW PLAYING'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
-  }
+  });
 
   testWidgets('now playing large text resize', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1200, 900));
@@ -535,7 +535,7 @@ void main() {
     expect(find.byType(Text), findsNWidgets(10));
 
     await tester.pumpWidget(const SizedBox.shrink());
-  }
+  });
 
   testWidgets('sleep timer panel accessible', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1200, 900));
@@ -554,7 +554,7 @@ void main() {
     expect(find.text('End of track'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
-  }
+  });
 
   testWidgets('crossfade settings accessible', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1200, 900));
@@ -572,7 +572,7 @@ void main() {
     expect(find.text('1.0 s'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
-  }
+  });
 
   testWidgets('playback speed settings accessible', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1200, 900));
@@ -591,7 +591,7 @@ void main() {
     expect(find.text('2.0×'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
-  }
+  });
 
   testWidgets('history clear confirmation accessible', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1200, 900));
@@ -610,5 +610,5 @@ void main() {
     expect(find.text('OK'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
-  }
+  });
 }
