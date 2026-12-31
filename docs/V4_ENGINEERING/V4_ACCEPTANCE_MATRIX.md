@@ -4,7 +4,7 @@
 |---|---|---|---|---|
 | 00 | Audit & roadmap/docs exist | SOURCE_ONLY/PARTIAL | `docs/PROJECT_MASTER_PLAN/V4_*` present | roadmap/specs exist; not a runtime acceptance |
 | 01 | Core player foundation & critical UX | PARTIAL | `docs/PROJECT_MASTER_PLAN/V4_PHASE_01_STATUS.md`, V3.3.5 fixes, CI green for v3.3.5 | device/runtime validation NOT EXECUTED; acceptance table in `V4_PHASE_01_ACCEPTANCE.md` |
-| 02 | Local library improvements | PARTIAL (search/sort/filter extraction + focused tests; other slices pending) | `test/player/normalize_search_query_test.dart`, `test/player/library_search_sort_test.dart` | scan/refresh/favorites/playlists slices still pending |
+| 02 | Local library improvements | PARTIAL (search/sort/filter slice extracted + tested; scan/refresh/delete covered by existing desktop_library tests; favorites/playlists dedicated tests still pending) | `test/player/normalize_search_query_test.dart`, `test/player/library_search_sort_test.dart`, `test/desktop_library_test.dart` | scan/refresh/delete/missing-file behavior covered by existing tests; favorites/playlists dedicated tests pending |
 | 03 | Now Playing & playback experience | PARTIAL (existing UI exists) | source exists | needs V4 acceptance evidence |
 | 04 | Advanced player features | PARTIAL | existing sleep timer/crossfade/speed code paths exist | runtime/device verification pending |
 | 05 | Companion architecture & asset foundation | NOT_STARTED (scaffold preserved only) | preserved files on `origin/v4-preservation` | scaffold not integrated/tested |
