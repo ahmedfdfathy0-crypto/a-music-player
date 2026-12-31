@@ -87,23 +87,29 @@ void main() {
     await tester.pumpWidget(const AMusicApp());
     await tester.pump(const Duration(milliseconds: 100));
 
-    await tester.ensureVisible(find.text('Sound'));
-    await tester.ensureVisible(find.text('Sound').first);
-    await tester.tap(find.text('Sound').first, warnIfMissed: false);
+    final rail = find.byType(NavigationRail);
+    if (rail.evaluate().isNotEmpty) {
+      await tester.tap(find.descendant(of: rail, matching: find.byIcon(Icons.graphic_eq_outlined)));
+    } else {
+      await tester.tap(find.text('Sound').last);
+    }
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
 
+    final verticalScrollable = find.byWidgetPredicate(
+      (w) => w is Scrollable && (w.axisDirection == AxisDirection.down || w.axisDirection == AxisDirection.up),
+    );
     await tester.scrollUntilVisible(
       find.text('BASS'),
       300,
-      scrollable: find.byType(Scrollable).first,
+      scrollable: verticalScrollable.first,
     );
     expect(find.text('BASS'), findsOneWidget);
     // The 8D card is further down the scrollable sound view.
     await tester.scrollUntilVisible(
       find.text('8D ORBIT'),
       300,
-      scrollable: find.byType(Scrollable).first,
+      scrollable: verticalScrollable.first,
     );
     expect(find.text('8D ORBIT'), findsOneWidget);
     expect(find.text('DIRECTION'), findsOneWidget);
@@ -134,9 +140,12 @@ void main() {
     await tester.pumpWidget(const AMusicApp());
     await tester.pump(const Duration(milliseconds: 100));
 
-    await tester.ensureVisible(find.text('Online'));
-    await tester.ensureVisible(find.text('Online').first);
-    await tester.tap(find.text('Online').first, warnIfMissed: false);
+    final rail = find.byType(NavigationRail);
+    if (rail.evaluate().isNotEmpty) {
+      await tester.tap(find.descendant(of: rail, matching: find.byIcon(Icons.travel_explore_rounded)));
+    } else {
+      await tester.tap(find.text('Online').last);
+    }
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
 
@@ -146,7 +155,7 @@ void main() {
       expect(find.text(site), findsOneWidget);
     }
 
-    await tester.tap(find.text('SoundCloud'), warnIfMissed: false);
+    await tester.tap(find.text('SoundCloud'));
     await tester.pump();
 
     final browserCall = calls.lastWhere((call) => call.method == 'openWebBrowser');
@@ -206,16 +215,22 @@ void main() {
     await tester.pumpWidget(const AMusicApp());
     await tester.pump(const Duration(milliseconds: 100));
 
-    await tester.ensureVisible(find.text('Settings'));
-    await tester.ensureVisible(find.text('Settings').first);
-    await tester.tap(find.text('Settings').first, warnIfMissed: false);
+    final rail = find.byType(NavigationRail);
+    if (rail.evaluate().isNotEmpty) {
+      await tester.tap(find.descendant(of: rail, matching: find.byIcon(Icons.tune_outlined)));
+    } else {
+      await tester.tap(find.text('Settings').last);
+    }
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
 
+    final verticalScrollable = find.byWidgetPredicate(
+      (w) => w is Scrollable && (w.axisDirection == AxisDirection.down || w.axisDirection == AxisDirection.up),
+    );
     await tester.scrollUntilVisible(
       find.text('THEME'),
       300,
-      scrollable: find.byType(Scrollable).first,
+      scrollable: verticalScrollable.first,
     );
     expect(find.text('THEME'), findsOneWidget);
     expect(find.text('BACKGROUND BLEND'), findsOneWidget);
@@ -223,7 +238,7 @@ void main() {
     await tester.scrollUntilVisible(
       find.text('Pure OLED black'),
       300,
-      scrollable: find.byType(Scrollable).first,
+      scrollable: verticalScrollable.first,
     );
     expect(find.text('Pure OLED black'), findsOneWidget);
 
@@ -232,7 +247,7 @@ void main() {
     await tester.scrollUntilVisible(
       find.text('INTERNET RADIO'),
       300,
-      scrollable: find.byType(Scrollable).first,
+      scrollable: verticalScrollable.first,
     );
     expect(find.text('INTERNET RADIO'), findsOneWidget);
     expect(find.text('Free music browser'), findsNothing);
