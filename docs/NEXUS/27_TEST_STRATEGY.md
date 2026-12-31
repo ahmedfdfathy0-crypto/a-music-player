@@ -51,3 +51,7 @@ No production tests modified. No Flutter tests executed in this mission. (`TEST_
 
 ## Evidence rule
 Mark each case `TEST_NOT_EXECUTED` / `TEST_VERIFIED` / `DEVICE_NOT_EXECUTED` / `CI_VERIFIED` only with actual evidence.
+
+## W-04 Actual (this mission)
+- Authored: `test/nexus/awakening/domain/welcome_policy_test.dart` (disabled/first-install/cold-launch/once-per-day/after-absence/smart/invariants/boundaries).
+- Executed: **NO** (`flutter`/`dart` unavailable in environment). Static checks: no Flutter/platform imports in domain; `git diff --check` passed.

@@ -60,3 +60,7 @@ PlaybackService/Media3, DSP/native audio core, media session, notification/widge
 - Full Android `settingsSnapshot()` key coverage not fully re-read in this mission (`SOURCE_PARTIAL`).
 - No Flutter/Dart/Gradle runtime available locally (`TEST_NOT_EXECUTED`).
 - No device validation (`DEVICE_NOT_EXECUTED`).
+
+## W-04 Addendum (2026-12-31)
+- **Baseline revalidated before W-04:** branch `v4-development`, HEAD `bbd8b6a31fbf2dec79093fa8ec2c8220bb30651a` == `origin/v4-development` at gate time, clean tracked state except unrelated untracked `docs/AUDIO_ENGINE_X/` (left untouched). NEXUS docs commit `53de387` present.
+- **W-04 implementation evidence:** pure Dart domain added under `lib/nexus/awakening/domain/` (9 files) and tests under `test/nexus/awakening/domain/` (1 file). No production UI/settings/playback/DSP/TTS changes. `git diff --check` passed. Dart/Flutter SDK unavailable locally so tests not executed (`TEST_NOT_EXECUTED`).

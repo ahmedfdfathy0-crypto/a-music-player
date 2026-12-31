@@ -46,3 +46,14 @@ Pure decision layer: determine if a welcome should be shown, why, and in which m
 
 ## Test cases (future)
 eligible first install; legacy migrated user suppressed; once-per-day same day suppressed; day rollover allowed; absence threshold met/not met; disabled always suppressed; rebuild/recreation does not duplicate; corrupted settings fallback.
+
+## W-04 Implementation (actual, local)
+- **Status:** `IMPLEMENTED_TESTS_NOT_EXECUTED` (Dart SDK unavailable locally).
+- **Files:** `lib/nexus/awakening/domain/welcome_frequency_mode.dart`, `welcome_trigger.dart`, `welcome_category.dart`, `welcome_suppression_reason.dart`, `welcome_local_date.dart`, `welcome_policy_config.dart`, `welcome_policy_input.dart`, `welcome_decision.dart`, `welcome_policy.dart`.
+- **Entry point:** `const WelcomePolicy().evaluate(WelcomePolicyInput input, {WelcomePolicyConfig config = WelcomePolicyConfig.provisionalDefault})`.
+- **Config defaults (provisional, W-04):** `absenceThreshold=24h` (positive required), `minimumCooldown=12h` (>=0), `suppressUnknownTriggers=true`, `policyVersion='w4-v1'`.
+- **Evaluation order (actual):** 1) validate config 2) validate input semantics 3) disabled/mode-disabled gate 4) active-welcome gate 5) duplicate-session gate 6) trigger gate 7) mode evaluation. First-install precedence is applied inside mode evaluation (first-install modes present first-install before daily/absence gates).
+- **Trigger policy (actual):** eligible=`freshInstallLaunch`,`verifiedColdLaunch`; suppressed as unsupported=`foregroundResume`,`activityRecreation`,`widgetRebuild`,`settingsReturn`,`permissionReturn`,`notificationLaunch`,`deepLinkLaunch` (conservative default); `unknown` suppressed as `unknownTrigger` (or unsupported if configured).
+- **Speech field:** `speechPreferenceEligible` (preference-level only; not provider readiness/capability).
+- **Time rules:** no clock access; adapter supplies `nowUtc` + `currentLocalDate`. Future `lastWelcomeAtUtc` => `clockRollback`. Future `lastValidInteractionAtUtc` => `invalidTimeState`. Missing local date for once-per-day/smart daily path => `missingRequiredContext`. Last welcome local date in future => `clockRollback`.
+- **Not wired:** existing welcome/UI/storage/playback/TTS unchanged.

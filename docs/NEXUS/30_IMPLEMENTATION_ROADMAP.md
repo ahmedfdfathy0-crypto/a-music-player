@@ -31,3 +31,6 @@ All implementation phases require separate explicit authorization. This mission 
 
 ## Immediate next step
 Owner reviews docs and decision register, then authorizes W-04 only (pure policy layer) with explicit file scope.
+
+## W-04 Status Update (actual)
+- **W-04:** `IMPLEMENTED_TESTS_NOT_EXECUTED` (pure Dart domain + unit tests authored; no local Dart/Flutter SDK for execution). Not wired to UI/startup/storage/playback/TTS.

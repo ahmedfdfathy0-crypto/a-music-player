@@ -79,3 +79,15 @@
 - [ ] Release workflow unchanged unless separately authorized.
 - [ ] CI evidence documented.
 - [ ] Real-device limitations documented.
+
+## W-04 Criteria (actual)
+- Pure Dart policy domain exists: YES.
+- Frequency modes implemented: YES.
+- Trigger semantics explicit: YES.
+- Typed input/decision/config: YES.
+- Suppression reasons: YES.
+- Deterministic/no clock/no storage/no UI/platform: YES (static inspection).
+- Unit tests written: YES.
+- Unit tests executed: NO (no Dart/Flutter SDK locally).
+- Production UI/welcome/settings/playback/DSP/TTS changed: NO.
+- Local commit: see Git Result in mission report.

@@ -55,3 +55,8 @@
 
 ## W-13+ — Localization/Assistant profiles/Memory/Performance
 See roadmap; each requires separate auth and evidence.
+
+## W-04 Actual Outcome
+- Implemented pure domain (`lib/nexus/awakening/domain/*`) and tests (`test/nexus/awakening/domain/welcome_policy_test.dart`).
+- Not wired into startup/UI/storage. No W-05/W-06 work started.
+- Remaining verification: run `flutter test --no-pub test/nexus/awakening/domain` and `flutter analyze --no-pub` in CI/SDK environment.
