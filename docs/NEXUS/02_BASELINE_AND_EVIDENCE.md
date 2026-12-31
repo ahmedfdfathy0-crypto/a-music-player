@@ -64,3 +64,9 @@ PlaybackService/Media3, DSP/native audio core, media session, notification/widge
 ## W-04 Addendum (2026-12-31)
 - **Baseline revalidated before W-04:** branch `v4-development`, HEAD `bbd8b6a31fbf2dec79093fa8ec2c8220bb30651a` == `origin/v4-development` at gate time, clean tracked state except unrelated untracked `docs/AUDIO_ENGINE_X/` (left untouched). NEXUS docs commit `53de387` present.
 - **W-04 implementation evidence:** pure Dart domain added under `lib/nexus/awakening/domain/` (9 files) and tests under `test/nexus/awakening/domain/` (1 file). No production UI/settings/playback/DSP/TTS changes. `git diff --check` passed. Dart/Flutter SDK unavailable locally so tests not executed (`TEST_NOT_EXECUTED`).
+
+## W-04.1 Verification Addendum (2026-12-31)
+- Gate revalidated: HEAD `40536c727bca0b8798b2742aa8566ad2985a25d2` (W-04 commit) on `v4-development`, origin `bbd8b6a31fbf2dec79093fa8ec2c8220bb30651a`, ahead/behind 0/1. Clean tracked state; unrelated untracked `docs/AUDIO_ENGINE_X/` and `docs/V4_ENGINEERING/FOOBAR_*` preserved untouched.
+- SDK: no Flutter/Dart available (`NO_FLUTTER`/`NO_DART`).
+- Static verification: 9 domain files present; no forbidden imports; no `DateTime.now()`; `git diff --check` PASS; 52 tests in original file + 8 in hardening file = 60 test cases total (NOT EXECUTED).
+- Hardening: added `test/nexus/awakening/domain/welcome_policy_hardening_test.dart` (authorized scope) to cover explicit matrix gaps. No production code changes.

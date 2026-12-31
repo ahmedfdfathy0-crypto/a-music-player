@@ -55,3 +55,9 @@ Mark each case `TEST_NOT_EXECUTED` / `TEST_VERIFIED` / `DEVICE_NOT_EXECUTED` / `
 ## W-04 Actual (this mission)
 - Authored: `test/nexus/awakening/domain/welcome_policy_test.dart` (disabled/first-install/cold-launch/once-per-day/after-absence/smart/invariants/boundaries).
 - Executed: **NO** (`flutter`/`dart` unavailable in environment). Static checks: no Flutter/platform imports in domain; `git diff --check` passed.
+
+## W-04.1 Verification Pass (2026-12-31)
+- Revalidated W-04 domain (9 files) and tests (2 files after hardening) statically.
+- Static checks: no forbidden imports (`flutter/material/widgets/cupertino`, `dart:io/ui`, http/audio/playback/TTS) in `lib/nexus/awakening/domain` or `test/nexus/awakening/domain`; `git diff --check` PASS; no `DateTime.now()` in domain.
+- Added `welcome_policy_hardening_test.dart` for matrix gaps (disabled across all modes, smart cooldown expired, future-interaction negative-duration guard).
+- Tests executed: **NO** (Flutter/Dart SDK unavailable). Result status remains `IMPLEMENTED_TESTS_NOT_EXECUTED`.
