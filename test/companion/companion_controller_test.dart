@@ -66,5 +66,52 @@ void main() {
       expect(s.sizeRatio, 0.5);
       expect(s.animationCooldownMs, 300000);
     });
+
+    test('toMap/fromMap round trip preserves values', () {
+      const s = CompanionSettings(
+        enabled: true,
+        showOnLockScreen: true,
+        showArtwork: false,
+        opacity: 0.5,
+        sizeRatio: 1.25,
+        animateWhenActive: false,
+        animationCooldownMs: 5000,
+        reduceMotion: true,
+      );
+      final restored = CompanionSettings.fromMap(s.toMap());
+      expect(restored.enabled, s.enabled);
+      expect(restored.showOnLockScreen, s.showOnLockScreen);
+      expect(restored.showArtwork, s.showArtwork);
+      expect(restored.opacity, s.opacity);
+      expect(restored.sizeRatio, s.sizeRatio);
+      expect(restored.animateWhenActive, s.animateWhenActive);
+      expect(restored.animationCooldownMs, s.animationCooldownMs);
+      expect(restored.reduceMotion, s.reduceMotion);
+    });
+
+    test('fromMap with null (corrupted/missing data) yields defaults', () {
+      final s = CompanionSettings.fromMap(null);
+      expect(s.enabled, false);
+      expect(s.showOnLockScreen, false);
+      expect(s.showArtwork, true);
+      expect(s.opacity, 1.0);
+      expect(s.sizeRatio, 1.0);
+      expect(s.animateWhenActive, true);
+      expect(s.animationCooldownMs, 30000);
+      expect(s.reduceMotion, false);
+    });
+
+    test('fromMap ignores unknown keys', () {
+      final s = CompanionSettings.fromMap({'enabled': true, 'futureKey': 'x'});
+      expect(s.enabled, true);
+      expect(s.opacity, 1.0);
+    });
+
+    test('copyWith does not mutate the original', () {
+      const s = CompanionSettings(enabled: false);
+      final s2 = s.copyWith(enabled: true);
+      expect(s.enabled, false);
+      expect(s2.enabled, true);
+    });
   });
 }
