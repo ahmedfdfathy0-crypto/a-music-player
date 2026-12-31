@@ -2210,13 +2210,11 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
   }
 
   Future<void> _control(String method, [dynamic args]) async {
-    // Optimistic feedback: the UI reacts before the next poll.
+    // Optimistic feedback only for continuous controls (seek/volume).
+    // Playback play/pause is authoritative: do not fabricate isPlaying.
     if (mounted) {
       if (method == 'seekTo' && args is num) {
         setState(() => _state = {..._state, 'positionMs': args.toInt()});
-      } else if (method == 'togglePlay') {
-        final playing = _state['isPlaying'] == true;
-        setState(() => _state = {..._state, 'isPlaying': !playing});
       } else if (method == 'setVolume' && args is num) {
         setState(() => _state = {..._state, 'volume': args.toDouble()});
       }
@@ -2225,8 +2223,12 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
       await _playerChannel.invokeMethod(method, args);
       await _refreshState();
     } on PlatformException catch (e) {
+      // Refresh authoritative state so UI does not stay stale after failure.
+      await _refreshState();
       _reportError(e.message ?? _t('Playback command failed.'));
-    } catch (_) {}
+    } catch (_) {
+      await _refreshState();
+    }
   }
 
   static final DiagnosticsRecorder _diagnostics = DiagnosticsRecorder();
@@ -4641,7 +4643,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    final playing = _state['isPlaying'] == true;
+    final playing = PlaybackPresentation.fromState(_state).showPause;
     final current = _current;
     final accent = _settings.accent;
     final desktop = _isDesktop;
@@ -5194,7 +5196,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
   }
 
   Widget _desktopToolbar() {
-    final playing = _state['isPlaying'] == true;
+    final playing = PlaybackPresentation.fromState(_state).showPause;
     final duration = (_state['durationMs'] as num?)?.toInt() ?? 0;
     final position =
         (_seekDrag ?? (_state['positionMs'] as num?)?.toInt() ?? 0)
@@ -6271,7 +6273,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
 
   Widget _desktopStatusBar() {
     final current = _current;
-    final playing = _state['isPlaying'] == true;
+    final playing = PlaybackPresentation.fromState(_state).showPause;
     final position = (_state['positionMs'] as num?)?.toInt() ?? 0;
     final duration = (_state['durationMs'] as num?)?.toInt() ?? 0;
     final selectedMs =
