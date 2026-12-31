@@ -40,5 +40,31 @@ void main() {
       expect(updated.language, 'ar');
       expect(updated.sortMode, 2);
     });
+
+    test('unknown/partial fields keep safe defaults and preserve known values', () {
+      final restored = AppSettings.fromMap(<dynamic, dynamic>{
+        'soundProfiles': '{"A":{"bass":1.0}}',
+        'outputDspMemory': '{"wired":{"outputRate":2}}',
+        'unknownFutureField': {'nested': true},
+        'language': 'ar',
+      });
+
+      expect(restored.soundProfiles, '{"A":{"bass":1.0}}');
+      expect(restored.outputDspMemory, '{"wired":{"outputRate":2}}');
+      expect(restored.language, 'ar');
+      expect(restored.deviceProfile, 'Automatic');
+    });
+
+    test('copyWith updates one audio profile field without overwriting the other', () {
+      const settings = AppSettings(
+        soundProfiles: '{"A":{"bass":1.0}}',
+        outputDspMemory: '{"spk":{"engineQuality":1}}',
+      );
+
+      final updated = settings.copyWith(outputDspMemory: '{"bt":{"engineQuality":2}}');
+
+      expect(updated.soundProfiles, '{"A":{"bass":1.0}}');
+      expect(updated.outputDspMemory, '{"bt":{"engineQuality":2}}');
+    });
   });
 }
