@@ -252,7 +252,11 @@ class PlaybackService : MediaLibraryService() {
                     val suppressFadeIn = suppressFadeInForMediaId != null &&
                         suppressFadeInForMediaId == currentId
                     val gain = when {
-                        position < fade && !suppressFadeIn -> position.toFloat() / fade
+                        // Transition protection window: keep next track fully audible.
+                        // Do not apply fade-out here; short tracks or stale duration
+                        // near transition can otherwise produce near-zero gain.
+                        suppressFadeIn -> 1f
+                        position < fade -> position.toFloat() / fade
                         duration > 0 && duration - position < fade -> (duration - position).toFloat() / fade
                         else -> 1f
                     }
