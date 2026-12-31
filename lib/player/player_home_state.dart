@@ -407,7 +407,28 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
       }
       _wasPlaying = playing;
       // Skip the rebuild when nothing changed (typical while paused).
-      if (!_sameState(_state, s)) setState(() => _state = s);
+      if (!_sameState(_state, s)) {
+        final prevError = '${_state['error'] ?? ''}';
+        final nextError = '${s['error'] ?? ''}';
+        if (nextError.isNotEmpty && nextError != prevError) {
+          _diagnostics.recordSimple(
+            severity: DiagnosticSeverity.error,
+            category: DiagnosticCategory.playback,
+            title: 'Playback error',
+            message: nextError,
+            subsystem: 'playback',
+            operation: 'refreshState',
+            safeContext: <String, Object?>{
+              'trackId': '${s['trackId'] ?? ''}',
+              'isPlaying': s['isPlaying'] == true,
+              'isReady': s['isReady'] == true,
+              'positionMs': (s['positionMs'] as num?)?.toInt() ?? 0,
+              'durationMs': (s['durationMs'] as num?)?.toInt() ?? 0,
+            },
+          );
+        }
+        setState(() => _state = s);
+      }
       if (s['islandStudioRequest'] == true && !_islandStudioOpen) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) _openIslandStudio();
@@ -539,6 +560,36 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
         await _settingsChannel.invokeMethod('setWelcomeSeen');
       } catch (_) {}
     } catch (_) {}
+  }
+
+  void _showDiagnostics() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => DiagnosticsScreen(
+          recorder: _PlayerHomeState._diagnostics,
+          snapshotProvider: () => <String, Object?>{
+            'trackId': '${_state['trackId'] ?? ''}',
+            'title': '${_state['title'] ?? ''}',
+            'isPlaying': _state['isPlaying'] == true,
+            'playWhenReady': _state['playWhenReady'] == true,
+            'playbackState': (_state['playbackState'] as num?)?.toInt() ?? -1,
+            'playbackSuppressionReason': (_state['playbackSuppressionReason'] as num?)?.toInt() ?? -1,
+            'isReady': _state['isReady'] == true,
+            'hasQueue': _state['hasQueue'] == true,
+            'positionMs': (_state['positionMs'] as num?)?.toInt() ?? 0,
+            'durationMs': (_state['durationMs'] as num?)?.toInt() ?? 0,
+            'repeatMode': (_state['repeatMode'] as num?)?.toInt() ?? 0,
+            'shuffleEnabled': _state['shuffleEnabled'] == true,
+            'lastError': '${_state['error'] ?? ''}',
+            'sleepActive': _state['sleepActive'] == true,
+            'crossfadeMs': ((_dsp['crossfadeMs'] as num?)?.toInt() ?? 0),
+            'gapless': _dsp['gapless'] != false,
+            'skipSilence': _dsp['skipSilence'] == true,
+            'audibleOutput': 'unknown',
+          },
+        ),
+      ),
+    );
   }
 
   Future<void> _showCrashLog() async {
@@ -2178,8 +2229,18 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     } catch (_) {}
   }
 
+  static final DiagnosticsRecorder _diagnostics = DiagnosticsRecorder();
+
   void _reportError(String message) {
     if (!mounted) return;
+    _diagnostics.recordSimple(
+      severity: DiagnosticSeverity.error,
+      category: DiagnosticCategory.application,
+      title: 'User-visible error',
+      message: message,
+      subsystem: 'ui',
+      operation: 'reportError',
+    );
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
       SnackBar(
         content: Text(message),
@@ -10324,6 +10385,18 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
               ),
               trailing: const Icon(Icons.chevron_right_rounded, size: 15, color: Colors.white),
               onTap: _showCrashLog,
+            ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              leading: const Icon(Icons.insights_outlined, size: 18, color: Colors.white),
+              title: Text(_t('Diagnostics'), style: const TextStyle(fontSize: 13)),
+              subtitle: Text(
+                _t('Playback and app events for debugging'),
+                style: const TextStyle(fontSize: 11, color: Colors.white),
+              ),
+              trailing: const Icon(Icons.chevron_right_rounded, size: 15, color: Colors.white),
+              onTap: _showDiagnostics,
             ),
             const SizedBox(height: 10),
             Row(

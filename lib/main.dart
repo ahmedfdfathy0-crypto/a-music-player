@@ -15,6 +15,9 @@ import 'package:flutter/services.dart';
 
 import 'app/app_models.dart';
 import 'player/music_island.dart';
+import 'diagnostics/diagnostics_event.dart';
+import 'diagnostics/diagnostics_recorder.dart';
+import 'diagnostics/diagnostics_screen.dart';
 import 'app/platform_channels.dart';
 import 'app/settings_controller.dart';
 import 'cue.dart';
@@ -996,6 +999,8 @@ const _arabic = <String, String>{
   'No lyrics found for this track.': 'لم تُوجد كلمات لهذا المقطع.',
   // Crash diagnostics (2.0.5)
   'Crash log': 'سجل الانهيار',
+  'Diagnostics': 'التشخيص',
+  'Playback and app events for debugging': 'أحداث التشغيل والتطبيق للمساعدة في التشخيص',
   'No crash was recorded.': 'لا يوجد انهيار مسجّل.',
   'Read or clear the last recorded crash': 'اقرأ أو امسح آخر انهيار مسجّل',
   // First-run welcome

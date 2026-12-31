@@ -1497,6 +1497,9 @@ class PlaybackService : MediaLibraryService() {
         val item = player.currentMediaItem
         return mapOf(
             "isPlaying" to player.isPlaying,
+            "playWhenReady" to player.playWhenReady,
+            "playbackState" to player.playbackState,
+            "playbackSuppressionReason" to player.playbackSuppressionReason,
             "shuffleEnabled" to player.shuffleModeEnabled,
             "repeatMode" to player.repeatMode,
             "trackId" to (item?.mediaId ?: ""),
