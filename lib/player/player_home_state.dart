@@ -92,8 +92,12 @@ int resolveNowPlayingDuration(int? stateDurationMs, int trackDurationMs) {
 /// Clamps a seek/position value into the display range for the given
 /// duration (upper bound falls back to 1.0 when the duration is not positive).
 double clampNowPlayingPosition(double position, int duration) {
-  return position.clamp(0.0, duration > 0 ? duration.toDouble() : 1.0);
+  return position.clamp(0.0, nowPlayingSliderMax(duration));
 }
+
+/// Returns the slider upper bound for a duration (1.0 when unknown/non-positive).
+double nowPlayingSliderMax(int duration) => duration > 0 ? duration.toDouble() : 1.0;
+
 
 class PlayerHome extends StatefulWidget {
   const PlayerHome({super.key, required this.settings});
@@ -7337,7 +7341,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     final accent = _settings.accent;
     if (current == null) {
       return _empty(
-        'Choose a track from your library to start listening.',
+        _t('Choose a track from your library to start listening.'),
         Icons.headphones_rounded,
       );
     }
@@ -7605,7 +7609,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                       child: Slider(
                         value: shown.toDouble(),
                         min: 0,
-                        max: duration > 0 ? duration.toDouble() : 1,
+                        max: nowPlayingSliderMax(duration),
                         onChanged: duration > 0 ? (v) => setState(() => _seekDrag = v) : null,
                         onChangeEnd: (v) {
                           setState(() => _seekDrag = null);

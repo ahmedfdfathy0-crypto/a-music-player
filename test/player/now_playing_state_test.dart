@@ -33,4 +33,15 @@ void main() {
       expect(clampNowPlayingPosition(999, -3), 1.0);
     });
   });
+
+  group('nowPlayingSliderMax', () {
+    test('returns duration as double when positive', () {
+      expect(nowPlayingSliderMax(12345), 12345.0);
+    });
+
+    test('returns 1.0 for zero or negative duration', () {
+      expect(nowPlayingSliderMax(0), 1.0);
+      expect(nowPlayingSliderMax(-1), 1.0);
+    });
+  });
 }

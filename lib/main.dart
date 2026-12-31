@@ -596,6 +596,7 @@ const _arabic = <String, String>{
   'Nothing played yet.': 'لم يتم تشغيل شيء بعد.',
   'No play counts yet.': 'لا توجد إحصاءات تشغيل بعد.',
   'No matching tracks.': 'لا نتائج مطابقة.',
+  'Choose a track from your library to start listening.': 'اختر مقطعًا من مكتبتك لبدء الاستماع.',
   'Could not scan audio files.': 'تعذّر مسح الملفات الصوتية.',
   'Native audio module is not ready.': 'وحدة الصوت الأصلية غير جاهزة.',
   'NOW PLAYING': 'قيد التشغيل',
