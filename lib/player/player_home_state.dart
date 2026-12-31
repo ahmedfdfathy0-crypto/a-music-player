@@ -7454,7 +7454,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
                         ),
                       ],
                     ),
-                    if (_islandSettings.enabled) ...[
+                    if (_islandSettings.enabled && _islandSettings.visibility != 3) ...[
                       const SizedBox(height: 12),
                       MusicIsland(
                         title: current.title.isNotEmpty ? current.title : _t('Unknown track'),
