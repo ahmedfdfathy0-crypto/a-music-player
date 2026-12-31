@@ -17,3 +17,5 @@
 - Phase 03 slice: localized hard-coded Now Playing empty-state message (AR/EN key) and unified slider max via `nowPlayingSliderMax()` used by production view and clamp; tests extended.
 - Phase 05 slice: added `companionSettings` JSON field to `AppSettings` (default '{}', backward-compatible fromMap/toMap/copyWith) and persistence round-trip/default/corrupted-payload tests.
 - Phase 02 slice: added AppSettings favorites/playlists/namedQueues persistence round-trip tests (safe defaults/corrupted payload handling).
+
+- Phase 10b: mounted MusicIsland in Now Playing (gated by island enabled+visibility!=3), uses authoritative playback state/commands; added MusicIsland widget tests and IslandSettings persistence tests.
