@@ -11,3 +11,4 @@
 - Added V4 Pulse Island integration plan (historical orphan inspected, not restored; existing in-app island settings/studio reused as integration base).
 - Acceptance matrix updated (Phase 02 partial, island surface row 10b).
 - Phase 05 slice: settings schema tests extended (toMap/fromMap round trip, corrupted/missing data via `fromMap(null)`, unknown key tolerance, copyWith immutability).
+- Phase 01 acceptance audit expanded to a full criterion-by-criterion table with statuses (source/automated coverage/CI/device evidence).
