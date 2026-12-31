@@ -66,6 +66,21 @@ int compareTracksForSortMode(
   }
 }
 
+/// Returns whether [track] passes the library list [filter] (0=All,
+/// 1=Favorites only, 2=Recently played only, 3=Played only).
+bool trackPassesLibraryFilter(
+  int filter,
+  Track track, {
+  Set<String> favorites = const {},
+  Set<String> recentIds = const {},
+  Map<String, int> playCounts = const {},
+}) {
+  if (filter == 1 && !favorites.contains(track.id)) return false;
+  if (filter == 2 && !recentIds.contains(track.id)) return false;
+  if (filter == 3 && (playCounts[track.id] ?? 0) == 0) return false;
+  return true;
+}
+
 class PlayerHome extends StatefulWidget {
   const PlayerHome({super.key, required this.settings});
   final SettingsController settings;
@@ -4387,9 +4402,10 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
   List<Track> get _visible {
     final q = _normSearch(_search.text);
     final list = _tracks.where((t) {
-      if (_filter == 1 && !_favorites.contains(t.id)) return false;
-      if (_filter == 2 && !_recentIds.contains(t.id)) return false;
-      if (_filter == 3 && (_playCounts[t.id] ?? 0) == 0) return false;
+      if (!trackPassesLibraryFilter(_filter, t,
+          favorites: _favorites, recentIds: _recentIds, playCounts: _playCounts)) {
+        return false;
+      }
       if (!_matchesAdvanced(t)) return false;
       return trackMatchesSearchQuery(q, t);
     }).toList();

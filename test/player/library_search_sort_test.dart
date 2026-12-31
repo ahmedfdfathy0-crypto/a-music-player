@@ -78,4 +78,29 @@ void main() {
       expect(compareTracksForSortMode(a, b, 99), lessThan(0));
     });
   });
+
+  group('trackPassesLibraryFilter', () {
+    final x = track('x');
+    final y = track('y');
+
+    test('filter 0 (All) passes everything', () {
+      expect(trackPassesLibraryFilter(0, x), isTrue);
+      expect(trackPassesLibraryFilter(0, y), isTrue);
+    });
+
+    test('filter 1 (Favorites) requires membership', () {
+      expect(trackPassesLibraryFilter(1, x, favorites: {'x'}), isTrue);
+      expect(trackPassesLibraryFilter(1, y, favorites: {'x'}), isFalse);
+    });
+
+    test('filter 2 (Recently played) requires membership', () {
+      expect(trackPassesLibraryFilter(2, x, recentIds: {'x'}), isTrue);
+      expect(trackPassesLibraryFilter(2, y, recentIds: {'x'}), isFalse);
+    });
+
+    test('filter 3 (Played only) requires a play count', () {
+      expect(trackPassesLibraryFilter(3, x, playCounts: {'x': 2}), isTrue);
+      expect(trackPassesLibraryFilter(3, y, playCounts: {'x': 2}), isFalse);
+    });
+  });
 }
