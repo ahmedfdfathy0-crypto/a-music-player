@@ -22,13 +22,14 @@ String normalizeSearchQuery(String input) {
   return x;
 }
 
-/// Returns whether [track] matches the search [query] (query must already
-/// be normalized via [normalizeSearchQuery]). An empty query matches all.
+/// Returns whether [track] matches the search [query] (the query is
+/// normalized here; an empty query matches all tracks).
 bool trackMatchesSearchQuery(String query, Track track) {
-  if (query.isEmpty) return true;
-  return normalizeSearchQuery(track.title).contains(query) ||
-      normalizeSearchQuery(track.artist).contains(query) ||
-      normalizeSearchQuery(track.album).contains(query);
+  final q = normalizeSearchQuery(query);
+  if (q.isEmpty) return true;
+  return normalizeSearchQuery(track.title).contains(q) ||
+      normalizeSearchQuery(track.artist).contains(q) ||
+      normalizeSearchQuery(track.album).contains(q);
 }
 
 /// Compares two [Track]s for a library sort mode (mirrors the historical
