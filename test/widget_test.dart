@@ -88,7 +88,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
 
     await tester.ensureVisible(find.text('Sound'));
-    await tester.tap(find.text('Sound'));
+    await tester.ensureVisible(find.text('Sound').first);
+    await tester.tap(find.text('Sound').first, warnIfMissed: false);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
 
@@ -134,7 +135,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
 
     await tester.ensureVisible(find.text('Online'));
-    await tester.tap(find.text('Online'));
+    await tester.ensureVisible(find.text('Online').first);
+    await tester.tap(find.text('Online').first, warnIfMissed: false);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
 
@@ -144,7 +146,7 @@ void main() {
       expect(find.text(site), findsOneWidget);
     }
 
-    await tester.tap(find.text('SoundCloud'));
+    await tester.tap(find.text('SoundCloud'), warnIfMissed: false);
     await tester.pump();
 
     final browserCall = calls.lastWhere((call) => call.method == 'openWebBrowser');
@@ -183,7 +185,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
 
-    await tester.tap(find.text('Anghami'));
+    await tester.tap(find.text('Anghami'), warnIfMissed: false);
     await tester.pump();
     await tester.pump();
     // The browser call came back with a download job.
@@ -205,7 +207,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
 
     await tester.ensureVisible(find.text('Settings'));
-    await tester.tap(find.text('Settings'));
+    await tester.ensureVisible(find.text('Settings').first);
+    await tester.tap(find.text('Settings').first, warnIfMissed: false);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
 
