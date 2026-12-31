@@ -56,6 +56,7 @@ class AppSettings {
     this.parametricEq = '[]',
     this.libraryTools = true,
     this.cueAlbums = '[]',
+    this.companionSettings = '{}',
     this.deviceLayout = 0,
     this.advDuration = 0,
     this.advFormat = '',
@@ -166,6 +167,9 @@ class AppSettings {
 
   /// Imported CUE albums as JSON (base track id + virtual track ranges).
   final String cueAlbums;
+
+  /// JSON object: persisted Companion settings (Phase 05). Missing/invalid => defaults.
+  final String companionSettings;
   /// Chosen screen layout: 0 auto by width, 1 phone, 2 tablet.
   final int deviceLayout;
   // Advanced search filters (0/'' = any). Persisted.
@@ -261,6 +265,7 @@ class AppSettings {
     String? parametricEq,
     bool? libraryTools,
     String? cueAlbums,
+    String? companionSettings,
     int? deviceLayout,
     int? advDuration,
     String? advFormat,
@@ -313,6 +318,7 @@ class AppSettings {
     parametricEq: parametricEq ?? this.parametricEq,
     libraryTools: libraryTools ?? this.libraryTools,
     cueAlbums: cueAlbums ?? this.cueAlbums,
+    companionSettings: companionSettings ?? this.companionSettings,
     deviceLayout: deviceLayout ?? this.deviceLayout,
     advDuration: advDuration ?? this.advDuration,
     advFormat: advFormat ?? this.advFormat,
@@ -366,6 +372,7 @@ class AppSettings {
     parametricEq: '${map['parametricEq'] ?? '[]'}',
     libraryTools: map['libraryTools'] != false,
     cueAlbums: '${map['cueAlbums'] ?? '[]'}',
+    companionSettings: '${map['companionSettings'] ?? '{}'}',
     deviceLayout: ((map['deviceLayout'] as num?)?.toInt() ?? 0).clamp(0, 2),
     advDuration: ((map['advDuration'] as num?)?.toInt() ?? 0).clamp(0, 4),
     advFormat: (() {
@@ -423,6 +430,7 @@ class AppSettings {
     'parametricEq': parametricEq,
     'libraryTools': libraryTools,
     'cueAlbums': cueAlbums,
+    'companionSettings': companionSettings,
     'deviceLayout': deviceLayout,
     'advDuration': advDuration,
     'advFormat': advFormat,
