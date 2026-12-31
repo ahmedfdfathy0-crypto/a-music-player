@@ -4,6 +4,24 @@ part of '../main.dart';
 // Home
 // ---------------------------------------------------------------------------
 
+/// Normalizes a library search query for matching (Phase 02 search contract).
+///
+/// - lowercases and trims,
+/// - collapses runs of whitespace to a single space,
+/// - strips Arabic diacritics/diacritic-like characters,
+/// - folds common Arabic letter variants for ASCII/English search matching.
+String normalizeSearchQuery(String input) {
+  var x = input.toLowerCase().trim();
+  x = x.replaceAll(RegExp(r'\s+'), ' ');
+  // Safe Arabic fold for search matching.
+  x = x
+      .replaceAll(RegExp('[\u064B-\u065F\u0670\u0640]'), '')
+      .replaceAll(RegExp('[إأآٱ]'), 'ا')
+      .replaceAll('ى', 'ي')
+      .replaceAll('ة', 'ه');
+  return x;
+}
+
 class PlayerHome extends StatefulWidget {
   const PlayerHome({super.key, required this.settings});
   final SettingsController settings;
@@ -4320,17 +4338,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
     return true;
   }
 
-  String _normSearch(String input) {
-    var x = input.toLowerCase().trim();
-    x = x.replaceAll(RegExp(r'\s+'), ' ');
-    // Safe Arabic fold for search matching.
-    x = x
-        .replaceAll(RegExp('[\u064B-\u065F\u0670\u0640]'), '')
-        .replaceAll(RegExp('[إأآٱ]'), 'ا')
-        .replaceAll('ى', 'ي')
-        .replaceAll('ة', 'ه');
-    return x;
-  }
+  String _normSearch(String input) => normalizeSearchQuery(input);
 
   List<Track> get _visible {
     final q = _normSearch(_search.text);

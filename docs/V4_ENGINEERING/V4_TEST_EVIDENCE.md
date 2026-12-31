@@ -8,3 +8,7 @@
 
 ## V4 runs
 - None yet (this document will be updated with actual run IDs).
+
+## V4 verification (v4-development)
+- V4 Verification run 52911510697, commit `2b27079ad7b5cf3f5d1435f8f8ef2aa7dfae2f02` (v4-development): FAILURE (flutter analyze) — `dangling_library_doc_comments` in `lib/companion/domain/entities.dart:1`. Fixed in `9f4dffd`.
+- V4 Verification run 52911722948, commit `9f4dffdd0a5b273afd765f7b587aa9d83eeffb1c`, v4-development: SUCCESS. `flutter analyze --no-pub`: "No issues found! (ran in 12.8s)". Playback regression guards: PASS. Delete regression guards: PASS. Release rules guard: PASS. Flutter tests: `+63: All tests passed!` (63 passed, 0 failed, 0 skipped) across 16 test files (`companion`, `cue`, `desktop_audio_filters`, `desktop_dsp`, `desktop_library`, `desktop_player`, `desktop_settings`, `desktop_track_table`, `desktop_updater`, `widget`, `online/jamendo_provider`, plus new `test/companion/companion_controller_test.dart`).
