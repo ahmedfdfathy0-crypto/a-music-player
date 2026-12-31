@@ -22,6 +22,50 @@ String normalizeSearchQuery(String input) {
   return x;
 }
 
+/// Returns whether [track] matches the search [query] (query must already
+/// be normalized via [normalizeSearchQuery]). An empty query matches all.
+bool trackMatchesSearchQuery(String query, Track track) {
+  if (query.isEmpty) return true;
+  return normalizeSearchQuery(track.title).contains(query) ||
+      normalizeSearchQuery(track.artist).contains(query) ||
+      normalizeSearchQuery(track.album).contains(query);
+}
+
+/// Compares two [Track]s for a library sort mode (mirrors the historical
+/// `_visible` sort switch: 1 artist asc, 2 album asc, 3 duration desc,
+/// 4 dateAdded desc, 5 rating desc, 6 play count desc, 7 recency, default title).
+int compareTracksForSortMode(
+  Track a,
+  Track b,
+  int sortMode, {
+  Map<String, int> playCounts = const {},
+  Map<String, int> ratings = const {},
+  List<Map<String, dynamic>> recent = const [],
+}) {
+  switch (sortMode) {
+    case 1:
+      return a.artist.toLowerCase().compareTo(b.artist.toLowerCase());
+    case 2:
+      return a.album.toLowerCase().compareTo(b.album.toLowerCase());
+    case 3:
+      return b.durationMs.compareTo(a.durationMs);
+    case 4:
+      return b.dateAdded.compareTo(a.dateAdded);
+    case 5:
+      return (ratings[b.id] ?? 0).compareTo(ratings[a.id] ?? 0);
+    case 6:
+      return (playCounts[b.id] ?? 0).compareTo(playCounts[a.id] ?? 0);
+    case 7: {
+      final order = {
+        for (var i = 0; i < recent.length; i++) '${recent[i]['id']}': i
+      };
+      return (order[a.id] ?? 1 << 30).compareTo(order[b.id] ?? 1 << 30);
+    }
+    default:
+      return a.title.toLowerCase().compareTo(b.title.toLowerCase());
+  }
+}
+
 class PlayerHome extends StatefulWidget {
   const PlayerHome({super.key, required this.settings});
   final SettingsController settings;
@@ -4347,11 +4391,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
       if (_filter == 2 && !_recentIds.contains(t.id)) return false;
       if (_filter == 3 && (_playCounts[t.id] ?? 0) == 0) return false;
       if (!_matchesAdvanced(t)) return false;
-      if (q.isEmpty) return true;
-      final title = _normSearch(t.title);
-      final artist = _normSearch(t.artist);
-      final album = _normSearch(t.album);
-      return title.contains(q) || artist.contains(q) || album.contains(q);
+      return trackMatchesSearchQuery(q, t);
     }).toList();
     if (_filter == 2) {
       final order = {for (var i = 0; i < _recent.length; i++) '${_recent[i]['id']}': i};
@@ -4362,33 +4402,9 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
       list.sort((a, b) => (_playCounts[b.id] ?? 0).compareTo(_playCounts[a.id] ?? 0));
       return list;
     }
-    switch (_settings.sortMode) {
-      case 1:
-        list.sort((a, b) => a.artist.toLowerCase().compareTo(b.artist.toLowerCase()));
-        break;
-      case 2:
-        list.sort((a, b) => a.album.toLowerCase().compareTo(b.album.toLowerCase()));
-        break;
-      case 3:
-        list.sort((a, b) => b.durationMs.compareTo(a.durationMs));
-        break;
-      case 4:
-        list.sort((a, b) => b.dateAdded.compareTo(a.dateAdded));
-        break;
-      case 5:
-        final ratings = _ratingMap();
-        list.sort((a, b) => (ratings[b.id] ?? 0).compareTo(ratings[a.id] ?? 0));
-        break;
-      case 6:
-        list.sort((a, b) => (_playCounts[b.id] ?? 0).compareTo(_playCounts[a.id] ?? 0));
-        break;
-      case 7:
-        final order = {for (var i = 0; i < _recent.length; i++) '${_recent[i]['id']}': i};
-        list.sort((a, b) => (order[a.id] ?? 1 << 30).compareTo(order[b.id] ?? 1 << 30));
-        break;
-      default:
-        list.sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
-    }
+    final ratings = _ratingMap();
+    list.sort((a, b) => compareTracksForSortMode(a, b, _settings.sortMode,
+        playCounts: _playCounts, ratings: ratings, recent: _recent));
     return list;
   }
 
