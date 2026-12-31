@@ -4,8 +4,10 @@
 - Candidate version: `3.3.5+72`
 - Base published release: `v3.3.4` (`3.3.4+71`, tag `v3.3.4`, published 2026-12-30)
 - Release branch/line: `dsp-verification` (historical release line; `main` is stale/diverged)
-- Candidate commit (tag target): `4043d5b1551cdb989f9720763c1774f8841e248f`
-- Tag: `v3.3.5` (recreated after failed gated build attempts; no release published from failed attempts)
+- Final release tag target: `6ab52c16fc53a4fce86c7cdd798ee513846c02be`
+- Tag: `v3.3.5` (annotated remote; moved only while unpublished after failed gated runs; final target verified)
+- GitHub Release (published): `https://github.com/ahmedfdfathy0-crypto/a-music-player/releases/tag/v3.3.5`
+- Release workflow (success): `https://github.com/ahmedfdfathy0-crypto/a-music-player/actions/runs/52907894768`
 
 ## Included V3 changes (post v3.3.4)
 - `cf27ec5` fix(library): keep content visible on refresh failure (preserve list, show retry)
