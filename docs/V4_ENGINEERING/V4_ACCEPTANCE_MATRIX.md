@@ -3,15 +3,16 @@
 | Phase | Requirement (source) | Status | Evidence | Notes |
 |---|---|---|---|---|
 | 00 | Audit & roadmap/docs exist | SOURCE_ONLY/PARTIAL | `docs/PROJECT_MASTER_PLAN/V4_*` present | roadmap/specs exist; not a runtime acceptance |
-| 01 | Core player foundation / critical UX | PARTIAL | `docs/PROJECT_MASTER_PLAN/V4_PHASE_01_STATUS.md`, V3.3.5 fixes, CI green for v3.3.5 | device/runtime validation NOT EXECUTED; stale env notes updated in practice by v3.3.5 release |
-| 02 | Local library improvements | NOT_STARTED (V4-specific) | none | depends on Phase 01 acceptance/evidence |
+| 01 | Core player foundation & critical UX | PARTIAL | `docs/PROJECT_MASTER_PLAN/V4_PHASE_01_STATUS.md`, V3.3.5 fixes, CI green for v3.3.5 | device/runtime validation NOT EXECUTED; acceptance table in `V4_PHASE_01_ACCEPTANCE.md` |
+| 02 | Local library improvements | PARTIAL (search/sort/filter extraction + focused tests; other slices pending) | `test/player/normalize_search_query_test.dart`, `test/player/library_search_sort_test.dart` | scan/refresh/favorites/playlists slices still pending |
 | 03 | Now Playing & playback experience | PARTIAL (existing UI exists) | source exists | needs V4 acceptance evidence |
 | 04 | Advanced player features | PARTIAL | existing sleep timer/crossfade/speed code paths exist | runtime/device verification pending |
 | 05 | Companion architecture & asset foundation | NOT_STARTED (scaffold preserved only) | preserved files on `origin/v4-preservation` | scaffold not integrated/tested |
-| 06 | In-app companion | NOT_STARTED | no integrated feature | |
-| 07 | Companion customization/interactions | NOT_STARTED | | |
-| 08 | Character library & free store | NOT_STARTED | | |
-| 09 | Companion music reactions & performance | NOT_STARTED | | |
+| 06 | In-app Companion | NOT_STARTED | no integrated feature | |
+| 07 | Companion customization & interactions | NOT_STARTED | | |
+| 08 | Character Library & Free Store | NOT_STARTED | | |
+| 09 | Companion Music Reactions & Performance | NOT_STARTED | | |
 | 10 | Optional floating companion | DEFERRED_BY_SPEC (permission/policy risk) | roadmap states deferred/last | explicit permission needed before overlay work |
+| 10b | In-app Music Island 2.0 (pulse/island surface) | PARTIAL (settings/studio exist; playback-driven rendering NOT implemented) | `docs/V4_ENGINEERING/V4_PULSE_ISLAND_PLAN.md` | spec: docs/PROJECT_MASTER_PLAN/MUSIC_ISLAND_2.0.md |
 | 11 | Accessibility/security/localization | PARTIAL | some localization/a11y exists | needs full pass |
 | 12 | Full integration/regression/V4 stabilization | NOT_STARTED | | no V4 release authorized |

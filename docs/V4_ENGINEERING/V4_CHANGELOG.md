@@ -7,5 +7,6 @@
 - Added Phase 05 Companion domain/controller skeleton + unit tests (no app integration, no playback impact).
 - Fixed analyzer lint in companion domain doc comment.
 - Recorded real V4 Verification run 52911722948 (SUCCESS; analyzer clean; 63 tests passed).
-- Phase 02 slice: extracted library search predicate and sort comparators into testable top-level functions (`trackMatchesSearchQuery`, `compareTracksForSortMode`); added focused unit tests.
-- Phase 02 slice: also extracted `trackPassesLibraryFilter` (favorites/recent/played filters) with focused tests.
+- Phase 02 slice: extracted `normalizeSearchQuery`, `trackMatchesSearchQuery`, `compareTracksForSortMode`, and `trackPassesLibraryFilter` from `_visible`/`_normSearch`; focused tests added (`test/player/normalize_search_query_test.dart`, `test/player/library_search_sort_test.dart`).
+- Added V4 Pulse Island integration plan (historical orphan inspected, not restored; existing in-app island settings/studio reused as integration base).
+- Acceptance matrix updated (Phase 02 partial, island surface row 10b).
