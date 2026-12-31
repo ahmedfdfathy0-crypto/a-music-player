@@ -82,6 +82,19 @@ bool trackPassesLibraryFilter(
   return true;
 }
 
+/// Resolves the Now Playing display duration: prefer a positive duration
+/// from the authoritative playback state, otherwise use the track duration.
+int resolveNowPlayingDuration(int? stateDurationMs, int trackDurationMs) {
+  final d = stateDurationMs ?? 0;
+  return d > 0 ? d : trackDurationMs;
+}
+
+/// Clamps a seek/position value into the display range for the given
+/// duration (upper bound falls back to 1.0 when the duration is not positive).
+double clampNowPlayingPosition(double position, int duration) {
+  return position.clamp(0.0, duration > 0 ? duration.toDouble() : 1.0);
+}
+
 class PlayerHome extends StatefulWidget {
   const PlayerHome({super.key, required this.settings});
   final SettingsController settings;
@@ -7328,15 +7341,14 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
         Icons.headphones_rounded,
       );
     }
-    final rawDuration = (_state['durationMs'] as num?)?.toInt() ?? 0;
-    final duration = rawDuration > 0 ? rawDuration : current.durationMs;
+    final duration = resolveNowPlayingDuration(
+      (_state['durationMs'] as num?)?.toInt(),
+      current.durationMs,
+    );
     final position = (_state['positionMs'] as num?)?.toInt() ?? 0;
     final shuffleEnabled = _state['shuffleEnabled'] == true;
     final repeatMode = (_state['repeatMode'] as num?)?.toInt() ?? 0;
-    final shown = (_seekDrag ?? position.toDouble()).clamp(
-      0.0,
-      duration > 0 ? duration.toDouble() : 1.0,
-    );
+    final shown = clampNowPlayingPosition((_seekDrag ?? position.toDouble()), duration);
     final favorite = _favorites.contains(current.id);
     final mood = _settings.moodTheme ? _moodColor : null;
     final bass = ((_state['bassEnergy'] as num?)?.toDouble() ?? 0).clamp(0.0, 1.0);
