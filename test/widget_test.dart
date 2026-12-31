@@ -51,6 +51,7 @@ void main() {
           'favorites': <String>[],
         };
       }
+      if (call.method == 'isWelcomeSeen') return true;
       return null;
     });
   }
