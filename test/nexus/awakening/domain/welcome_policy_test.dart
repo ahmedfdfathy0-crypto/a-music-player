@@ -1,6 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:a_music_player/nexus/awakening/domain/welcome_category.dart';
-import 'package:a_music_player/nexus/awakening/domain/welcome_decision.dart';
 import 'package:a_music_player/nexus/awakening/domain/welcome_frequency_mode.dart';
 import 'package:a_music_player/nexus/awakening/domain/welcome_local_date.dart';
 import 'package:a_music_player/nexus/awakening/domain/welcome_policy.dart';
