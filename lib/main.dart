@@ -14,6 +14,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'app/app_models.dart';
+import 'player/music_island.dart';
 import 'app/platform_channels.dart';
 import 'app/settings_controller.dart';
 import 'cue.dart';
@@ -501,6 +502,7 @@ const _arabic = <String, String>{
   'Unknown duration': 'المدة غير معروفة',
   'Playback progress': 'تقدّم التشغيل',
   'Collapse': 'طي',
+  'Expand': 'توسيع',
   'Music Island': 'جزيرة الموسيقى',
   'Unknown track': 'مقطع غير معروف',
   'Open Now Playing': 'فتح شاشة التشغيل الآن',
