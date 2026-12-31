@@ -429,18 +429,18 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
 
     // Tap previous button
-    await tester.tap(find.tooltip('Previous'));
+    await tester.tap(find.byTooltip('Previous'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
 
     // Tap next button
-    await tester.tap(find.tooltip('Next'));
+    await tester.tap(find.byTooltip('Next'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
 
     // Both buttons should be present and tappable
-    expect(find.tooltip('Previous'), findsOneWidget);
-    expect(find.tooltip('Next'), findsOneWidget);
+    expect(find.byTooltip('Previous'), findsOneWidget);
+    expect(find.byTooltip('Next'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
   }
@@ -456,18 +456,18 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
 
     // Tap shuffle button
-    await tester.tap(find.tooltip('Shuffle off'));
+    await tester.tap(find.byTooltip('Shuffle off'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
 
     // Tap repeat button
-    await tester.tap(find.tooltip('Repeat off'));
+    await tester.tap(find.byTooltip('Repeat off'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
 
     // Both controls should be present
-    expect(find.tooltip('Shuffle off'), findsOneWidget);
-    expect(find.tooltip('Repeat off'), findsOneWidget);
+    expect(find.byTooltip('Shuffle off'), findsOneWidget);
+    expect(find.byTooltip('Repeat off'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
   }
@@ -495,7 +495,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
 
     // Open queue menu
-    await tester.tap(find.tooltip('Queue'));
+    await tester.tap(find.byTooltip('Queue'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
 
