@@ -29,3 +29,16 @@
 ### Remaining risk
 - If real cause is DSP/sink/Media3 renderer state across transition, this fix is insufficient.
 - Release blocker remains OPEN until device acceptance.
+
+
+## SENTINEL-PLAYBACK-002 — Play/Pause state/UI desynchronization
+- Severity: P1
+- Status: PARTIAL_MITIGATION_SOURCE_IMPLEMENTED (CI pending for 32c54e4/0606817)
+- Evidence: UI previously used `isPlaying` only and optimistically flipped on toggle. Native state now exposes playWhenReady/playbackState/playbackSuppressionReason (1ebd17f). Flutter derives Play/Pause presentation via `PlaybackPresentation.fromState()` and no longer fabricates toggle state (32c54e4). CI 53026842236 passed for 0606817a (190 tests).
+- Remaining: native transition timeline bridge was missing before this mission; device validation NOT EXECUTED.
+
+## SENTINEL-DIAG-002 — Native transition diagnostics bridge
+- Severity: P2 (observability)
+- Status: SOURCE_IMPLEMENTED_PENDING_CI
+- Evidence (this mission): PlaybackService records bounded native events (media_item_transition/playback_state_changed/play_when_ready_changed/playback_suppression_changed/is_playing_changed/player_error) with sanitized fields; MainActivity exposes `getPlaybackDiagnostics`; Flutter drains into existing DiagnosticsRecorder.
+- Limitations: session-only, no persistence/export file, no device proof of audible output, no continuous position logging.
