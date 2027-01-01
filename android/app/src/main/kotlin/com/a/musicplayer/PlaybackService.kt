@@ -98,33 +98,61 @@ class PlaybackService : MediaLibraryService() {
         event: String,
         reason: String? = null,
         error: String? = null,
+        extras: Map<String, Any?> = emptyMap(),
     ) {
         if (!::player.isInitialized) return
         val item = runCatching { player.currentMediaItem }.getOrNull()
         val duration = runCatching { player.duration }.getOrDefault(-1L)
-        val entry = mapOf<String, Any?>(
-            "ts" to System.currentTimeMillis(),
-            "event" to event,
-            "playbackState" to runCatching { player.playbackState }.getOrDefault(-1),
-            "playWhenReady" to runCatching { player.playWhenReady }.getOrDefault(false),
-            "isPlaying" to runCatching { player.isPlaying }.getOrDefault(false),
-            "suppressionReason" to runCatching { player.playbackSuppressionReason }.getOrDefault(-1),
-            "positionMs" to runCatching { player.currentPosition.coerceAtLeast(0L) }.getOrDefault(0L),
-            "durationMs" to if (duration < 0) 0L else duration,
-            "queueIndex" to runCatching { player.currentMediaItemIndex }.getOrDefault(-1),
-            "queueLength" to runCatching { player.mediaItemCount }.getOrDefault(0),
-            "hasMedia" to (item != null),
-            "reason" to (reason ?: ""),
-            "volume" to runCatching { player.volume.toDouble() }.getOrDefault(-1.0),
-            "transitionGain" to runCatching { dspProcessor.transitionGain.toDouble() }.getOrDefault(-1.0),
-            "error" to (error?.take(160) ?: ""),
-        )
+        val entry = LinkedHashMap<String, Any?>()
+        entry["ts"] = System.currentTimeMillis()
+        entry["event"] = event
+        entry["playbackState"] = runCatching { player.playbackState }.getOrDefault(-1)
+        entry["playWhenReady"] = runCatching { player.playWhenReady }.getOrDefault(false)
+        entry["isPlaying"] = runCatching { player.isPlaying }.getOrDefault(false)
+        entry["suppressionReason"] = runCatching { player.playbackSuppressionReason }.getOrDefault(-1)
+        entry["positionMs"] = runCatching { player.currentPosition.coerceAtLeast(0L) }.getOrDefault(0L)
+        entry["durationMs"] = if (duration < 0) 0L else duration
+        entry["queueIndex"] = runCatching { player.currentMediaItemIndex }.getOrDefault(-1)
+        entry["queueLength"] = runCatching { player.mediaItemCount }.getOrDefault(0)
+        entry["hasMedia"] = (item != null)
+        entry["reason"] = (reason ?: "")
+        entry["volume"] = runCatching { player.volume.toDouble() }.getOrDefault(-1.0)
+        entry["transitionGain"] = runCatching { dspProcessor.transitionGain.toDouble() }.getOrDefault(-1.0)
+        entry["error"] = (error?.take(160) ?: "")
+        for ((k, v) in extras) {
+            if (k !in entry) entry[k] = v
+        }
         synchronized(playbackDiagnostics) {
             playbackDiagnostics.addLast(entry)
             while (playbackDiagnostics.size > playbackDiagnosticsMax) {
                 playbackDiagnostics.removeFirst()
             }
         }
+    }
+
+    private fun safeOutputRouteTypes(): String {
+        return runCatching {
+            val am = getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
+                ?: return@runCatching "unknown"
+            val devices = am.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS)
+            if (devices.isEmpty()) return@runCatching "none"
+            devices.map { d ->
+                when (d.type) {
+                    android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> "earpiece"
+                    android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "speaker"
+                    android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET -> "wired_headset"
+                    android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "wired_headphones"
+                    android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> "bt_a2dp"
+                    android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> "bt_sco"
+                    android.media.AudioDeviceInfo.TYPE_HDMI -> "hdmi"
+                    android.media.AudioDeviceInfo.TYPE_USB_DEVICE -> "usb"
+                    android.media.AudioDeviceInfo.TYPE_USB_HEADSET -> "usb_headset"
+                    android.media.AudioDeviceInfo.TYPE_LINE_ANALOG -> "line_analog"
+                    android.media.AudioDeviceInfo.TYPE_LINE_DIGITAL -> "line_digital"
+                    else -> "type_${d.type}"
+                }
+            }.distinct().sorted().joinToString(",")
+        }.getOrDefault("unknown")
     }
 
     fun drainPlaybackDiagnostics(): List<Map<String, Any?>> {
@@ -649,6 +677,46 @@ class PlaybackService : MediaLibraryService() {
                 recordPlaybackDiagnostic(
                     event = "playback_suppression_changed",
                     reason = "suppression_$playbackSuppressionReason",
+                )
+            }
+
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo,
+                reason: Int,
+            ) {
+                val reasonName = when (reason) {
+                    Player.DISCONTINUITY_REASON_AUTO_TRANSITION -> "auto_transition"
+                    Player.DISCONTINUITY_REASON_SEEK -> "seek"
+                    Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT -> "seek_adjustment"
+                    Player.DISCONTINUITY_REASON_SKIP -> "skip"
+                    Player.DISCONTINUITY_REASON_REMOVE -> "remove"
+                    Player.DISCONTINUITY_REASON_INTERNAL -> "internal"
+                    Player.DISCONTINUITY_REASON_SILENCE_SKIP -> "silence_skip"
+                    else -> "reason_$reason"
+                }
+                recordPlaybackDiagnostic(
+                    event = "position_discontinuity",
+                    reason = reasonName,
+                    extras = mapOf(
+                        "discontinuityReason" to reasonName,
+                        "oldPositionMs" to oldPosition.positionMs.coerceAtLeast(0L),
+                        "newPositionMs" to newPosition.positionMs.coerceAtLeast(0L),
+                        "oldMediaItemIndex" to oldPosition.mediaItemIndex,
+                        "newMediaItemIndex" to newPosition.mediaItemIndex,
+                        "routeTypes" to safeOutputRouteTypes(),
+                    ),
+                )
+            }
+
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                recordPlaybackDiagnostic(
+                    event = "audio_session_changed",
+                    reason = "session_$audioSessionId",
+                    extras = mapOf(
+                        "audioSessionId" to audioSessionId,
+                        "routeTypes" to safeOutputRouteTypes(),
+                    ),
                 )
             }
 
