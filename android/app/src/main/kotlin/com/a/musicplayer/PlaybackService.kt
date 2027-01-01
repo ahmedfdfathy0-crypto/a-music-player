@@ -89,6 +89,51 @@ class PlaybackService : MediaLibraryService() {
     @Volatile private var lastError: String? = null
     private var lastFailedMediaId: String? = null
     private var consecutiveErrors = 0
+
+    // Bounded native playback diagnostics (session only, no PII/paths/URIs).
+    private val playbackDiagnostics = ArrayDeque<Map<String, Any?>>(128)
+    private val playbackDiagnosticsMax = 200
+
+    private fun recordPlaybackDiagnostic(
+        event: String,
+        reason: String? = null,
+        error: String? = null,
+    ) {
+        if (!::player.isInitialized) return
+        val item = runCatching { player.currentMediaItem }.getOrNull()
+        val duration = runCatching { player.duration }.getOrDefault(-1L)
+        val entry = mapOf<String, Any?>(
+            "ts" to System.currentTimeMillis(),
+            "event" to event,
+            "playbackState" to runCatching { player.playbackState }.getOrDefault(-1),
+            "playWhenReady" to runCatching { player.playWhenReady }.getOrDefault(false),
+            "isPlaying" to runCatching { player.isPlaying }.getOrDefault(false),
+            "suppressionReason" to runCatching { player.playbackSuppressionReason }.getOrDefault(-1),
+            "positionMs" to runCatching { player.currentPosition.coerceAtLeast(0L) }.getOrDefault(0L),
+            "durationMs" to if (duration < 0) 0L else duration,
+            "queueIndex" to runCatching { player.currentMediaItemIndex }.getOrDefault(-1),
+            "queueLength" to runCatching { player.mediaItemCount }.getOrDefault(0),
+            "hasMedia" to (item != null),
+            "reason" to (reason ?: ""),
+            "volume" to runCatching { player.volume.toDouble() }.getOrDefault(-1.0),
+            "transitionGain" to runCatching { dspProcessor.transitionGain.toDouble() }.getOrDefault(-1.0),
+            "error" to (error?.take(160) ?: ""),
+        )
+        synchronized(playbackDiagnostics) {
+            playbackDiagnostics.addLast(entry)
+            while (playbackDiagnostics.size > playbackDiagnosticsMax) {
+                playbackDiagnostics.removeFirst()
+            }
+        }
+    }
+
+    fun drainPlaybackDiagnostics(): List<Map<String, Any?>> {
+        synchronized(playbackDiagnostics) {
+            val out = playbackDiagnostics.toList()
+            playbackDiagnostics.clear()
+            return out
+        }
+    }
     private var resumeAfterDisconnect = false
     private var vibrator: android.os.Vibrator? = null
     private var hapticBass = false
@@ -551,6 +596,16 @@ class PlaybackService : MediaLibraryService() {
                 if (sleepDeadlineMs <= 0L) {
                     player.volume = 1f
                 }
+                recordPlaybackDiagnostic(
+                    event = "media_item_transition",
+                    reason = when (reason) {
+                        Player.MEDIA_ITEM_TRANSITION_REASON_AUTO -> "auto"
+                        Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT -> "repeat"
+                        Player.MEDIA_ITEM_TRANSITION_REASON_SEEK -> "seek"
+                        Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED -> "playlist_changed"
+                        else -> "reason_$reason"
+                    },
+                )
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
                     if (sleepEndsAtTrackEnd) expireSleepTimer()
                     if (sleepAfterTracks > 0) {
@@ -573,9 +628,41 @@ class PlaybackService : MediaLibraryService() {
                     mainHandler.removeCallbacks(hapticTick)
                     mainHandler.post(hapticTick)
                 }
+                recordPlaybackDiagnostic(event = "is_playing_changed", reason = if (isPlaying) "playing" else "not_playing")
+            }
+
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                recordPlaybackDiagnostic(
+                    event = "play_when_ready_changed",
+                    reason = when (reason) {
+                        Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST -> "user_request"
+                        Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS -> "audio_focus_loss"
+                        Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY -> "audio_becoming_noisy"
+                        Player.PLAY_WHEN_READY_CHANGE_REASON_REMOTE -> "remote"
+                        Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM -> "end_of_media_item"
+                        else -> "reason_$reason"
+                    },
+                )
+            }
+
+            override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
+                recordPlaybackDiagnostic(
+                    event = "playback_suppression_changed",
+                    reason = "suppression_$playbackSuppressionReason",
+                )
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
+                recordPlaybackDiagnostic(
+                    event = "playback_state_changed",
+                    reason = when (playbackState) {
+                        Player.STATE_IDLE -> "idle"
+                        Player.STATE_BUFFERING -> "buffering"
+                        Player.STATE_READY -> "ready"
+                        Player.STATE_ENDED -> "ended"
+                        else -> "state_$playbackState"
+                    },
+                )
                 if (playbackState == Player.STATE_READY) {
                     lastError = null
                     lastFailedMediaId = null
@@ -588,6 +675,11 @@ class PlaybackService : MediaLibraryService() {
 
             override fun onPlayerError(error: PlaybackException) {
                 lastError = error.message ?: error.errorCodeName
+                recordPlaybackDiagnostic(
+                    event = "player_error",
+                    reason = "code_${error.errorCode}",
+                    error = (error.errorCodeName ?: "PlaybackException").take(120),
+                )
                 val failedId = player.currentMediaItem?.mediaId
                 consecutiveErrors++
                 // A broken queue (all files missing/corrupt, repeat-all) must not

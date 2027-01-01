@@ -115,6 +115,7 @@ class MainActivity : FlutterActivity() {
             when (call.method) {
                 "getTracks" -> withAudioPermission(result, call.argument<Boolean>("forceRescan") ?: false)
                 "getState" -> result.success(PlaybackService.instance?.playerState() ?: emptyMap<String, Any?>())
+                "getPlaybackDiagnostics" -> result.success(PlaybackService.instance?.drainPlaybackDiagnostics() ?: emptyList<Map<String, Any?>>())
                 "playQueue" -> {
                     val rows = call.argument<List<Map<String, Any?>>>("tracks") ?: emptyList()
                     val index = call.argument<Int>("index") ?: 0

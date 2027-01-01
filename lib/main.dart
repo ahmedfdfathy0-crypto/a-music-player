@@ -18,6 +18,7 @@ import 'player/music_island.dart';
 import 'player/playback_presentation.dart';
 import 'diagnostics/diagnostics_event.dart';
 import 'diagnostics/diagnostics_recorder.dart';
+import 'diagnostics/playback_diagnostics_mapper.dart';
 import 'diagnostics/diagnostics_screen.dart';
 import 'app/platform_channels.dart';
 import 'app/settings_controller.dart';

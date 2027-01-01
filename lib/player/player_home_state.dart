@@ -388,6 +388,8 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
         'getState',
       );
       if (!mounted || s == null) return;
+      // Pull native transition diagnostics (bounded, sanitized, best-effort).
+      await _drainNativeDiagnostics();
       final error = s['error']?.toString();
       final trackId = '${s['trackId'] ?? ''}';
       final playing = s['isPlaying'] == true;
@@ -2232,6 +2234,21 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
   }
 
   static final DiagnosticsRecorder _diagnostics = DiagnosticsRecorder();
+  bool _drainingNativeDiagnostics = false;
+
+  Future<void> _drainNativeDiagnostics() async {
+    if (_drainingNativeDiagnostics) return;
+    _drainingNativeDiagnostics = true;
+    try {
+      final rows = await _playerChannel.invokeMethod<List<dynamic>>('getPlaybackDiagnostics');
+      if (rows == null || rows.isEmpty) return;
+      PlaybackDiagnosticsMapper.recordNativeRows(_diagnostics, rows);
+    } catch (_) {
+      // Diagnostics must never break playback UI.
+    } finally {
+      _drainingNativeDiagnostics = false;
+    }
+  }
 
   void _reportError(String message) {
     if (!mounted) return;
