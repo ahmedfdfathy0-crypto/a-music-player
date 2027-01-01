@@ -1,27 +1,42 @@
-# PROJECT SENTINEL — V4 Final Forensic Audit & Playback Recovery
-
-Status: IN PROGRESS (source-audit phase)
-Branch: v4-development
-Date: 2026-12-31
-Authority: Pre-release quality gate. No public release authorized.
+# SENTINEL — Playback Diagnostics
 
 ## Purpose
+SENTINEL is A Music's local, evidence-first diagnostics system for playback/runtime investigations. It exists to capture sanitized diagnostic evidence without claiming physical audio output.
 
-Project Sentinel is the mandatory final forensic audit before any V4 release decision.
-It investigates the reported critical playback defect (SENTINEL-PLAYBACK-001),
-audits V3/V4 architecture, diagnostic capability, tests, and release readiness.
+## Status
+- **Implemented (baseline):** diagnostics recorder, mapper, diagnostics screen, local report export.
+- **Implemented (Phase 07):** `position_discontinuity` and `audio_session_changed` native/mapper coverage, safe route type snapshot.
+- **Phase 10 (local, uncommitted at time of writing):** final-drain-before-export and collection completeness metadata.
 
-## Rules
+## Components
+- Native event capture: `PlaybackService.kt` bounded queue + `drainPlaybackDiagnostics()`.
+- Bridge: `MainActivity.kt` `getPlaybackDiagnostics`.
+- Flutter mapping: `lib/diagnostics/playback_diagnostics_mapper.dart`.
+- Recorder: `lib/diagnostics/diagnostics_recorder.dart`.
+- UI/export: `lib/diagnostics/diagnostics_screen.dart`.
 
-- Evidence before claims.
-- No "fixed" without reproduction/verification evidence appropriate to severity.
-- No audible-output claim from `isPlaying` alone.
-- No DSP algorithm rewrite without separate authorization.
-- No public release, no tag, no main merge, no signing/version/appId changes.
+## Privacy Rules
+- Local only; no automatic upload.
+- Sanitized messages/context (paths/URIs/token-like secrets redacted).
+- No raw audio/microphone capture.
+- No credentials or unnecessary personal identifiers.
 
-## Current checkpoint
+## Evidence Rules
+- Diagnostics can confirm **player-facing state/events**.
+- Diagnostics cannot prove **physical audible output**.
+- Missing events are not proof events never occurred unless collection completeness proves capture.
 
-- HEAD: d07026af8ce2d89d7a57f7fd325e2d5a3869331a (origin/v4-development)
-- Latest CI: 53020876376 (V4 Verification, success, 177 passed, 0 failed, 0 skipped, analyzer clean)
-- Device validation: NOT EXECUTED (no physical Android device / adb in environment)
-- Local Flutter/Dart/Android SDK: NOT AVAILABLE
+## Key Documents
+- [DIAGNOSTIC_CURRENT_STATE.md](DIAGNOSTIC_CURRENT_STATE.md)
+- [BUG_REGISTER.md](BUG_REGISTER.md)
+- [PLAYBACK_ARCHITECTURE_MAP.md](PLAYBACK_ARCHITECTURE_MAP.md)
+- [PLAYBACK_ROOT_CAUSE_MATRIX.md](PLAYBACK_ROOT_CAUSE_MATRIX.md)
+- [RUNTIME_TEST_PLAN_AUTO_NEXT.md](RUNTIME_TEST_PLAN_AUTO_NEXT.md)
+- [PHASE_09_DUAL_DEVICE_FAILURE_INVESTIGATION.md](PHASE_09_DUAL_DEVICE_FAILURE_INVESTIGATION.md)
+- [PHASE_10_DIAGNOSTIC_RELIABILITY.md](PHASE_10_DIAGNOSTIC_RELIABILITY.md)
+- [FINAL_TEST_EVIDENCE.md](FINAL_TEST_EVIDENCE.md)
+
+## Known Limitations
+- Native queue overflow count is not exposed.
+- Final export depends on app being responsive and bridge available.
+- Real-device raw reports/logcat are still required for unresolved playback incidents.
