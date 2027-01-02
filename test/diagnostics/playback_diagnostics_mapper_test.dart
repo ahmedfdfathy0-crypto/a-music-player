@@ -76,10 +76,15 @@ void main() {
       expect(e.severity, DiagnosticSeverity.error);
       expect(e.errorType, 'PlaybackException');
       expect(e.recoverable, isTrue);
-      // export sanitizes path
+      // export must not leak sensitive path; error detail is redacted by privacy policy.
       final report = recorder.exportText();
       expect(report.contains('/storage/emulated/0'), isFalse);
-      expect(report.contains('<redacted-path>'), isTrue);
+      expect(report.contains('a.mp3'), isFalse);
+      expect(report.contains('<redacted-error>'), isTrue);
+      // useful diagnostic info remains
+      expect(report.contains('player_error'), isTrue);
+      expect(report.contains('code_1001'), isTrue);
+      expect(report.contains('PlaybackException'), isTrue);
     });
 
     test('ignores empty/unknown rows safely', () {
@@ -235,6 +240,135 @@ void main() {
       expect(transitionEvent.category, DiagnosticCategory.mediaTransition);
       expect(transitionEvent.safeContext['queueIndex'], 1);
       expect(transitionEvent.safeContext.containsKey('routeTypes'), isFalse);
+    });
+
+    test('detailed mapping reports received/mapped/ignored counts', () {
+      final recorder = DiagnosticsRecorder();
+      final result = PlaybackDiagnosticsMapper.recordNativeRowsDetailed(recorder, [
+        null,
+        {'event': ''},
+        {'event': 'is_playing_changed', 'reason': 'playing', 'playbackState': 3, 'playWhenReady': true, 'isPlaying': true},
+      ]);
+      expect(result.received, 3);
+      expect(result.mapped, 1);
+      expect(result.ignored, 2);
+      expect(recorder.events.length, 1);
+    });
+
+    test('malformed row does not block later valid rows', () {
+      final recorder = DiagnosticsRecorder();
+      // A row with a bad value type that would throw on unexpected cast is handled;
+      // also include normal valid row after an ignored row.
+      final result = PlaybackDiagnosticsMapper.recordNativeRowsDetailed(recorder, [
+        {'event': 'playback_state_changed', 'reason': 'ready', 'playbackState': 'not-a-num', 'queueIndex': 'x'},
+        {'event': 'media_item_transition', 'reason': 'auto', 'queueIndex': 2, 'queueLength': 5},
+      ]);
+      // First row is still mappable (casts are defensive); second must also be mapped.
+      expect(result.received, 2);
+      expect(result.mapped, 2);
+      expect(result.ignored, 0);
+      expect(recorder.events.last.title, 'media_item_transition');
+    });
+
+    test('valid row followed by malformed row keeps valid row', () {
+      final recorder = DiagnosticsRecorder();
+      final result = PlaybackDiagnosticsMapper.recordNativeRowsDetailed(recorder, [
+        {'event': 'media_item_transition', 'reason': 'auto', 'queueIndex': 1, 'queueLength': 2},
+        'not-a-map',
+      ]);
+      expect(result.received, 2);
+      expect(result.mapped, 1);
+      expect(result.ignored, 1);
+      expect(recorder.events.single.title, 'media_item_transition');
+    });
+
+    test('multiple malformed rows do not prevent valid row mapping', () {
+      final recorder = DiagnosticsRecorder();
+      final result = PlaybackDiagnosticsMapper.recordNativeRowsDetailed(recorder, [
+        null,
+        {'noevent': true},
+        {'event': ''},
+        {'event': 'playback_state_changed', 'reason': 'buffering', 'playbackState': 2},
+      ]);
+      expect(result.received, 4);
+      expect(result.mapped, 1);
+      expect(result.ignored, 3);
+      expect(recorder.events.single.title, 'playback_state_changed');
+    });
+
+    test('invalid optional numeric fields fall back safely', () {
+      final recorder = DiagnosticsRecorder();
+      final result = PlaybackDiagnosticsMapper.recordNativeRowsDetailed(recorder, [
+        {
+          'event': 'position_discontinuity',
+          'reason': 'seek',
+          'playbackState': 'bad',
+          'playWhenReady': 'yes',
+          'isPlaying': 'nope',
+          'suppressionReason': {},
+          'positionMs': 'oops',
+          'durationMs': [],
+          'queueIndex': 'x',
+          'queueLength': {},
+          'hasMedia': 'nope',
+          'volume': 'loud',
+          'transitionGain': 'NaNish',
+          'oldPositionMs': 'bad',
+          'newPositionMs': 'bad',
+          'oldMediaItemIndex': 'bad',
+          'newMediaItemIndex': 'bad',
+        },
+      ]);
+      expect(result.mapped, 1);
+      expect(result.ignored, 0);
+      final ctx = recorder.events.single.safeContext;
+      expect(ctx['playbackState'], -1);
+      expect(ctx['playWhenReady'], false);
+      expect(ctx['isPlaying'], false);
+      expect(ctx['suppressionReason'], -1);
+      expect(ctx['positionMs'], 0);
+      expect(ctx['durationMs'], 0);
+      expect(ctx['queueIndex'], -1);
+      expect(ctx['queueLength'], 0);
+      expect(ctx['hasMedia'], false);
+      expect(ctx['volume'], -1.0);
+      expect(ctx['transitionGain'], -1.0);
+      expect(ctx['oldPositionMs'], -1);
+      expect(ctx['newPositionMs'], -1);
+      expect(ctx['oldMediaItemIndex'], -1);
+      expect(ctx['newMediaItemIndex'], -1);
+    });
+
+    test('missing optional numeric fields use safe defaults', () {
+      final recorder = DiagnosticsRecorder();
+      final result = PlaybackDiagnosticsMapper.recordNativeRowsDetailed(recorder, [
+        {'event': 'is_playing_changed', 'reason': 'playing'},
+      ]);
+      expect(result.mapped, 1);
+      final ctx = recorder.events.single.safeContext;
+      expect(ctx['playbackState'], -1);
+      expect(ctx['positionMs'], 0);
+      expect(ctx['queueIndex'], -1);
+      expect(ctx['volume'], -1.0);
+    });
+
+    test('unknown event type is mapped safely (no crash)', () {
+      final recorder = DiagnosticsRecorder();
+      final result = PlaybackDiagnosticsMapper.recordNativeRowsDetailed(recorder, [
+        {'event': 'some_future_event', 'reason': 'x', 'playbackState': 3, 'playWhenReady': true, 'isPlaying': true},
+      ]);
+      expect(result.mapped, 1);
+      expect(recorder.events.single.title, 'some_future_event');
+      expect(recorder.events.single.category, DiagnosticCategory.playback);
+    });
+
+    test('empty drain result is safe', () {
+      final recorder = DiagnosticsRecorder();
+      final result = PlaybackDiagnosticsMapper.recordNativeRowsDetailed(recorder, []);
+      expect(result.received, 0);
+      expect(result.mapped, 0);
+      expect(result.ignored, 0);
+      expect(recorder.events, isEmpty);
     });
   });
 }

@@ -569,6 +569,7 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
       MaterialPageRoute<void>(
         builder: (_) => DiagnosticsScreen(
           recorder: _PlayerHomeState._diagnostics,
+          finalDrain: finalDrainDiagnosticsForReport,
           snapshotProvider: () => <String, Object?>{
             'trackId': '${_state['trackId'] ?? ''}',
             'title': '${_state['title'] ?? ''}',
@@ -2234,20 +2235,96 @@ class _PlayerHomeState extends State<PlayerHome> with WidgetsBindingObserver {
   }
 
   static final DiagnosticsRecorder _diagnostics = DiagnosticsRecorder();
-  bool _drainingNativeDiagnostics = false;
+  Future<DiagnosticsDrainStatus>? _drainInFlight;
 
-  Future<void> _drainNativeDiagnostics() async {
-    if (_drainingNativeDiagnostics) return;
-    _drainingNativeDiagnostics = true;
-    try {
-      final rows = await _playerChannel.invokeMethod<List<dynamic>>('getPlaybackDiagnostics');
-      if (rows == null || rows.isEmpty) return;
-      PlaybackDiagnosticsMapper.recordNativeRows(_diagnostics, rows);
-    } catch (_) {
-      // Diagnostics must never break playback UI.
-    } finally {
-      _drainingNativeDiagnostics = false;
+  Future<DiagnosticsDrainStatus> _drainNativeDiagnostics({
+    bool forFinalExport = false,
+    Duration timeout = const Duration(seconds: 2),
+  }) async {
+    final inFlight = _drainInFlight;
+    if (inFlight != null) {
+      final prior = await inFlight.catchError((_) => DiagnosticsDrainStatus.failed);
+      if (!forFinalExport) return prior;
+      // For final export, perform a fresh drain after the in-flight one so the
+      // report includes events that arrived during/after that drain.
     }
+
+    final future = _drainNativeDiagnosticsImpl(forFinalExport: forFinalExport, timeout: timeout);
+    _drainInFlight = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_drainInFlight, future)) {
+        _drainInFlight = null;
+      }
+    }
+  }
+
+  Future<DiagnosticsDrainStatus> _drainNativeDiagnosticsImpl({
+    required bool forFinalExport,
+    required Duration timeout,
+  }) async {
+    _diagnostics.collection.noteDrainAttempt();
+    try {
+      final rows = await _playerChannel
+          .invokeMethod<List<dynamic>>('getPlaybackDiagnostics')
+          .timeout(timeout);
+      final safeRows = rows ?? const <dynamic>[];
+      final result = PlaybackDiagnosticsMapper.recordNativeRowsDetailed(_diagnostics, safeRows);
+      final status = safeRows.isEmpty ? DiagnosticsDrainStatus.empty : DiagnosticsDrainStatus.success;
+      _diagnostics.collection.noteDrainResult(
+        status: status,
+        nativeEventsDrainedDelta: result.received,
+        mappedDelta: result.mapped,
+        ignoredDelta: result.ignored,
+        forFinalExport: forFinalExport,
+      );
+      return status;
+    } on TimeoutException {
+      _diagnostics.collection.noteDrainResult(
+        status: DiagnosticsDrainStatus.timeout,
+        nativeEventsDrainedDelta: 0,
+        mappedDelta: 0,
+        ignoredDelta: 0,
+        error: 'timeout',
+        forFinalExport: forFinalExport,
+      );
+      return DiagnosticsDrainStatus.timeout;
+    } on MissingPluginException catch (e) {
+      _diagnostics.collection.noteDrainResult(
+        status: DiagnosticsDrainStatus.bridgeUnavailable,
+        nativeEventsDrainedDelta: 0,
+        mappedDelta: 0,
+        ignoredDelta: 0,
+        error: '$e',
+        forFinalExport: forFinalExport,
+      );
+      return DiagnosticsDrainStatus.bridgeUnavailable;
+    } on PlatformException catch (e) {
+      _diagnostics.collection.noteDrainResult(
+        status: DiagnosticsDrainStatus.failed,
+        nativeEventsDrainedDelta: 0,
+        mappedDelta: 0,
+        ignoredDelta: 0,
+        error: '${e.code}:${e.message ?? ''}',
+        forFinalExport: forFinalExport,
+      );
+      return DiagnosticsDrainStatus.failed;
+    } catch (e) {
+      _diagnostics.collection.noteDrainResult(
+        status: DiagnosticsDrainStatus.failed,
+        nativeEventsDrainedDelta: 0,
+        mappedDelta: 0,
+        ignoredDelta: 0,
+        error: '$e',
+        forFinalExport: forFinalExport,
+      );
+      return DiagnosticsDrainStatus.failed;
+    }
+  }
+
+  Future<DiagnosticsDrainStatus> finalDrainDiagnosticsForReport() async {
+    return _drainNativeDiagnostics(forFinalExport: true, timeout: const Duration(seconds: 2));
   }
 
   void _reportError(String message) {
